@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import type { TerrainGenerator } from '@/world/TerrainGenerator';
 
 /**
  * Spring-damped chase camera: sits behind the car, looks slightly ahead.
@@ -25,7 +24,7 @@ export class FollowCamera {
     };
 
     private camera: THREE.PerspectiveCamera;
-    private terrain: TerrainGenerator;
+    private groundHeight: (x: number, z: number) => number;
     private heading = new THREE.Vector3(0, 0, 1);
     private position = new THREE.Vector3();
     private desired = new THREE.Vector3();
@@ -40,9 +39,9 @@ export class FollowCamera {
     private dragging = false;
     private idleTime = Infinity; // seconds since the mouse last moved the camera
 
-    constructor(camera: THREE.PerspectiveCamera, terrain: TerrainGenerator, element: HTMLElement) {
+    constructor(camera: THREE.PerspectiveCamera, groundHeight: (x: number, z: number) => number, element: HTMLElement) {
         this.camera = camera;
-        this.terrain = terrain;
+        this.groundHeight = groundHeight;
         this.bindMouse(element);
     }
 
@@ -86,7 +85,7 @@ export class FollowCamera {
         }
 
         // Never go below the ground.
-        const minY = this.terrain.height(this.position.x, this.position.z) + 1.2;
+        const minY = this.groundHeight(this.position.x, this.position.z) + 1.2;
         if (this.position.y < minY) this.position.y = minY;
 
         this.camera.position.copy(this.position);
@@ -101,6 +100,11 @@ export class FollowCamera {
             this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, 1 - Math.exp(-3 * dt));
             this.camera.updateProjectionMatrix();
         }
+    }
+
+    /** Floating-origin shift: move the camera back by (dx, dz) along with the world. */
+    shift(dx: number, dz: number): void {
+        for (const v of [this.position, this.desired, this.camera.position]) { v.x -= dx; v.z -= dz; }
     }
 
     /** Jump straight behind the car (after a reset). */

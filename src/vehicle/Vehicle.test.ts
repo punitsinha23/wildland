@@ -2,8 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
-import { TerrainGenerator } from '@/world/TerrainGenerator';
-import { TerrainPatch } from '@/world/TerrainPatch';
+import { World } from '@/world/World';
 import { Vehicle } from '@/vehicle/Vehicle';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import type { ControlState } from '@/input/InputManager';
@@ -11,22 +10,25 @@ import type { ControlState } from '@/input/InputManager';
 const DT = 1 / 60;
 const idle = (): ControlState => ({ throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false });
 
-/** Headless driving sim on the real terrain. */
+/** Headless driving sim on the real streamed terrain (chunks built synchronously in Node). */
 function setup() {
     const physics = new PhysicsWorld(DT);
-    const terrain = new TerrainGenerator('wildlands');
-    const { x, z } = terrain.flattestNear(0, 0);
-    new TerrainPatch(terrain, physics, 512, 256);
-    const car = new Vehicle(physics, structuredClone(VehicleConfig), new THREE.Vector3(x, terrain.height(x, z) + 1.5, z));
+    const world = new World(new THREE.Scene(), physics);
+    const { x, z } = world.generator.findSpawn(0, 0);
+    world.prepare(x, z);
+    const car = new Vehicle(physics, structuredClone(VehicleConfig), new THREE.Vector3(x, world.heightAt(x, z) + 1.2, z),
+        (px, pz) => world.surfaceAt(px, pz));
     const run = (seconds: number, controls: ControlState) => {
         for (let i = 0; i < seconds / DT; i++) {
             car.fixedUpdate(controls, DT);
             physics.step();
             car.postPhysics();
+            const shift = world.update(car.position.x, car.position.z);
+            if (shift) car.shift(shift.dx, shift.dz);
         }
     };
     const upright = () => new THREE.Vector3(0, 1, 0).applyQuaternion(car.quaternion).y;
-    return { physics, terrain, car, run, upright };
+    return { physics, world, car, run, upright };
 }
 
 describe('Vehicle (headless)', () => {
@@ -47,7 +49,7 @@ describe('Vehicle (headless)', () => {
         run(4, { ...idle(), throttle: 1 });
         const speed = car.physics.speed;
         console.log('speed after 4 s throttle:', (speed * 3.6).toFixed(0), 'km/h, moved', car.position.distanceTo(start).toFixed(1), 'm');
-        expect(speed).toBeGreaterThan(13);
+        expect(speed).toBeGreaterThan(8); // real terrain: may be uphill (flat-ground numbers are in Handling.test)
         expect(upright()).toBeGreaterThan(0.7);
 
         const before = car.physics.speed;

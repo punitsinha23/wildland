@@ -76,6 +76,12 @@ export class VehiclePhysics {
         return this.flippedTime > this.config.flipPromptDelay;
     }
 
+    /** Floating-origin shift: move stored world positions back by (dx, dz). */
+    shift(dx: number, dz: number): void {
+        if (this.parkAnchor) { this.parkAnchor.x -= dx; this.parkAnchor.z -= dz; }
+        for (const w of this.wheels) { w.contactPoint.x -= dx; w.contactPoint.z -= dz; }
+    }
+
     /** Whether the weakest tire's friction can hold the car on the current slope. */
     private canHoldSlope(): boolean {
         let mu = Infinity;

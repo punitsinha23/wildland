@@ -53,9 +53,22 @@ export class Sky {
         this.scene.fog = new THREE.FogExp2(0xc3d3e0, 0.0022);
     }
 
+    /**
+     * Fog that is ~95% thick just before the edge of the loaded world, so chunks
+     * appear out of the haze instead of popping in.
+     */
+    setViewDistance(metres: number) {
+        const fog = this.scene.fog as THREE.FogExp2;
+        fog.density = 1.75 / (metres * 0.92);
+    }
+
     /** Keep the small, sharp shadow box centred on what the player is looking at. */
     follow(target: THREE.Vector3) {
         this.sun.target.position.copy(target);
         this.sun.position.copy(target).addScaledVector(this.sunDirection, 150);
+    }
+
+    centerOn(cameraPosition: THREE.Vector3) {
+    this.sky.position.copy(cameraPosition);
     }
 }

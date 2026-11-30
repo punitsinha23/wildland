@@ -1,8 +1,26 @@
-/** World generation settings. Everything that shapes the world lives here. */
+/** World generation and streaming settings. */
 export const WorldConfig = {
     seed: 'wildlands',
-    /** Size of the single M1 terrain patch, in metres. */
-    patchSize: 512,
-    /** Grid subdivisions per side (cell size = patchSize / patchSegments). */
-    patchSegments: 256,
+    /** Chunk edge length in metres. */
+    chunkSize: 128,
+    /** How many chunks out from the car's chunk are drawn (Medium preset: 6 ≈ 770 m). */
+    viewRadius: 6,
+    /**
+     * Grid segments per chunk side by ring distance (Chebyshev, in chunks) from the car:
+     * ring 0–1 → 64 (2 m cells, same as the colliders), ≤2 → 32, ≤4 → 16, else 8.
+     */
+    lods: [
+        { maxRing: 1, segments: 64 },
+        { maxRing: 2, segments: 32 },
+        { maxRing: 4, segments: 16 },
+        { maxRing: Infinity, segments: 8 },
+    ],
+    /** Chunks within this ring of the car get physics colliders (1 → 3×3). */
+    colliderRing: 1,
+    /** When the car is this far from the render origin, shift the world back (metres). */
+    originShiftDistance: 1024,
+    /** Main-thread budget for adding finished chunk meshes, in ms per frame (plan: < 3 ms terrain work). */
+    meshBudgetMs: 2,
+    /** Main-thread budget: heightfield colliders created per frame. */
+    collidersPerFrame: 1,
 };

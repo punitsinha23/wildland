@@ -6,53 +6,160 @@ const smoothstep = (e0: number, e1: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
     return t * t * (3 - 2 * t);
 };
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Everything the terrain knows about one point, from a single evaluation. */
+export interface TerrainSample {
+    height: number;
+    /** 0..1 — how much this point is on a dirt trail. */
+    trail: number;
+    /** 0..1 — how close to the bottom of a river valley. */
+    valley: number;
+    /** 0..1 — how mountainous this region is. */
+    mountain: number;
+}
 
 /**
  * The single source of truth for the terrain shape.
- * Rendering, physics, camera and (later) vegetation all sample `height()`,
- * so they always agree. Pure: same seed → same world.
+ * Rendering, physics, camera, spawning and (later) vegetation all sample it, so they
+ * always agree and chunk edges always line up. Pure: same seed → same world.
+ *
+ * All coordinates here are WORLD coordinates (64-bit JS numbers), never render space.
+ *
+ *   base     = fbm(5 octaves, 1/800)                  rolling hills, ±~35 m
+ *   mountain = ridged(5 octaves, 1/2500) × mask       peaks and ridges, up to ~450 m
+ *   mask     = smoothstep(fbm(1/6000))                where mountain ranges appear
+ *   valleys  = carved along |noise| ≈ 0               wide river valleys, −55 m
+ *   trails   = thin lines along another |noise| ≈ 0  flattened dirt paths between hills
+ * Domain warping bends everything so nothing looks grid-aligned.
  */
 export class TerrainGenerator {
-    private noise: NoiseFunction2D;
+    private base: NoiseFunction2D;
+    private warpX: NoiseFunction2D;
+    private warpZ: NoiseFunction2D;
+    private ridge: NoiseFunction2D;
+    private mask: NoiseFunction2D;
+    private valleyN: NoiseFunction2D;
+    private trailN: NoiseFunction2D;
     private mudNoise: NoiseFunction2D;
+    private _s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 };
     private _n = { x: 0, y: 1, z: 0 };
 
     constructor(seed: string) {
-        this.noise = createNoise2D(alea(seed));
-        this.mudNoise = createNoise2D(alea(seed + ':mud'));
+        // Each noise gets its own random offset: simplex noise is exactly 0 at (0, 0) for every
+        // seed, which would otherwise put the same valley and trail at the origin of every world.
+        const n = (salt: string): NoiseFunction2D => {
+            const rng = alea(seed + ':' + salt);
+            const noise = createNoise2D(rng);
+            const ox = (rng() - 0.5) * 2000, oz = (rng() - 0.5) * 2000;
+            return (x, z) => noise(x + ox, z + oz);
+        };
+        this.base = n('base');
+        this.warpX = n('warpX');
+        this.warpZ = n('warpZ');
+        this.ridge = n('ridge');
+        this.mask = n('mask');
+        this.valleyN = n('valley');
+        this.trailN = n('trail');
+        this.mudNoise = n('mud');
     }
 
-    /** Terrain height in metres at world position (x, z). */
-    height(x: number, z: number): number {
-        let frequency = 1 / 300;
-        let amplitude = 18;
-        let h = 0;
-        for (let octave = 0; octave < 3; octave++) {
-            h += this.noise(x * frequency, z * frequency) * amplitude;
-            frequency *= 2;
-            amplitude *= 0.45;
+    /** Full sample at world (x, z). Pass `out` to avoid allocating in hot loops. */
+    sample(x: number, z: number, out: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 }): TerrainSample {
+        // Domain warp: bend the input so features don't line up.
+        const wx = x + 140 * this.warpX(x / 1400, z / 1400);
+        const wz = z + 140 * this.warpZ(x / 1400, z / 1400);
+
+        // Rolling hills. Keep the first two octaves separately: that's the smooth shape
+        // trails follow (the higher octaves are the bumps a trail is cleared of).
+        let amp = 1, freq = 1 / 800, sum = 0, norm = 0, smooth = 0;
+        for (let o = 0; o < 5; o++) {
+            sum += this.base(wx * freq, wz * freq) * amp;
+            norm += amp;
+            if (o === 1) smooth = sum;
+            amp *= 0.42;
+            freq *= 2;
         }
-        return h;
+        const base = sum / norm;
+        const baseSmooth = smooth / norm;
+
+        // Where mountain ranges are.
+        const maskT = smoothstep(0.25, 0.6, this.mask(x / 6000, z / 6000));
+        // Ridged noise: sharp crests where |noise| ≈ 0.
+        let mountain = 0;
+        if (maskT > 0) {
+            amp = 1; freq = 1 / 2500; norm = 0;
+            for (let o = 0; o < 5; o++) {
+                const r = 1 - Math.abs(this.ridge(wx * freq, wz * freq));
+                mountain += r * r * amp;
+                norm += amp;
+                amp *= 0.45;
+                freq *= 2.1;
+            }
+            mountain = (mountain / norm) * maskT;
+        }
+
+        // River valleys: a trench where a low-frequency noise crosses zero.
+        const valley = 1 - smoothstep(0.0, 0.3, Math.abs(this.valleyN(wx / 3200, wz / 3200)));
+
+        // Trails: thin lines where another noise crosses zero; not up mountains or in rivers.
+        const trailLine = 1 - smoothstep(0.012, 0.03, Math.abs(this.trailN(wx / 700, wz / 700)));
+        const trail = trailLine * (1 - smoothstep(0.05, 0.25, mountain)) * (1 - smoothstep(0.5, 0.8, valley));
+
+        const valleyDepth = 55 * (1 - maskT * 0.5);
+        let h = base * 50 + mountain * 450 - valley * valleyDepth;
+        if (trail > 0) {
+            // Clear the bumps along the trail: blend towards the smooth hills.
+            const hSmooth = baseSmooth * 50 + mountain * 450 - valley * valleyDepth;
+            h = lerp(h, hSmooth, trail * 0.85);
+        }
+
+        out.height = h;
+        out.trail = trail;
+        out.valley = valley;
+        out.mountain = mountain;
+        return out;
+    }
+
+    /** Terrain height in metres at world (x, z). */
+    height(x: number, z: number): number {
+        return this.sample(x, z, this._s).height;
+    }
+
+    /** Surface normal from central differences of the height function (seam-free). */
+    normal(x: number, z: number, out: { x: number; y: number; z: number }, eps = 0.75) {
+        const dx = this.height(x + eps, z) - this.height(x - eps, z);
+        const dz = this.height(x, z + eps) - this.height(x, z - eps);
+        const nx = -dx, ny = 2 * eps, nz = -dz;
+        const len = Math.hypot(nx, ny, nz);
+        out.x = nx / len; out.y = ny / len; out.z = nz / len;
+        return out;
     }
 
     /**
-     * How much of each surface is at (x, z), summing to 1.
-     * Steep = rock, medium slope = dirt, low flat patches = mud, everything else grass.
+     * Surface mix from an existing sample + normal (no extra height evaluations).
+     * Steep = rock, trail or medium slope = dirt, flat valley floors = mud, else grass.
      */
-    surfaceWeights(x: number, z: number, out: SurfaceWeights = { grass: 0, dirt: 0, rock: 0, mud: 0 }): SurfaceWeights {
-        const h = this.height(x, z);
-        const slope = 1 - this.normal(x, z, this._n).y; // 0 = flat
-        const rock = smoothstep(0.22, 0.35, slope);
-        const dirt = smoothstep(0.08, 0.18, slope) * (1 - rock);
-        const low = smoothstep(-4, -10, h);
+    surfaceWeightsFrom(s: TerrainSample, normalY: number, x: number, z: number,
+        out: SurfaceWeights = { grass: 0, dirt: 0, rock: 0, mud: 0 }): SurfaceWeights {
+        const slope = 1 - normalY; // 0 = flat
+        const rock = Math.max(smoothstep(0.22, 0.35, slope), smoothstep(0.35, 0.6, s.mountain) * 0.8);
+        const dirt = Math.max(smoothstep(0.08, 0.18, slope), s.trail) * (1 - rock);
         const flat = 1 - smoothstep(0.03, 0.1, slope);
-        const patchy = smoothstep(0.0, 0.35, this.mudNoise(x / 70, z / 70));
-        const mud = low * flat * patchy * (1 - rock - dirt);
+        const patchy = smoothstep(-0.1, 0.35, this.mudNoise(x / 70, z / 70));
+        const mud = smoothstep(0.55, 0.9, s.valley) * flat * patchy * Math.max(0, 1 - rock - dirt);
         out.rock = rock;
         out.dirt = dirt;
         out.mud = mud;
         out.grass = Math.max(0, 1 - rock - dirt - mud);
         return out;
+    }
+
+    /** How much of each surface is at (x, z), summing to 1. */
+    surfaceWeights(x: number, z: number, out?: SurfaceWeights): SurfaceWeights {
+        const s = this.sample(x, z, { height: 0, trail: 0, valley: 0, mountain: 0 });
+        const n = this.normal(x, z, this._n);
+        return this.surfaceWeightsFrom(s, n.y, x, z, out);
     }
 
     /** The main surface type at (x, z) — what the tires feel. */
@@ -66,16 +173,16 @@ export class TerrainGenerator {
         return Math.acos(Math.min(1, n.y)) * 180 / Math.PI;
     }
 
-    /** Flattest point on a grid around (x, z) — used to pick a spawn point. */
+    /** Flattest point on a grid around (x, z). */
     flattestNear(x: number, z: number, radius = 60, step = 4): { x: number; z: number } {
         let best = { x, z };
-        let bestSlope = Infinity;
+        let bestScore = Infinity;
         for (let dx = -radius; dx <= radius; dx += step) {
             for (let dz = -radius; dz <= radius; dz += step) {
                 // Prefer flat, then close to the requested point.
                 const score = this.slope(x + dx, z + dz) + Math.hypot(dx, dz) * 0.02;
-                if (score < bestSlope) {
-                    bestSlope = score;
+                if (score < bestScore) {
+                    bestScore = score;
                     best = { x: x + dx, z: z + dz };
                 }
             }
@@ -83,13 +190,21 @@ export class TerrainGenerator {
         return best;
     }
 
-    /** Surface normal from central differences of the height function. */
-    normal(x: number, z: number, out: { x: number; y: number; z: number }, eps = 0.5) {
-        const dx = this.height(x + eps, z) - this.height(x - eps, z);
-        const dz = this.height(x, z + eps) - this.height(x, z - eps);
-        const nx = -dx, ny = 2 * eps, nz = -dz;
-        const len = Math.hypot(nx, ny, nz);
-        out.x = nx / len; out.y = ny / len; out.z = nz / len;
-        return out;
+    /** A good place to start: on a gentle trail near (x, z) if there is one, else the flattest spot. */
+    findSpawn(x = 0, z = 0, radius = 600, step = 8): { x: number; z: number } {
+        let best: { x: number; z: number } | null = null;
+        let bestDist = Infinity;
+        for (let dx = -radius; dx <= radius; dx += step) {
+            for (let dz = -radius; dz <= radius; dz += step) {
+                const d = Math.hypot(dx, dz);
+                if (d >= bestDist) continue;
+                const s = this.sample(x + dx, z + dz, this._s);
+                if (s.trail > 0.9 && s.valley < 0.3 && this.slope(x + dx, z + dz) < 6) {
+                    best = { x: x + dx, z: z + dz };
+                    bestDist = d;
+                }
+            }
+        }
+        return best ?? this.flattestNear(x, z);
     }
 }

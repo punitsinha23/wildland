@@ -1,0 +1,109 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { PhysicsWorld } from '@/physics/PhysicsWorld';
+import { TerrainGenerator } from '@/world/TerrainGenerator';
+import { buildChunk } from '@/world/ChunkBuilder';
+import { World } from '@/world/World';
+import { WorldConfig } from '@/config/WorldConfig';
+
+const SIZE = WorldConfig.chunkSize;
+
+/** Height of grid vertex (i, j) in a chunk built with n segments. */
+const hAt = (d: ReturnType<typeof buildChunk>, i: number, j: number) => d.positions[(j * (d.segments + 1) + i) * 3 + 1];
+
+describe('Terrain generator', () => {
+    it('is deterministic per seed, and different seeds give different worlds', () => {
+        const a = new TerrainGenerator('a'), a2 = new TerrainGenerator('a'), b = new TerrainGenerator('b');
+        for (const [x, z] of [[0, 0], [123.4, -567.8], [20_000, 15_000], [-98_765, 43_210]]) {
+            expect(a.height(x, z)).toBe(a2.height(x, z));
+            expect(a.height(x, z)).not.toBe(b.height(x, z));
+        }
+    });
+});
+
+describe('Chunks', () => {
+    const gen = new TerrainGenerator('wildlands');
+
+    it('share exactly the same heights along their edges (same LOD)', () => {
+        const a = buildChunk(gen, 3, -2, 64, SIZE, false);
+        const east = buildChunk(gen, 4, -2, 64, SIZE, false);
+        const south = buildChunk(gen, 3, -1, 64, SIZE, false);
+        for (let t = 0; t <= 64; t++) {
+            expect(hAt(a, 64, t)).toBe(hAt(east, 0, t));   // a's east edge = east's west edge
+            expect(hAt(a, t, 64)).toBe(hAt(south, t, 0));  // a's south edge = south's north edge
+        }
+    });
+
+    it('line up across LOD levels at every shared vertex', () => {
+        const fine = buildChunk(gen, 0, 0, 64, SIZE, false);
+        const coarse = buildChunk(gen, 1, 0, 16, SIZE, false);
+        for (let t = 0; t <= 16; t++) expect(hAt(coarse, 0, t)).toBe(hAt(fine, 64, t * 4));
+    });
+
+    it('has skirts hanging below every edge vertex', () => {
+        const d = buildChunk(gen, 0, 0, 8, SIZE, false);
+        const grid = 9 * 9;
+        for (let k = 0; k < 4 * 9; k++) {
+            const y = d.positions[(grid + k) * 3 + 1];
+            const x = d.positions[(grid + k) * 3], z = d.positions[(grid + k) * 3 + 2];
+            expect(y).toBeLessThan(gen.height(x, z) - 1);
+            expect(x === 0 || x === SIZE || z === 0 || z === SIZE).toBe(true);
+        }
+    });
+});
+
+describe('World streaming', () => {
+    beforeAll(async () => { await RAPIER.init(); });
+
+    it('colliders match the height function', () => {
+        const physics = new PhysicsWorld(1 / 60);
+        const world = new World(new THREE.Scene(), physics);
+        world.prepare(0, 0);
+        physics.world.step();
+        // Inside the 3×3 collider area around chunk (0,0), i.e. world x, z in [-128, 256); includes edges and corners.
+        for (const [x, z] of [[0, 0], [37.3, -91.6], [-100, 120], [128, 128], [250, -120]]) {
+            const hit = physics.castRay({ x, y: 2000, z }, { x: 0, y: -1, z: 0 }, 4000);
+            expect(hit).not.toBeNull();
+            expect(hit!.point.y).toBeCloseTo(world.heightAt(x, z), 0);
+        }
+    });
+
+    it('drives 20 km in a straight line: ground under the car the whole way, bounded memory, floating origin', { timeout: 120_000 }, () => {
+        const physics = new PhysicsWorld(1 / 60);
+        const scene = new THREE.Scene();
+        const world = new World(scene, physics);
+        // A probe stands in for the car (render-space position).
+        let x = 0, z = 0;
+        world.prepare(x, z);
+        let maxChunks = 0, maxColliders = 0, maxRender = 0, maxMeshes = 0;
+        const step = 32; // metres per update (≈ 115 km/h at 60 fps would be 0.5 m — this is a fast-forward)
+        for (let travelled = 0; travelled <= 20_000; travelled += step) {
+            const shift = world.update(x, z);
+            if (shift) { x -= shift.dx; z -= shift.dz; }
+            const s = world.chunks.stats;
+            maxChunks = Math.max(maxChunks, s.chunks);
+            maxColliders = Math.max(maxColliders, s.colliders);
+            maxMeshes = Math.max(maxMeshes, scene.children.length);
+            maxRender = Math.max(maxRender, Math.hypot(x, z));
+            expect(world.chunks.hasColliderAt(world.origin.toWorldX(x), world.origin.toWorldZ(z))).toBe(true);
+
+            if (travelled % 4000 === 0) {
+                physics.world.step(); // refresh the query pipeline after colliders moved
+                const hit = physics.castRay({ x, y: 2000, z }, { x: 0, y: -1, z: 0 }, 4000);
+                expect(hit).not.toBeNull();
+                expect(hit!.point.y).toBeCloseTo(world.heightAt(x, z), 0);
+            }
+            x += step;
+        }
+        const worldX = world.origin.toWorldX(x);
+        console.log(`20 km: world x ${worldX.toFixed(0)}, origin shifts ${world.origin.shifts}, max |render pos| ${maxRender.toFixed(0)} m, ` +
+            `max chunks ${maxChunks}, max meshes in scene ${maxMeshes}, max colliders ${maxColliders}`);
+        expect(worldX).toBeGreaterThan(20_000);
+        expect(world.origin.shifts).toBeGreaterThanOrEqual(19);
+        expect(maxRender).toBeLessThan(WorldConfig.originShiftDistance + step + 1);
+        const R = WorldConfig.viewRadius + 1.5;
+        expect(maxChunks).toBeLessThan(Math.PI * R * R + 4 * R); // bounded: nothing leaks as we drive
+        expect(maxColliders).toBeLessThanOrEqual(25);
+    });
+});

@@ -98,6 +98,14 @@ export class Vehicle {
         this.snapTransforms();
     }
 
+    /** Floating-origin shift: move the car (body and interpolation state) back by (dx, dz). */
+    shift(dx: number, dz: number): void {
+        const t = this.body.translation();
+        this.body.setTranslation({ x: t.x - dx, y: t.y, z: t.z - dz }, true);
+        for (const v of [this.prevPos, this.currPos, this.root.position]) { v.x -= dx; v.z -= dz; }
+        this.physics.shift(dx, dz);
+    }
+
     /** Heading around world Y (0 = facing +Z). */
     get yaw(): number {
         const f = new THREE.Vector3(0, 0, 1).applyQuaternion(this.currQuat);
