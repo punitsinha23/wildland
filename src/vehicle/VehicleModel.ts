@@ -18,6 +18,7 @@ export async function loadVehicleModel(config: VehicleConfigType): Promise<THREE
         if (!(o instanceof THREE.Mesh)) return;
         o.castShadow = true;
         o.receiveShadow = true;
+        o.geometry = compactGroups(o.geometry);
         o.material = Array.isArray(o.material) ? o.material.map(toStandard) : toStandard(o.material);
     });
     fbx.children.filter((c) => DROP.test(c.name)).forEach((c) => fbx.remove(c));
@@ -49,4 +50,31 @@ function toStandard(m: THREE.Material): THREE.Material {
         emissiveIntensity: isLight ? 0.8 : 0,
         flatShading: false,
     });
+}
+
+/**
+ * The FBX loader leaves meshes split into hundreds of tiny material groups (one per run of
+ * faces), and every group is a separate draw call — 336 for this truck, doubled by the shadow
+ * pass. Reorder the triangles so each material's faces are contiguous: one group per material.
+ */
+function compactGroups(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+    if (geometry.groups.length <= 1) return geometry;
+    const count = geometry.index ? geometry.index.count : geometry.attributes.position.count;
+    const source = geometry.index ? geometry.index.array : null;
+    const byMaterial = new Map<number, number[]>();
+    for (const g of geometry.groups) {
+        const list = byMaterial.get(g.materialIndex ?? 0) ?? [];
+        const end = Math.min(g.start + g.count, count);
+        for (let i = g.start; i < end; i++) list.push(source ? source[i] : i);
+        byMaterial.set(g.materialIndex ?? 0, list);
+    }
+    const index: number[] = [];
+    const out = geometry.clone();
+    out.clearGroups();
+    for (const [material, list] of [...byMaterial].sort((a, b) => a[0] - b[0])) {
+        out.addGroup(index.length, list.length, material);
+        for (const v of list) index.push(v);
+    }
+    out.setIndex(index);
+    return out;
 }

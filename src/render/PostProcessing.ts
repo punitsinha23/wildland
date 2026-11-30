@@ -1,0 +1,98 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+
+/**
+ * Bloom + colour grading. The scene renders into an HDR buffer, bright highlights (sky near
+ * the sun, sunsets, headlights) get a soft glow, then OutputPass tone-maps to sRGB and a
+ * grading pass adds a touch of saturation/contrast, a time-of-day tint and a soft vignette.
+ * When disabled (Low preset) the scene renders directly, with no extra cost.
+ */
+export class PostProcessing {
+    enabled = true;
+    /** Sun glare / glow amount (1 = default, 0 = none). */
+    glare = 1;
+    private composer: EffectComposer;
+    private bloom: UnrealBloomPass;
+    private grade: ShaderPass;
+    private renderer: THREE.WebGLRenderer;
+    private scene: THREE.Scene;
+    private camera: THREE.Camera;
+
+    constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+        this.renderer = renderer;
+        this.scene = scene;
+        this.camera = camera;
+        this.composer = new EffectComposer(renderer);
+        this.composer.addPass(new RenderPass(scene, camera));
+        // Half-resolution bloom: soft anyway, and much cheaper on integrated GPUs.
+        this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.2, 0.3, 7);
+        // Safety net: clamp what feeds the bloom, so a single extreme or broken pixel (a glint,
+        // a NaN) can never bloom into a full-screen flash.
+        const hp = (this.bloom as unknown as { materialHighPassFilter: THREE.ShaderMaterial }).materialHighPassFilter;
+        hp.fragmentShader = hp.fragmentShader.replace(
+            'vec4 texel = texture2D( tDiffuse, vUv );',
+            'vec4 texel = texture2D( tDiffuse, vUv );\n\t\t\tif ( any( isnan( texel.rgb ) ) ) texel.rgb = vec3( 0.0 );\n\t\t\ttexel.rgb = min( texel.rgb, vec3( 30.0 ) );');
+        hp.needsUpdate = true;
+        this.composer.addPass(this.bloom);
+        this.composer.addPass(new OutputPass());
+        this.grade = new ShaderPass({
+            uniforms: {
+                tDiffuse: { value: null },
+                uSaturation: { value: 1.12 },
+                uContrast: { value: 1.06 },
+                uTint: { value: new THREE.Color(1, 1, 1) },
+                uVignette: { value: 0.28 },
+            },
+            vertexShader: /* glsl */ `
+                varying vec2 vUv;
+                void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+            fragmentShader: /* glsl */ `
+                uniform sampler2D tDiffuse;
+                uniform float uSaturation, uContrast, uVignette;
+                uniform vec3 uTint;
+                varying vec2 vUv;
+                void main() {
+                    vec4 c = texture2D(tDiffuse, vUv);
+                    float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+                    c.rgb = mix(vec3(l), c.rgb, uSaturation);
+                    c.rgb = (c.rgb - 0.5) * uContrast + 0.5;
+                    c.rgb *= uTint;
+                    float d = distance(vUv, vec2(0.5));
+                    c.rgb *= 1.0 - uVignette * smoothstep(0.35, 0.85, d);
+                    gl_FragColor = vec4(clamp(c.rgb, 0.0, 1.0), c.a);
+                }`,
+        });
+        this.composer.addPass(this.grade);
+    }
+
+    /** Warm at sunrise/sunset, neutral by day, cool and slightly desaturated at night. */
+    setTimeOfDay(daylight: number, golden: number): void {
+        const tint = this.grade.uniforms.uTint.value as THREE.Color;
+        tint.setRGB(1, 1, 1)
+            .lerp(_c.setRGB(1.06, 0.98, 0.9), golden)
+            .lerp(_c.setRGB(0.88, 0.95, 1.1), 1 - daylight);
+        this.grade.uniforms.uSaturation.value = 0.9 + 0.22 * daylight;
+        // The sky is very bright in HDR (≈ 2–8× white towards the sun; the disc is capped at 24),
+        // the ground ≈ 0.25. By day only the sun and its tight halo bloom — a soft glare, not a
+        // white-out; at night headlights, lamps and stars do.
+        this.bloom.threshold = 1.2 + 11 * daylight;
+        this.bloom.strength = (0.16 + 0.22 * (1 - daylight) + 0.1 * golden) * this.glare;
+    }
+
+    setSize(width: number, height: number, pixelRatio: number): void {
+        this.composer.setPixelRatio(pixelRatio);
+        this.composer.setSize(width, height);
+        this.bloom.resolution.set((width * pixelRatio) / 2, (height * pixelRatio) / 2);
+    }
+
+    render(): void {
+        if (this.enabled) this.composer.render();
+        else this.renderer.render(this.scene, this.camera);
+    }
+}
+
+const _c = new THREE.Color();

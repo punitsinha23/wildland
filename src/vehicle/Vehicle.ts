@@ -12,6 +12,8 @@ export class Vehicle {
     readonly root = new THREE.Group();
 
     private config: VehicleConfigType;
+    private headlight: THREE.SpotLight;
+    private lampMaterials: THREE.MeshStandardMaterial[] = [];
     private wheelPivots: THREE.Group[] = [];
     private wheelSpinners: THREE.Group[] = [];
     // Physics transforms at the previous and current fixed step, for interpolation.
@@ -58,6 +60,16 @@ export class Vehicle {
         this.physics = new VehiclePhysics(this.body, world, config, surfaceAt);
         if (model) this.useModel(model);
         else this.buildPlaceholder();
+
+        // Headlights: one spot light (cheaper than two) from the front bumper, aimed ahead and slightly down.
+        this.headlight = new THREE.SpotLight(0xfff1d6, 0, 90, THREE.MathUtils.degToRad(32), 0.45, 1.6);
+        this.headlight.position.set(0, 0.35, c.halfLength * 0.85);
+        this.headlight.target.position.set(0, -1.6, c.halfLength + 18);
+        this.root.add(this.headlight, this.headlight.target);
+        this.root.traverse((o) => {
+            const mats = (o as THREE.Mesh).isMesh ? [(o as THREE.Mesh).material].flat() : [];
+            for (const m of mats) if (m instanceof THREE.MeshStandardMaterial && m.emissiveIntensity > 0) this.lampMaterials.push(m);
+        });
         this.snapTransforms();
     }
 
@@ -96,6 +108,13 @@ export class Vehicle {
         this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
         this.physics.flippedTime = 0;
         this.snapTransforms();
+    }
+
+    /** 0 = off, 1 = full beam. Also brightens the lamp glass. */
+    setHeadlights(level: number): void {
+        this.headlight.intensity = 260 * level;
+        this.headlight.visible = level > 0.01;
+        for (const m of this.lampMaterials) m.emissiveIntensity = 0.8 + 2.5 * level;
     }
 
     /** Floating-origin shift: move the car (body and interpolation state) back by (dx, dz). */

@@ -1,4 +1,6 @@
 import type { TerrainGenerator, TerrainSample } from '@/world/TerrainGenerator';
+import { placeVegetation } from '@/world/VegetationPlacement';
+import { grassColor } from '@/world/TerrainPalette';
 
 /** Everything needed to show (and optionally collide with) one terrain chunk. Pure data, transferable. */
 export interface ChunkData {
@@ -10,19 +12,18 @@ export interface ChunkData {
     positions: Float32Array;
     normals: Float32Array;
     colors: Float32Array;
+    /** Surface weights per vertex as bytes: grass, dirt, rock, mud (the shader blends the palette with them). */
+    surface: Uint8Array;
+    /** Per vertex, 0..255: how much of a worn trail this is (lighter, packed earth). */
+    trail: Uint8Array;
+    /** Trees, rocks and logs in this chunk (see VegetationPlacement: 8 floats each). */
+    vegetation: Float32Array;
     /** Heights for a Rapier heightfield, column-major (ix * (n + 1) + iz). Only for collider-resolution chunks. */
     colliderHeights?: Float32Array;
     minY: number;
     maxY: number;
 }
 
-// Surface colours (linear-ish sRGB values, 0..1).
-const GRASS = [0.31, 0.42, 0.18];
-const DRY = [0.49, 0.46, 0.27];
-const DIRT = [0.45, 0.35, 0.23];
-const ROCK = [0.47, 0.45, 0.42];
-const MUD = [0.23, 0.18, 0.13];
-const SNOWLINE_ROCK = [0.58, 0.57, 0.55];
 
 /**
  * Build one chunk's geometry data from the height function.
@@ -45,6 +46,9 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
     const positions = new Float32Array(vertCount * 3);
     const normals = new Float32Array(vertCount * 3);
     const colors = new Float32Array(vertCount * 3);
+    const surface = new Uint8Array(vertCount * 4);
+    const trail = new Uint8Array(vertCount);
+    const grass: [number, number, number] = [0, 0, 0];
     const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 };
     const nrm = { x: 0, y: 1, z: 0 };
     const w = { grass: 0, dirt: 0, rock: 0, mud: 0 };
@@ -63,14 +67,13 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
             positions[v + 2] = j * cell;
             normals[v] = nrm.x; normals[v + 1] = nrm.y; normals[v + 2] = nrm.z;
 
-            // Grass gets drier with height; high mountains turn pale rock.
-            const dry = smooth(10, 60, s.height);
-            const pale = smooth(220, 380, s.height);
-            for (let k = 0; k < 3; k++) {
-                const grass = GRASS[k] + (DRY[k] - GRASS[k]) * dry;
-                const rock = ROCK[k] + (SNOWLINE_ROCK[k] - ROCK[k]) * pale;
-                colors[v + k] = grass * w.grass + DIRT[k] * w.dirt + rock * w.rock + MUD[k] * w.mud;
-            }
+            // The vertex colour is just the local grass colour (lush ↔ dry); the shader blends
+            // it with the dirt, trail, rock and mud colours using the surface weights.
+            grassColor(gen.dryness(wx, wz, s.height, s.valley), grass);
+            colors[v] = grass[0]; colors[v + 1] = grass[1]; colors[v + 2] = grass[2];
+            trail[j * (n + 1) + i] = Math.round(s.trail * 255);
+            const sv = (j * (n + 1) + i) * 4;
+            surface[sv] = w.grass * 255; surface[sv + 1] = w.dirt * 255; surface[sv + 2] = w.rock * 255; surface[sv + 3] = w.mud * 255;
             if (s.height < minY) minY = s.height;
             if (s.height > maxY) maxY = s.height;
         }
@@ -87,6 +90,8 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
         positions[dst + 2] = positions[src + 2];
         normals.copyWithin(dst, src, src + 3);
         colors.copyWithin(dst, src, src + 3);
+        surface.copyWithin(k * 4, (src / 3) * 4, (src / 3) * 4 + 4);
+        trail[k] = trail[src / 3];
         k++;
     };
     for (let i = 0; i <= n; i++) edge(i, 0);   // north (z = 0)
@@ -105,7 +110,8 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
         }
     }
 
-    return { cx, cz, segments: n, size, positions, normals, colors, colliderHeights, minY: minY - depth, maxY };
+    const vegetation = placeVegetation(gen, cx, cz, size);
+    return { cx, cz, segments: n, size, positions, normals, colors, surface, trail, vegetation, colliderHeights, minY: minY - depth, maxY };
 }
 
 /** Triangle indices for a chunk with `n` segments (grid + skirts). Same for every chunk of that LOD, so cache it. */
@@ -134,9 +140,4 @@ export function buildChunkIndex(n: number): Uint32Array {
     strip((t) => t * (n + 1), gridCount + 2 * (n + 1));           // west
     strip((t) => t * (n + 1) + n, gridCount + 3 * (n + 1));       // east
     return new Uint32Array(out);
-}
-
-function smooth(e0: number, e1: number, x: number): number {
-    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-    return t * t * (3 - 2 * t);
 }

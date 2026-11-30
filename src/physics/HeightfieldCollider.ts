@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
+import { VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
 
 /**
  * A fixed body with a heightfield collider for one terrain chunk.
@@ -14,4 +15,35 @@ export function createHeightfieldBody(physics: PhysicsWorld, heights: Float32Arr
         body,
     );
     return body;
+}
+
+/**
+ * Solid obstacles for one chunk's vegetation, attached to the chunk's terrain body:
+ * tree trunks (cylinders), big rocks (balls — the wheels ride over them) and logs (boxes).
+ * Small rocks and saplings are left out so the car isn't stopped by every pebble.
+ */
+export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.RigidBody, vegetation: Float32Array, size: number): number {
+    let added = 0;
+    const half = size / 2;
+    for (let i = 0; i < vegetation.length; i += VEG_STRIDE) {
+        const cat = vegetation[i];
+        const x = vegetation[i + 2] - half, y = vegetation[i + 3], z = vegetation[i + 4] - half;
+        const rot = vegetation[i + 5], sz = vegetation[i + 6];
+        let desc: RAPIER.ColliderDesc | null = null;
+        if (cat === VegCategory.Broadleaf || cat === VegCategory.Conifer || cat === VegCategory.Bare) {
+            const radius = Math.min(0.5, Math.max(0.2, sz * 0.03));
+            const halfHeight = Math.min(4, sz * 0.35);
+            desc = RAPIER.ColliderDesc.cylinder(halfHeight, radius).setTranslation(x, y + halfHeight, z);
+        } else if (cat === VegCategory.Rock && sz > 0.9) {
+            desc = RAPIER.ColliderDesc.ball(sz * 0.38).setTranslation(x, y + sz * 0.12, z);
+        } else if (cat === VegCategory.Log) {
+            const q = { x: 0, y: Math.sin(rot / 2), z: 0, w: Math.cos(rot / 2) };
+            desc = RAPIER.ColliderDesc.cuboid(sz * 0.5, 0.22, 0.25).setTranslation(x, y + 0.22, z).setRotation(q);
+        }
+        if (desc) {
+            physics.world.createCollider(desc.setFriction(0.8), body);
+            added++;
+        }
+    }
+    return added;
 }

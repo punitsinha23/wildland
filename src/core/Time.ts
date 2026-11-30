@@ -6,6 +6,8 @@ export class Time {
     alpha = 0
     /** Real seconds since the previous frame (clamped). */
     frameDt = 0;
+    /** Real seconds since start (clamped per frame). */
+    elapsedReal = 0;
 
     tick(): number {
         const now = performance.now() / 1000;
@@ -13,6 +15,7 @@ export class Time {
         this.last = now;
         frame = Math.min(frame, 0.25);
         this.frameDt = frame;
+        this.elapsedReal += frame;
 
         this.accumulator += frame;
         let step = 0;

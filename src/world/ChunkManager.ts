@@ -6,7 +6,8 @@ import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { ChunkRequest } from '@/world/TerrainWorker';
 import { WorldConfig } from '@/config/WorldConfig';
 import { buildChunk, buildChunkIndex, type ChunkData } from '@/world/ChunkBuilder';
-import { createHeightfieldBody } from '@/physics/HeightfieldCollider';
+import { createHeightfieldBody, addVegetationColliders } from '@/physics/HeightfieldCollider';
+import { TerrainMaterial } from '@/world/TerrainMaterial';
 
 type Config = typeof WorldConfig;
 
@@ -19,6 +20,7 @@ interface Chunk {
     inFlight: number;     // segments requested from a worker (0 = none)
     mesh?: THREE.Mesh;
     heights?: Float32Array;   // collider-resolution heights, kept while near the car
+    vegetation?: Float32Array; // trees, rocks and logs (same for every LOD)
     body?: RAPIER.RigidBody;
 }
 
@@ -44,7 +46,8 @@ export class ChunkManager {
     private nextId = 1;
     private centerX = NaN;
     private centerZ = NaN;
-    private material: THREE.MeshStandardMaterial;
+    readonly terrainMaterial: TerrainMaterial;
+    private material: THREE.Material;
     private indexCache = new Map<number, Uint32Array>();
     private readonly colliderSegments: number;
     private readonly sync: boolean;
@@ -55,6 +58,8 @@ export class ChunkManager {
     private origin: FloatingOrigin;
     private config: Config;
     viewRadius: number;
+    /** Called when a chunk's vegetation becomes known, and when the chunk is unloaded (data = null). */
+    onVegetation?: (cx: number, cz: number, data: Float32Array | null) => void;
 
     constructor(scene: THREE.Scene, physics: PhysicsWorld, generator: TerrainGenerator,
         origin: FloatingOrigin, config: Config = WorldConfig) {
@@ -65,7 +70,9 @@ export class ChunkManager {
         this.config = config;
         this.viewRadius = config.viewRadius;
         this.colliderSegments = config.lods[0].segments;
-        this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+        // The detail texture needs a DOM-free DataTexture only; fine in Node tests too.
+        this.terrainMaterial = new TerrainMaterial();
+        this.material = this.terrainMaterial.material;
 
         this.sync = typeof Worker === 'undefined';
         if (!this.sync) {
@@ -122,6 +129,7 @@ export class ChunkManager {
 
     /** Floating-origin shift: move every chunk mesh and collider back by (dx, dz). */
     shift(dx: number, dz: number): void {
+        this.terrainMaterial.setOriginOffset(this.origin.offsetX, this.origin.offsetZ);
         for (const c of this.chunks.values()) {
             if (c.mesh) {
                 c.mesh.position.x -= dx;
@@ -158,7 +166,7 @@ export class ChunkManager {
     dispose(): void {
         for (const c of [...this.chunks.values()]) this.unload(c);
         this.workers.forEach((w) => w.terminate());
-        this.material.dispose();
+        this.terrainMaterial.dispose();
     }
 
     // --- internals -------------------------------------------------------------
@@ -233,6 +241,10 @@ export class ChunkManager {
         if (!c) return; // unloaded while it was being built
         if (c.inFlight === d.segments) c.inFlight = 0;
         if (d.colliderHeights) c.heights = d.colliderHeights;
+        if (!c.vegetation) {
+            c.vegetation = d.vegetation;
+            this.onVegetation?.(c.cx, c.cz, d.vegetation);
+        }
         // Stale LOD: only use it if nothing is shown yet (better than a hole).
         if (d.segments !== c.want && c.shown !== 0) return;
         if (d.segments === c.shown) return;
@@ -241,6 +253,8 @@ export class ChunkManager {
         geometry.setAttribute('position', new THREE.BufferAttribute(d.positions, 3));
         geometry.setAttribute('normal', new THREE.BufferAttribute(d.normals, 3));
         geometry.setAttribute('color', new THREE.BufferAttribute(d.colors, 3));
+        geometry.setAttribute('surface', new THREE.BufferAttribute(d.surface, 4, true));
+        geometry.setAttribute('trail', new THREE.BufferAttribute(d.trail, 1, true));
         geometry.setIndex(new THREE.BufferAttribute(this.indexFor(d.segments), 1));
         // Bounds from the known extents (cheaper than scanning every vertex).
         const s = d.size;
@@ -278,6 +292,7 @@ export class ChunkManager {
             if (budget <= 0 && c.ring !== 0) break;
             c.body = createHeightfieldBody(this.physics, c.heights, this.colliderSegments, s,
                 this.origin.toRenderX((c.cx + 0.5) * s), this.origin.toRenderZ((c.cz + 0.5) * s));
+            if (c.vegetation) addVegetationColliders(this.physics, c.body, c.vegetation, s);
             budget--;
         }
     }
@@ -288,6 +303,7 @@ export class ChunkManager {
             c.mesh.geometry.dispose();
         }
         if (c.body) this.physics.world.removeRigidBody(c.body);
+        if (c.vegetation) this.onVegetation?.(c.cx, c.cz, null);
         this.chunks.delete(key(c.cx, c.cz));
     }
 

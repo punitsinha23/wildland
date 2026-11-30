@@ -31,7 +31,7 @@ ctx.onmessage = (e) => {
         currentSeed = r.seed;
     }
     const data = buildChunk(generator, r.cx, r.cz, r.segments, r.size, r.withCollider);
-    const transfer: Transferable[] = [data.positions.buffer, data.normals.buffer, data.colors.buffer];
+    const transfer: Transferable[] = [data.positions.buffer, data.normals.buffer, data.colors.buffer, data.surface.buffer, data.trail.buffer, data.vegetation.buffer];
     if (data.colliderHeights) transfer.push(data.colliderHeights.buffer);
     ctx.postMessage({ id: r.id, data }, transfer);
 };

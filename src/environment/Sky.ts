@@ -1,42 +1,82 @@
 import * as THREE from 'three';
 import { Sky as ThreeSky } from 'three/addons/objects/Sky.js';
+import type { DayNight } from '@/environment/DayNight';
 
-/** Sky dome, sun light (with a shadow box that follows the car), ambient light and fog. */
+/**
+ * Sky dome, sun/moon light (with a shadow box that follows the car), ambient light and fog.
+ * Colours and directions come from DayNight every frame.
+ */
 export class Sky {
     readonly sun: THREE.DirectionalLight;
-    private sky = new ThreeSky();
-    private sunDirection = new THREE.Vector3();
+    readonly hemi: THREE.HemisphereLight;
+    readonly sky = new ThreeSky();
+    /** Dark-blue gradient with stars, faded in as daylight goes (the sky shader turns black at night). */
+    private night: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+    private lightDirection = new THREE.Vector3(0, 1, 0);
     private scene: THREE.Scene;
+    private renderer: THREE.WebGLRenderer;
+    private moonColor = new THREE.Color(0.55, 0.65, 1);
 
-    constructor(scene: THREE.Scene) {
+    constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
         this.scene = scene;
+        this.renderer = renderer;
         this.sun = new THREE.DirectionalLight(0xfff1dd, 3);
-        this.setup();
-    }
+        this.hemi = new THREE.HemisphereLight(0xbfd8ff, 0x5a4a32, 0.8);
 
-    private setup() {
         this.sky.scale.setScalar(1000);
-
-        const uniforms = this.sky.material.uniforms;
-
-        uniforms['turbidity'].value = 8;
-        uniforms['rayleigh'].value = 2;
-        uniforms['mieCoefficient'].value = 0.005;
-        uniforms['mieDirectionalG'].value = 0.8;
-
-        const phi = THREE.MathUtils.degToRad(60);
-        const theta = THREE.MathUtils.degToRad(180);
-
-        this.sunDirection.setFromSphericalCoords(1, phi, theta);
-
-        uniforms['sunPosition'].value.copy(this.sunDirection);
-
+        const u = this.sky.material.uniforms;
+        // Haze around the sun: less of it and more concentrated than the defaults, so looking
+        // towards the sun gives a halo, not a sky that's white from edge to edge.
+        u['mieCoefficient'].value = 0.0025;
+        u['mieDirectionalG'].value = 0.88;
+        // The stock sky shader makes the sun disc up to ~60 000× white. That overflows the HDR
+        // buffer (a black dot in the sun) and floods the whole screen with bloom. Cap it: still
+        // far brighter than white, so the sun and its halo keep a soft glare.
+        this.sky.material.fragmentShader = this.sky.material.fragmentShader.replace(
+            'gl_FragColor = vec4( texColor, 1.0 );',
+            'gl_FragColor = vec4( min( texColor, vec3( 24.0 ) ), 1.0 );');
+        this.sky.material.needsUpdate = true;
         this.scene.add(this.sky);
 
-        // Sun: same direction as the sky's sun so shadows match what you see.
+        this.night = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), new THREE.ShaderMaterial({
+            uniforms: { uOpacity: { value: 0 }, uTime: { value: 0 } },
+            vertexShader: /* glsl */ `
+                varying vec3 vDir;
+                void main() {
+                    vDir = normalize(position);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    gl_Position.z = gl_Position.w; // at the far plane, like the sky shader
+                }`,
+            fragmentShader: /* glsl */ `
+                uniform float uOpacity;
+                uniform float uTime;
+                varying vec3 vDir;
+                float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 45.164))) * 43758.5453); }
+                void main() {
+                    float up = clamp(vDir.y, 0.0, 1.0);
+                    vec3 horizon = vec3(0.045, 0.065, 0.11);
+                    vec3 zenith = vec3(0.006, 0.01, 0.03);
+                    vec3 col = mix(horizon, zenith, pow(up, 0.6));
+                    // Stars: a few random cells on a direction grid light up, twinkling slightly.
+                    vec3 cell = floor(vDir * 260.0);
+                    float h = hash(cell);
+                    float star = step(0.9965, h) * smoothstep(0.0, 0.15, vDir.y);
+                    star *= 0.6 + 0.4 * sin(uTime * (1.0 + h * 3.0) + h * 40.0);
+                    col += vec3(0.85, 0.9, 1.0) * star * (h - 0.9965) * 280.0;
+                    gl_FragColor = vec4(col, uOpacity);
+                    #include <colorspace_fragment>
+                }`,
+            side: THREE.BackSide,
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+        }));
+        this.night.renderOrder = 1; // after the sky box
+        this.night.frustumCulled = false;
+        this.scene.add(this.night);
+
         const s = this.sun.shadow;
         this.sun.castShadow = true;
-        s.mapSize.set(1024, 1024);
         s.camera.left = -60;
         s.camera.right = 60;
         s.camera.top = 60;
@@ -45,12 +85,57 @@ export class Sky {
         s.camera.far = 400;
         s.bias = -0.0005;
         s.normalBias = 0.05;
-        this.scene.add(this.sun, this.sun.target);
-
-        this.scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x5a4a32, 0.8));
+        this.setShadowMapSize(1024);
+        this.scene.add(this.sun, this.sun.target, this.hemi);
 
         // Fog colour ≈ sky horizon so the terrain edge melts into the sky.
         this.scene.fog = new THREE.FogExp2(0xc3d3e0, 0.0022);
+    }
+
+    /** Apply the current time of day to sky, lights and fog. */
+    apply(dn: DayNight, elapsed: number): void {
+        const st = dn.state;
+        const u = this.sky.material.uniforms;
+        u['sunPosition'].value.copy(dn.sunDirection);
+        u['rayleigh'].value = st.rayleigh;
+        u['turbidity'].value = st.turbidity;
+        u['time'].value = elapsed; // drifting clouds
+        const nightAmount = 1 - THREE.MathUtils.smoothstep(st.sunHeight, -0.16, 0.02);
+        this.night.material.uniforms.uOpacity.value = nightAmount;
+        this.night.material.uniforms.uTime.value = elapsed;
+        this.night.visible = nightAmount > 0.001;
+
+        // One directional light: the sun by day, the moon (opposite the sun) at night.
+        const night = st.sunIntensity < st.moonIntensity;
+        if (night) {
+            this.lightDirection.copy(dn.sunDirection).negate();
+            this.lightDirection.y = Math.max(0.35, this.lightDirection.y);
+            this.lightDirection.normalize();
+            this.sun.color.copy(this.moonColor);
+            this.sun.intensity = st.moonIntensity;
+        } else {
+            this.lightDirection.copy(dn.sunDirection);
+            this.lightDirection.y = Math.max(0.03, this.lightDirection.y);
+            this.lightDirection.normalize();
+            this.sun.color.copy(st.sunColor);
+            this.sun.intensity = Math.max(st.sunIntensity, st.moonIntensity);
+        }
+
+        this.hemi.color.copy(st.hemiSky);
+        this.hemi.groundColor.copy(st.hemiGround);
+        this.hemi.intensity = st.hemiIntensity;
+        (this.scene.fog as THREE.FogExp2).color.copy(st.fogColor);
+        this.renderer.toneMappingExposure = st.exposure;
+    }
+
+    /** Shadow map resolution (0 turns sun shadows off). */
+    setShadowMapSize(size: number): void {
+        this.sun.castShadow = size > 0;
+        if (size > 0) {
+            this.sun.shadow.mapSize.set(size, size);
+            this.sun.shadow.map?.dispose();
+            this.sun.shadow.map = null; // re-created at the new size on the next render
+        }
     }
 
     /**
@@ -65,10 +150,12 @@ export class Sky {
     /** Keep the small, sharp shadow box centred on what the player is looking at. */
     follow(target: THREE.Vector3) {
         this.sun.target.position.copy(target);
-        this.sun.position.copy(target).addScaledVector(this.sunDirection, 150);
+        this.sun.position.copy(target).addScaledVector(this.lightDirection, 150);
     }
 
+    /** Keep the sky box centred on the camera so the camera can never leave it. */
     centerOn(cameraPosition: THREE.Vector3) {
-    this.sky.position.copy(cameraPosition);
+        this.sky.position.copy(cameraPosition);
+        this.night.position.copy(cameraPosition);
     }
 }

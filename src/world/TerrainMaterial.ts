@@ -1,0 +1,156 @@
+import * as THREE from 'three';
+import { createNoise4D } from 'simplex-noise';
+import alea from 'alea';
+import { Palette } from '@/world/TerrainPalette';
+
+/** Metres per repeat of the detail texture. */
+const TILE = 6;
+/** Floating-origin offsets are wrapped to this period so the pattern never jumps (multiple of TILE·8). */
+const WRAP = 4608;
+
+/**
+ * Stylised-realistic terrain shading.
+ *
+ * The mesh carries surface weights (grass, dirt, rock, mud), a trail amount and the local grass
+ * colour. Per pixel the shader:
+ *  1. roughens the weights with a soft noise, so grass/dirt/rock borders are ragged and organic
+ *     instead of smooth gradients;
+ *  2. blends the palette colours (dirt → worn trail, rock → pale high rock) with those weights;
+ *  3. adds gentle painterly detail (soft clumps, mottling, strata) — not photo grit.
+ * Rock detail is triplanar so cliffs don't smear.
+ */
+export class TerrainMaterial {
+    readonly material: THREE.MeshStandardMaterial;
+    private uniforms = {
+        uDetail: { value: null as THREE.Texture | null },
+        uTexOffset: { value: new THREE.Vector2() },
+        uDirt: { value: new THREE.Color().fromArray(Palette.dirt) },
+        uTrail: { value: new THREE.Color().fromArray(Palette.trail) },
+        uRock: { value: new THREE.Color().fromArray(Palette.rock) },
+        uRockHigh: { value: new THREE.Color().fromArray(Palette.rockHigh) },
+        uMud: { value: new THREE.Color().fromArray(Palette.mud) },
+    };
+
+    constructor() {
+        this.uniforms.uDetail.value = makeDetailTexture(256);
+        this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+        this.material.onBeforeCompile = (shader) => {
+            Object.assign(shader.uniforms, this.uniforms);
+            shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', `#include <common>
+                    attribute vec4 surface;
+                    attribute float trail;
+                    varying vec4 vSurface;
+                    varying float vTrail;
+                    varying vec3 vTerrainPos;
+                    varying vec3 vTerrainNormal;`)
+                .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+                    vSurface = surface;
+                    vTrail = trail;
+                    vTerrainPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+                    vTerrainNormal = normalize(mat3(modelMatrix) * objectNormal);`);
+            shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', `#include <common>
+                    uniform sampler2D uDetail;
+                    uniform vec2 uTexOffset;
+                    uniform vec3 uDirt, uTrail, uRock, uRockHigh, uMud;
+                    varying vec4 vSurface;
+                    varying float vTrail;
+                    varying vec3 vTerrainPos;
+                    varying vec3 vTerrainNormal;`)
+                .replace('#include <color_fragment>', `#include <color_fragment>
+                    {
+                        vec3 p = vTerrainPos + vec3(uTexOffset.x, 0.0, uTexOffset.y);
+                        vec2 uv = p.xz / ${TILE.toFixed(1)};
+                        vec4 d = texture2D(uDetail, uv);
+                        vec4 macro = texture2D(uDetail, uv * 0.125 + 0.37);
+                        vec3 bw = pow(abs(normalize(vTerrainNormal)), vec3(4.0));
+                        bw /= (bw.x + bw.y + bw.z);
+                        float rockDetail = texture2D(uDetail, p.zy / ${TILE.toFixed(1)}).b * bw.x
+                                         + d.b * bw.y
+                                         + texture2D(uDetail, p.xy / ${TILE.toFixed(1)}).b * bw.z;
+
+                        // 1. Ragged, organic borders between surfaces.
+                        vec4 w = vSurface * (0.35 + 0.8 * macro.gbra + 0.45 * d.gbra);
+                        w = pow(w, vec4(1.6));
+                        w /= max(dot(w, vec4(1.0)), 0.0001);
+
+                        // 2. Palette blend (diffuseColor already holds the local grass colour).
+                        float trailAmt = smoothstep(0.15, 0.75, vTrail + (d.g - 0.5) * 0.35);
+                        vec3 dirt = mix(uDirt, uTrail, trailAmt);
+                        vec3 rock = mix(uRock, uRockHigh, smoothstep(220.0, 380.0, vTerrainPos.y));
+                        vec3 grass = diffuseColor.rgb * (0.9 + 0.2 * macro.r);
+                        vec3 col = grass * w.x + dirt * w.y + rock * w.z + uMud * w.w;
+
+                        // 3. Gentle painterly detail.
+                        float detail = dot(w, vec4(d.r, d.g, rockDetail, d.a));
+                        col *= 0.8 + 0.4 * detail;
+                        diffuseColor.rgb = col;
+                    }`);
+        };
+    }
+
+    /** Keep texture coordinates continuous across floating-origin shifts. */
+    setOriginOffset(offsetX: number, offsetZ: number): void {
+        this.uniforms.uTexOffset.value.set(mod(offsetX, WRAP), mod(offsetZ, WRAP));
+    }
+
+    dispose(): void {
+        this.material.dispose();
+        this.uniforms.uDetail.value?.dispose();
+    }
+}
+
+function mod(a: number, n: number): number {
+    return ((a % n) + n) % n;
+}
+
+/**
+ * Seamlessly tiling, soft "painterly" detail texture made with 4D noise on a torus
+ * (u and v each wrap around a circle, so opposite edges match).
+ *   R grass: soft clumps   G dirt: mottled with a few pebbles   B rock: soft strata   A mud: smooth blotches
+ */
+function makeDetailTexture(size: number): THREE.DataTexture {
+    const noise = createNoise4D(alea('terrain-detail-v2'));
+    const data = new Uint8Array(size * size * 4);
+    const fbm = (u: number, v: number, freq: number, octaves: number, salt: number) => {
+        let sum = 0, amp = 1, norm = 0, f = freq;
+        for (let o = 0; o < octaves; o++) {
+            const a = u * Math.PI * 2, b = v * Math.PI * 2;
+            const r = f / (Math.PI * 2);
+            sum += noise(Math.cos(a) * r + salt, Math.sin(a) * r, Math.cos(b) * r, Math.sin(b) * r + salt) * amp;
+            norm += amp; amp *= 0.5; f *= 2;
+        }
+        return sum / norm; // −1..1
+    };
+    const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+    for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+            const u = x / size, v = y / size;
+            const grass = 0.5 + 0.38 * fbm(u, v, 5, 3, 1.7) + 0.12 * fbm(u, v, 22, 2, 2.9);
+            const pebble = smooth(0.55, 0.75, fbm(u, v, 30, 2, 5.1));
+            const dirt = 0.5 + 0.3 * fbm(u, v, 4, 3, 3.3) - 0.18 * pebble;
+            const strata = 0.5 + 0.5 * Math.sin((v + 0.15 * fbm(u, v, 3, 2, 7.7)) * Math.PI * 2 * 6);
+            const rock = 0.45 + 0.25 * strata + 0.25 * fbm(u, v, 6, 3, 9.2);
+            const mud = 0.5 + 0.35 * fbm(u, v, 3, 2, 12.4);
+            const i = (y * size + x) * 4;
+            data[i] = clampByte(grass);
+            data[i + 1] = clampByte(dirt);
+            data[i + 2] = clampByte(rock);
+            data[i + 3] = clampByte(mud);
+        }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = 4;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+}
+
+function clampByte(x: number): number {
+    return Math.max(0, Math.min(255, Math.round(x * 255)));
+}

@@ -12,6 +12,14 @@ import { VehicleConfig } from '@/config/VehicleConfig';
 import { WorldConfig } from '@/config/WorldConfig';
 import type { AudioManager } from '@/audio/AudioManager';
 import { FlipPrompt } from '@/ui/FlipPrompt';
+import { DayNight } from '@/environment/DayNight';
+import { Vegetation } from '@/world/Vegetation';
+import { Grass } from '@/world/Grass';
+import { Dust } from '@/vehicle/Dust';
+import { PostProcessing } from '@/render/PostProcessing';
+import { Birds } from '@/environment/Birds';
+import type { VegetationAsset } from '@/world/VegetationAssets';
+import { loadSettings, saveSettings, QualityPresets, type PlayerSettings, type QualityLevel } from '@/config/Settings';
 
 export class Game {
     private renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -29,8 +37,15 @@ export class Game {
     private followCam: FollowCamera;
     private audio?: AudioManager;
     private flipPrompt = new FlipPrompt(() => this.resetVehicle());
+    private settings: PlayerSettings = loadSettings();
+    private dayNight: DayNight;
+    private vegetation?: Vegetation;
+    private grass?: Grass;
+    private dust: Dust;
+    private post: PostProcessing;
+    private birds: Birds;
 
-    constructor(vehicleModel?: THREE.Group, audio?: AudioManager) {
+    constructor(vehicleModel?: THREE.Group, audio?: AudioManager, vegetationAssets?: VegetationAsset[]) {
         this.audio = audio;
         this.renderer.setPixelRatio(1);
         this.renderer.setSize(innerWidth, innerHeight);
@@ -40,11 +55,24 @@ export class Game {
         this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         document.body.appendChild(this.renderer.domElement);
 
-        this.sky = new Sky(this.scene);
+        this.sky = new Sky(this.scene, this.renderer);
+        this.dayNight = new DayNight(this.settings.timeOfDay, this.settings.timeScale);
 
         // The world: start on a gentle trail near the world origin, ground built right away.
         this.world = new World(this.scene, this.physics);
-        this.sky.setViewDistance(WorldConfig.viewRadius * WorldConfig.chunkSize);
+        this.world.chunks.setViewRadius(this.settings.viewRadius);
+        if (vegetationAssets) {
+            const s = this.settings;
+            this.vegetation = new Vegetation(this.scene, vegetationAssets, this.world.origin, WorldConfig.chunkSize, {
+                treeRadius: s.treeRadius, detailRing: 1, treeDensity: s.treeDensity, castShadows: s.vegetationShadows,
+            });
+            this.world.chunks.onVegetation = (cx, cz, data) => this.vegetation!.setChunk(cx, cz, data);
+        }
+        this.grass = new Grass(this.scene, this.world.generator, this.world.origin, this.settings.grassRadius);
+        this.dust = new Dust(this.scene);
+        this.birds = new Birds(this.scene, (x, z) => this.world.heightAt(x, z));
+        this.post = new PostProcessing(this.renderer, this.scene, this.camera);
+        this.renderer.info.autoReset = false; // several passes per frame: count them all
         const start = this.world.generator.findSpawn(0, 0);
         this.world.prepare(start.x, start.z);
         const spawn = new THREE.Vector3(start.x, this.world.heightAt(start.x, start.z) + 1.2, start.z);
@@ -54,18 +82,59 @@ export class Game {
         this.followCam = new FollowCamera(this.camera, (x, z) => this.world.heightAt(x, z), this.renderer.domElement);
         this.debug.addVehicle(VehicleConfig);
         this.debug.addCamera(this.followCam);
-        const wf = this.debug.gui.addFolder('World');
-        wf.add(WorldConfig, 'viewRadius', 2, 12, 1).name('view radius (chunks)').onChange((r: number) => {
-            this.world.chunks.setViewRadius(r);
-            this.sky.setViewDistance(r * WorldConfig.chunkSize);
-        });
-        wf.close();
+        this.buildSettingsPanel();
+        this.applySettings();
 
         addEventListener('resize', () => {
             this.camera.aspect = innerWidth / innerHeight;
             this.camera.updateProjectionMatrix();
             this.renderer.setSize(innerWidth, innerHeight);
+            this.post.setSize(innerWidth, innerHeight, this.settings.resolutionScale);
         });
+    }
+
+    /** Push the current settings into the renderer, world and lighting, and save them. */
+    private applySettings(): void {
+        const s = this.settings;
+        this.renderer.setPixelRatio(s.resolutionScale);
+        this.renderer.setSize(innerWidth, innerHeight);
+        if (this.post) {
+            this.post.enabled = s.postEffects;
+            this.post.glare = s.glare;
+            this.post.setSize(innerWidth, innerHeight, s.resolutionScale);
+        }
+        this.world.chunks.setViewRadius(s.viewRadius);
+        this.sky.setViewDistance(s.viewRadius * WorldConfig.chunkSize);
+        this.sky.setShadowMapSize(s.shadowMapSize);
+        this.vegetation?.setOptions({ treeRadius: s.treeRadius, treeDensity: s.treeDensity, castShadows: s.vegetationShadows });
+        this.grass?.setRadius(s.grassRadius);
+        if (this.dust) this.dust.enabled = s.dust;
+        saveSettings(s);
+    }
+
+    private buildSettingsPanel(): void {
+        const s = this.settings;
+        const f = this.debug.gui.addFolder('Graphics & time');
+        const refresh = () => f.controllersRecursive().forEach((c) => c.updateDisplay());
+        f.add(s, 'quality', ['low', 'medium', 'high', 'custom']).name('quality preset').onChange((q: QualityLevel | 'custom') => {
+            if (q !== 'custom') Object.assign(s, QualityPresets[q]);
+            refresh();
+            this.applySettings();
+        });
+        const custom = () => { s.quality = 'custom'; refresh(); this.applySettings(); };
+        f.add(s, 'resolutionScale', 0.5, 1, 0.05).onChange(custom);
+        f.add(s, 'viewRadius', 2, 12, 1).name('view radius (chunks)').onChange(custom);
+        f.add(s, 'shadowMapSize', [0, 512, 1024, 2048]).name('shadows').onChange(custom);
+        f.add(s, 'grassRadius', 0, 120, 10).name('grass radius (m)').onChange(custom);
+        f.add(s, 'treeDensity', 0, 1, 0.1).name('tree density').onChange(custom);
+        f.add(s, 'treeRadius', 1, 8, 1).name('tree distance (chunks)').onChange(custom);
+        f.add(s, 'vegetationShadows').name('tree shadows').onChange(custom);
+        f.add(s, 'dust').onChange(custom);
+        f.add(s, 'postEffects').name('bloom & colour grading').onChange(custom);
+        f.add(s, 'glare', 0, 2, 0.05).name('sun glare').onChange(() => this.applySettings());
+        f.add(this.dayNight, 'time', 0, 24, 0.1).name('time of day').listen().onFinishChange(() => { s.timeOfDay = this.dayNight.time; saveSettings(s); });
+        f.add(this.dayNight, 'timeScale', 0, 60, 1).name('game min / real s').onChange((v: number) => { s.timeScale = v; saveSettings(s); });
+        f.close();
     }
 
     start() {
@@ -83,6 +152,7 @@ export class Game {
     /** Runs once per rendered frame. */
     private frame() {
         this.debug.begin();
+        this.renderer.info.reset();
 
         if (this.input.consumePressed('reset')) this.resetVehicle();
         this.input.consumePressed('camera'); // camera modes arrive in Milestone 5
@@ -98,6 +168,10 @@ export class Game {
         if (shift) {
             this.vehicle.shift(shift.dx, shift.dz);
             this.followCam.shift(shift.dx, shift.dz);
+            this.vegetation?.shift(shift.dx, shift.dz);
+            this.grass?.shift(shift.dx, shift.dz);
+            this.dust.shift(shift.dx, shift.dz);
+            this.birds.shift(shift.dx, shift.dz);
         }
 
         // Fell through the ground somehow → put it back on top.
@@ -108,6 +182,14 @@ export class Game {
 
         this.vehicle.render(this.time.alpha);
         this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
+        const carWX = this.world.origin.toWorldX(this.vehicle.position.x), carWZ = this.world.origin.toWorldZ(this.vehicle.position.z);
+        this.vegetation?.update(this.time.frameDt, carWX, carWZ);
+        this.grass?.update(this.time.frameDt, carWX, carWZ);
+        this.dust.update(this.time.frameDt, this.vehicle.physics, this.controller.state.throttle,
+            this.dayNight.state.daylight, this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))));
+        this.dayNight.update(this.time.frameDt);
+        this.sky.apply(this.dayNight, this.time.elapsedReal);
+        this.vehicle.setHeadlights(this.dayNight.state.headlights);
         this.sky.follow(this.vehicle.root.position);
         this.sky.centerOn(this.camera.position);
 
@@ -130,11 +212,15 @@ export class Game {
             `wheels ${v.groundedWheels}/4   ${v.wheels[2].surface}\n` +
             `world ${Math.round(this.world.origin.toWorldX(p.x))}, ${Math.round(this.world.origin.toWorldZ(p.z))}   ` +
             `chunks ${cs.meshes}/${cs.chunks} (${cs.colliders} colliders, ${cs.queued + cs.inFlight} building)   ` +
-            `${Math.round(cs.triangles / 1000)}k tris   origin shifts ${this.world.origin.shifts}\n` +
+            `${Math.round(cs.triangles / 1000)}k terrain tris   origin shifts ${this.world.origin.shifts}\n` +
+            `time ${this.dayNight.clock}   trees+rocks ${this.vegetation?.instances ?? 0}   grass ${this.grass?.count ?? 0}   draw calls ${this.renderer.info.render.calls}   ${Math.round(this.renderer.info.render.triangles / 1000)}k tris drawn\n` +
             `WASD drive · Shift boost · Space handbrake · R reset · drag mouse to look · M ${this.audio?.isMuted ? 'unmute' : 'mute'}`,
         );
 
-        this.renderer.render(this.scene, this.camera);
+        this.post.setTimeOfDay(this.dayNight.state.daylight, this.dayNight.state.golden);
+        this.vegetation?.setDaylight(this.dayNight.state.daylight);
+        this.birds.update(this.time.frameDt, this.camera.position, this.dayNight.state.daylight);
+        this.post.render();
         this.debug.end();
     }
 

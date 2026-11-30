@@ -42,6 +42,11 @@ export class TerrainGenerator {
     private valleyN: NoiseFunction2D;
     private trailN: NoiseFunction2D;
     private mudNoise: NoiseFunction2D;
+    private forestNoise: NoiseFunction2D;
+    private tintNoise: NoiseFunction2D;
+    private patchNoise: NoiseFunction2D;
+    /** Integer hash of the seed, for deterministic per-cell randomness (vegetation placement). */
+    readonly seedHash: number;
     private _s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 };
     private _n = { x: 0, y: 1, z: 0 };
 
@@ -62,6 +67,12 @@ export class TerrainGenerator {
         this.valleyN = n('valley');
         this.trailN = n('trail');
         this.mudNoise = n('mud');
+        this.forestNoise = n('forest');
+        this.tintNoise = n('tint');
+        this.patchNoise = n('grassPatch');
+        let h = 2166136261;
+        for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+        this.seedHash = h >>> 0;
     }
 
     /** Full sample at world (x, z). Pass `out` to avoid allocating in hot loops. */
@@ -134,6 +145,30 @@ export class TerrainGenerator {
         const len = Math.hypot(nx, ny, nz);
         out.x = nx / len; out.y = ny / len; out.z = nz / len;
         return out;
+    }
+
+    /**
+     * 0..1 — how dry/yellow the grass is here: drier higher up and in the open, lusher in
+     * forests and valley floors, with big soft patches of variation so meadows aren't one flat green.
+     */
+    dryness(x: number, z: number, height: number, valley: number): number {
+        const v = this.tintNoise(x / 260, z / 260) * 0.6 + this.tintNoise(x / 60, z / 60) * 0.25;
+        const d = 0.3 + smoothstep(15, 120, height) * 0.45 - this.forest(x, z) * 0.3 - valley * 0.25 + v * 0.45;
+        return Math.min(1, Math.max(0, d));
+    }
+
+    /**
+     * 0..1 — where tall grass grows: clumpy patches a few metres to ~20 m across, covering
+     * roughly a quarter of the meadows (not a carpet over everything).
+     */
+    grassPatch(x: number, z: number): number {
+        const n = this.patchNoise(x / 22, z / 22) * 0.75 + this.patchNoise(x / 6, z / 6) * 0.25;
+        return smoothstep(0.2, 0.5, n);
+    }
+
+    /** 0..1 — how forested this area is (big patches of woodland and open meadow). */
+    forest(x: number, z: number): number {
+        return smoothstep(-0.15, 0.45, this.forestNoise(x / 700, z / 700));
     }
 
     /**

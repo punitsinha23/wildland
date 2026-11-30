@@ -107,3 +107,36 @@ describe('World streaming', () => {
         expect(maxColliders).toBeLessThanOrEqual(25);
     });
 });
+
+describe('Vegetation', () => {
+    beforeAll(async () => { await RAPIER.init(); });
+
+    it('is placed deterministically and the same for every LOD', () => {
+        const gen = new TerrainGenerator('wildlands');
+        const a = buildChunk(gen, 5, -3, 64, SIZE, false).vegetation;
+        const b = buildChunk(gen, 5, -3, 8, SIZE, false).vegetation;
+        const c = buildChunk(new TerrainGenerator('wildlands'), 5, -3, 32, SIZE, false).vegetation;
+        expect(a.length).toBeGreaterThan(0);
+        expect(Array.from(b)).toEqual(Array.from(a));
+        expect(Array.from(c)).toEqual(Array.from(a));
+    });
+
+    it('tree trunks are solid near the car', () => {
+        const physics = new PhysicsWorld(1 / 60);
+        const world = new World(new THREE.Scene(), physics);
+        world.prepare(0, 0);
+        physics.world.step();
+        // Find a tree in the chunk at the origin and cast a horizontal ray at its trunk.
+        const veg = buildChunk(world.generator, 0, 0, 8, SIZE, false).vegetation;
+        let hits = 0, tried = 0;
+        for (let i = 0; i < veg.length && tried < 10; i += 8) {
+            if (veg[i] > 2) continue; // trees only
+            tried++;
+            const x = veg[i + 2], y = veg[i + 3] + 1, z = veg[i + 4];
+            const hit = physics.castRay({ x: x - 5, y, z }, { x: 1, y: 0, z: 0 }, 10);
+            if (hit && Math.abs(hit.point.x - x) < 0.8) hits++;
+        }
+        expect(tried).toBeGreaterThan(0);
+        expect(hits).toBe(tried);
+    });
+});
