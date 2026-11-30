@@ -9,8 +9,11 @@ export class Debug {
     private stats = new Stats();
     private readout = document.createElement('div');
 
+    private visible = true;
+
     constructor() {
         document.body.appendChild(this.stats.dom);
+        this.stats.dom.style.zIndex = '5';
         Object.assign(this.readout.style, {
             position: 'fixed', left: '8px', bottom: '8px', padding: '6px 10px',
             font: '12px/1.5 ui-monospace, monospace', color: '#fff',
@@ -64,13 +67,26 @@ export class Debug {
         f.add(cam.settings, 'positionLag', 1, 20, 0.5);
         f.add(cam.settings, 'headingLag', 0.5, 10, 0.1);
         f.add(cam.settings, 'mouseSensitivity', 0.001, 0.02, 0.0005);
-        f.add(cam.settings, 'invertY');
         f.add(cam.settings, 'recenterDelay', 0, 10, 0.5).name('recenterDelay (0 = off)');
+        f.add(cam.settings.hoodOffset, 'y', 0.5, 3, 0.05).name('hood cam height');
+        f.add(cam.settings.hoodOffset, 'z', -2, 3, 0.05).name('hood cam forward');
+        f.add(cam.settings, 'hoodPitch', -0.3, 0.5, 0.01).name('hood cam tilt');
         f.close();
     }
 
     setReadout(text: string): void {
-        this.readout.textContent = text;
+        if (this.visible) this.readout.textContent = text;
+    }
+
+    get isVisible(): boolean { return this.visible; }
+
+    /** Show or hide the FPS meter, tuning panel and readout together. */
+    setVisible(show: boolean): void {
+        this.visible = show;
+        const d = show ? '' : 'none';
+        this.stats.dom.style.display = d;
+        this.readout.style.display = d;
+        this.gui.show(show);
     }
 
     begin(): void { this.stats.begin(); }

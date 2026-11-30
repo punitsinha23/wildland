@@ -1,3 +1,6 @@
+import { saves } from '@/core/SaveService';
+import { WorldConfig } from '@/config/WorldConfig';
+
 /** Graphics quality presets (Plan §4) plus player settings, saved to localStorage. */
 export type QualityLevel = 'low' | 'medium' | 'high';
 
@@ -28,6 +31,9 @@ export const QualityPresets: Record<QualityLevel, QualitySettings> = {
     high:   { resolutionScale: 1.0,  viewRadius: 9, shadowMapSize: 2048, grassRadius: 80, treeDensity: 1.0, vegetationShadows: true,  treeRadius: 5, dust: true, postEffects: true },
 };
 
+export type CameraMode = 'chase' | 'far' | 'hood';
+export const CameraModes: CameraMode[] = ['chase', 'far', 'hood'];
+
 export interface PlayerSettings extends QualitySettings {
     quality: QualityLevel | 'custom';
     /** Hour of day the game starts at (0–24). */
@@ -36,23 +42,41 @@ export interface PlayerSettings extends QualitySettings {
     timeScale: number;
     /** Sun glare / glow amount (1 = default). */
     glare: number;
+    /** World seed: same seed → same world. */
+    seed: string;
+    cameraMode: CameraMode;
+    invertCameraY: boolean;
+    /** Mouse-drag look speed multiplier (1 = default). */
+    mouseSensitivity: number;
+    /** Volumes 0..1. "engine" = engine + road rumble; "effects" = skids, landings, wind. */
+    masterVolume: number;
+    engineVolume: number;
+    effectsVolume: number;
+    /** Daytime background music. */
+    musicVolume: number;
+    muted: boolean;
+    /** Player key overrides by action (KeyboardEvent.code values); missing actions use the defaults. */
+    keyBindings: Partial<Record<string, string[]>>;
+    /** FPS meter, tuning panel and debug readout (toggle with F3). */
+    showDebug: boolean;
 }
 
-const KEY = 'wildlands.settings.v1';
+const KEY = 'settings.v1';
 
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
-    return { quality: level, ...QualityPresets[level], timeOfDay: 15, timeScale: 1, glare: 1 };
+    return {
+        quality: level, ...QualityPresets[level], timeOfDay: 15, timeScale: 1, glare: 1,
+        seed: WorldConfig.seed, cameraMode: 'chase', invertCameraY: false, mouseSensitivity: 1,
+        masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
+        keyBindings: {}, showDebug: false,
+    };
 }
 
-/** Load saved settings (storage can be missing or blocked, so everything is guarded). */
+/** Load saved settings on top of the defaults (so new fields get their default value). */
 export function loadSettings(): PlayerSettings {
-    try {
-        const raw = localStorage.getItem(KEY);
-        if (raw) return { ...defaultSettings(), ...(JSON.parse(raw) as Partial<PlayerSettings>) };
-    } catch { /* private mode / blocked storage: use defaults */ }
-    return defaultSettings();
+    return { ...defaultSettings(), ...(saves.load<Partial<PlayerSettings>>(KEY) ?? {}) };
 }
 
 export function saveSettings(s: PlayerSettings): void {
-    try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* ignore */ }
+    saves.save(KEY, s);
 }

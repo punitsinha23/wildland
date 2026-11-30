@@ -1,6 +1,6 @@
 # Wildlands — Implementation Plan
 
-Browser-based third-person open-world off-road driving game.
+Browser-based third-person open-world off-road **survival** driving game: drive a procedurally generated wilderness, scavenge fuel to keep going, and run down zombies to earn coins for upgrades. Single-player first; co-op multiplayer is the final milestone.
 Stack: TypeScript · Three.js · Rapier (`@dimforge/rapier3d-compat`) · Vite · static deploy on Vercel.
 
 ---
@@ -18,6 +18,9 @@ Stack: TypeScript · Three.js · Rapier (`@dimforge/rapier3d-compat`) · Vite ·
 | Floating origin | Medium | Needed: Rapier and the GPU both use 32-bit floats, so things start to jitter past ~5–10 km. |
 | "Realistic" visuals on integrated GPU | Hard | Ryzen 3 5300U (Vega 6) will manage about 720p at 30–60 FPS with careful budgets. Aim for **stylised-realistic**, not AAA. |
 | Day/night, weather, audio, menus | Easy–Medium | Mostly content work. |
+| Fuel / pickups / coins | Easy | Seeded per-chunk placement, same as vegetation. |
+| Zombie hordes (100+) on integrated GPU | Medium–Hard | Needs pooling, instanced rendering, no physics body per zombie, and lower AI update rates far away. |
+| Multiplayer | Hard | Needs a separate game server (Vercel is static). Seed-based world keeps the traffic small. |
 
 **Main risks and how we handle them**
 1. *Vehicle feel never gets good* → build a debug tuning panel early (lil-gui) and keep all handling constants in one config file.
@@ -82,7 +85,14 @@ wildlands/
 │   ├── input/InputManager.ts      # key map, ready for rebinding/gamepad
 │   ├── environment/{Sky.ts,Lighting.ts,DayNight.ts,Weather.ts}
 │   ├── audio/AudioManager.ts      # Milestone 5
-│   └── ui/{HUD.ts,MainMenu.ts,SettingsMenu.ts}
+│   ├── gameplay/                  # Milestones 6–8
+│   │   ├── Fuel.ts                # tank, burn rate, out-of-fuel
+│   │   ├── Health.ts              # vehicle damage
+│   │   ├── Pickups.ts             # seeded fuel / repair / coin pickups
+│   │   ├── RunStats.ts            # distance, kills, coins, time
+│   │   ├── Progression.ts         # coins, upgrades (UpgradeConfig)
+│   │   └── zombies/{ZombieManager.ts,ZombieAI.ts,ZombieRenderer.ts}
+│   └── ui/{HUD.ts,MainMenu.ts,PauseMenu.ts,SettingsMenu.ts,GameOver.ts,Garage.ts}
 ├── index.html
 ├── package.json
 ├── tsconfig.json
@@ -185,18 +195,79 @@ Tests (Vitest): height is the same at shared chunk edges; same seed gives the sa
 
 **Done when:** screenshots look like a natural mountain landscape at 30+ FPS on the target laptop (Medium preset).
 
-### Milestone 5 — Game Experience (1 week)
-- [ ] Main menu (Start, Settings, seed input), loading screen while first chunks generate
-- [ ] HUD: speed (km/h), gear, coordinates, compass; FPS on Debug only
-- [ ] Settings menu: quality preset (Low/Medium/High), render distance, shadows, vegetation density, resolution scale, invert camera, key rebinding
-- [ ] Camera modes (C): chase / far chase / hood / free orbit (mouse drag)
-- [ ] Camera collision: if the terrain height between the car and the camera is above the line of sight, move the camera forward/up
-- [ ] Audio (Web Audio): engine loop with pitch tied to RPM, tire skid, landing thud, wind; volume sliders
-- [ ] Save settings + last position/seed to `localStorage`
-- [ ] Pause menu (Esc)
-- [ ] Vehicle selection screen (one vehicle + "coming soon" slots, data-driven from `VehicleConfig`)
+### Milestone 5 — Game Shell (1 week)
+The frame every later feature plugs into. No new gameplay yet.
+- [x] Game state machine in `Game`: `menu → loading → playing ⇄ paused → gameOver → menu`. While paused, render but don't step physics or the game clock, and suspend audio
+- [x] Main menu (Play, Settings, seed input), loading screen until the chunks and colliders around the spawn point are ready
+- [x] Pause menu (Esc): Resume, Settings, Quit to menu
+- [x] HUD (`src/ui/HUD.ts`) with slots for everything the game loop will need: speed (km/h), gear, compass, **fuel gauge, vehicle health bar, coin counter**, a small message/toast line. FPS and coordinates on Debug only. Update the DOM at most ~10×/s
+- [x] Game-over screen (reason, distance driven, coins, kills) and Restart; the reasons arrive in M6/M7
+- [x] Settings menu (moves the player-facing options out of lil-gui): quality preset, render distance, shadows, vegetation density, resolution scale, invert camera, key rebinding, volume sliders
+- [x] Camera modes (C): chase / far chase / hood; mouse-drag orbit in any mode
+- [x] Camera collision: sample the terrain along the line from the car to the camera and pull the camera in or up when a hill blocks the view
+- [x] Remaining audio: tire skid, landing thud, wind; master / engine / effects volumes
+- [x] Save settings + seed to `localStorage` through a `SaveService` interface (see §6)
 
-**Done when:** someone can open the URL and play without instructions.
+**Done when:** someone can open the URL, start a run, pause, change settings, quit and restart without instructions.
+
+### Milestone 6 — Fuel & Survival Loop (1 week)
+The first real game: keep moving or die.
+- [ ] `gameplay/Fuel.ts`: tank capacity and burn rate in `VehicleConfig`. Burn grows with throttle and boost, plus a small idle burn. At 0 the engine force drops to 0, and the run ends a few seconds after the car stops
+- [ ] Fuel pickups (jerry cans): placed per chunk from a hash of (chunk, seed), like vegetation, so the same world has the same cans. Rarer the further you get from spawn. Each can lives in an "already collected" set keyed by its id, so unloading and reloading a chunk doesn't respawn it during the run
+- [ ] Pickup = distance check against the car (no physics body needed); glow/bob animation so cans can be found at dusk; sound + HUD toast
+- [ ] Vehicle health: damage from hard landings and high-speed impacts (use the impulse/velocity change you already read for the landing thud). 0 health → game over
+- [ ] Repair kits: rarer pickup, same system as fuel
+- [ ] `gameplay/Pickups.ts` is generic (`type`, `position`, `id`) so coins and later items reuse it
+- [ ] Low-fuel warning (HUD flash + sound); a far-off fuel can shows as a compass marker when fuel < 25%
+
+**Done when:** a run has tension. You can run out of fuel, and finding a can feels like relief.
+
+### Milestone 7 — Zombies (1–2 weeks)
+Models and animations come later; start with capsules so the systems can be built and tuned now.
+- [ ] `gameplay/zombies/ZombieManager.ts`: a fixed-size **pool** (e.g. 60–120 max on Medium). Never create or dispose zombies during play
+- [ ] Spawning: in a ring 40–120 m around the car, outside the camera view, on walkable slopes only. Density goes up at night and the longer the run lasts
+- [ ] Despawn zombies that fall > 200 m behind, and return them to the pool
+- [ ] AI (plain state machine, no navmesh): `idle/wander → notice (distance, headlights at night) → chase → attack`. Movement follows `height(x,z)`; steering avoids trees by sampling the vegetation hash. Update far zombies at a lower rate (e.g. every 4th frame)
+- [ ] No Rapier body per zombie. Hits are a cheap check of car-box vs zombie-capsule each physics step
+- [ ] Car hits zombie: speed above a threshold kills it (ragdoll-lite: fling + fade, or a simple death anim later), costs a little vehicle health and slows the car. Below the threshold the zombie clings and does damage over time until shaken off
+- [ ] Each kill drops **coins** (pickup from M6) + chance of fuel
+- [ ] Rendering: one `InstancedMesh` for capsules now. When real models arrive: GPU-skinned instancing or a small number of `SkinnedMesh` close by + baked vertex-animation instancing far away (decide when the asset is ready)
+- [ ] Sounds: groans (positional, distance-limited, few at once), hit splat
+- [ ] Debug panel: spawn rate, max count, speed, aggro radius
+
+Performance budget: zombies < 2 ms per frame CPU for 100 active, ≤ 3 extra draw calls.
+
+**Done when:** at night a horde chases you, you plough through it, and coins and fuel spill out, at 30+ FPS on the target laptop.
+
+### Milestone 8 — Progression & Upgrades (1 week)
+- [ ] Coins persist between runs (`SaveService`)
+- [ ] Garage screen between runs: upgrades bought with coins: fuel tank, armour (max health), ram bumper (lower kill speed threshold, less damage), engine, tyres
+- [ ] Upgrades are data: `UpgradeConfig` entries that modify `VehicleConfig` values, so new upgrades need no code
+- [ ] Vehicle select: the current truck + locked vehicles bought with coins (data-driven from `VehicleConfig[]`)
+- [ ] Run stats and personal best (distance, kills, coins, survival time)
+- [ ] Difficulty curve: zombie density/speed and fuel scarcity scale with run time and distance
+
+**Done when:** you want "one more run" to afford the next upgrade.
+
+### Milestone 9 — Polish & Release (1 week)
+- [ ] Onboarding: first-run hints (drive, find fuel, run over zombies)
+- [ ] Gamepad support (`ControlState` already allows it)
+- [ ] Weather (stretch, from M4): rain → less grip, more fog
+- [ ] Performance pass on the target laptop against §4, with zombies on screen
+- [ ] Vercel deploy, error logging, version number on the menu
+
+**Done when:** you can send the link to a friend and they play a full run without asking anything.
+
+### Milestone 10 — Multiplayer (last; 2–4 weeks)
+Co-op first (shared world, shared zombies), PvP later if wanted.
+- [ ] Server: Vercel is static only, so the game server runs elsewhere (e.g. a Node + WebSocket server such as Colyseus on Fly.io/Render)
+- [ ] Rooms with a shared seed: every client rebuilds the same terrain, trees, and pickup spots locally
+- [ ] Each client simulates its own car (client authority for cars) and sends `VehicleState` at 15–20 Hz; other cars are interpolated
+- [ ] Server is authoritative for **zombies, pickups and coins**: it runs the zombie AI on a height-only world, sends compact zombie snapshots, and decides who collected or killed what
+- [ ] Lobby: create/join room by code, player names, max 4 players
+- [ ] Simple anti-cheat sanity checks on the server (speed limits, pickup distance)
+
+**Done when:** 2–4 friends can drive the same world, fight the same horde and share fuel.
 
 ---
 
@@ -234,14 +305,24 @@ Check with: `renderer.info`, Chrome Performance tab, `stats.js`. Profile on the 
 | 2–3 | M2 (spend extra time here if handling isn't fun yet) |
 | 4–5 | M3 |
 | 6–7 | M4 |
-| 8 | M5 + Vercel deploy |
+| 8 | M5 — game shell |
+| 9 | M6 — fuel & survival |
+| 10–11 | M7 — zombies |
+| 12 | M8 — progression & upgrades |
+| 13 | M9 — polish & release (single-player) |
+| 14–17 | M10 — multiplayer |
 
-About 2 months to a polished first version. A rough playable prototype (M1) is a few days away.
+About 3 months to a released single-player game, then multiplayer.
 
 ---
 
 ## 6. Future-Proofing (not now, but don't block it)
-- **Multiplayer:** keep `ControlState` and `VehicleState` serialisable; the world is seed-based, so only the seed and vehicle states need to be shared.
+- **Multiplayer (M10):** rules to follow from now on so M10 isn't a rewrite:
+  - Keep `ControlState` and `VehicleState` serialisable (plain data, no Three.js objects).
+  - Every pickup and zombie has a stable numeric `id`; pickup ids come from (chunk, index, seed).
+  - Gameplay rules (fuel burn, damage, kill threshold, coin drops) are pure functions in `gameplay/`, not inside rendering code, so the server can run them.
+  - Use the seeded PRNG for spawns, never `Math.random()`, in gameplay code.
+  - Game events (`pickup`, `zombieKilled`, `damaged`, `gameOver`) go through one small event bus, so the network layer can later send or receive them.
 - **Multiple vehicles:** all handling comes from `VehicleConfig` objects; the visual model is loaded from glTF by config.
 - **Biomes:** `TerrainGenerator` returns `{ height, biome, materialWeights }`, so new biomes are added by extending that output.
 - **Backend (saves/leaderboards):** isolate `localStorage` access behind a `SaveService` interface.
@@ -249,6 +330,6 @@ About 2 months to a polished first version. A rough playable prototype (M1) is a
 ---
 
 ## 7. Immediate Next Steps
-1. Run M0 setup commands in this folder.
-2. Build M1 with the placeholder SUV on a single 512 m terrain patch.
-3. Spend real time tuning the vehicle (M2) before touching infinite terrain.
+1. M0–M4 are done.
+2. Build M5 (game shell), starting with the game state machine and pause.
+3. Then M6 (fuel), so the game has a goal before zombies arrive.

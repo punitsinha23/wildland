@@ -28,4 +28,10 @@ export class Time {
         this.alpha = this.accumulator / this.fixedDt;
         return step
     }
+
+    /** Throw away time that built up while paused, so resuming doesn't fast-forward physics. */
+    discard(): void {
+        this.accumulator = 0;
+        this.alpha = 0;
+    }
 }

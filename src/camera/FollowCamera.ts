@@ -1,10 +1,16 @@
 import * as THREE from 'three';
+import type { CameraMode } from '@/config/Settings';
+
+interface ModeView { distance: number; height: number; lookAhead: number; speedFov: number }
 
 /**
- * Spring-damped chase camera: sits behind the car, looks slightly ahead.
+ * Car camera with three modes (C cycles them):
+ * - chase / far: spring-damped follow behind the car, looking slightly ahead.
+ *   If a hill gets between the car and the camera, the camera lifts to see over it.
+ * - hood: fixed to the car above the bonnet, looking forward.
  *
- * Mouse: drag (left or right button) to orbit around the car, wheel to zoom.
- * After you let go, the camera swings back behind the car on its own.
+ * Mouse: drag (left or right button) to look around in any mode, wheel to zoom (chase/far).
+ * After you let go, the view swings back to straight ahead on its own.
  */
 export class FollowCamera {
     readonly settings = {
@@ -16,22 +22,42 @@ export class FollowCamera {
         baseFov: 62,
         speedFov: 12,     // extra FOV at top speed
         mouseSensitivity: 0.005, // radians per pixel dragged
+        sensitivityScale: 1,     // player setting on top of mouseSensitivity
         invertY: false,
         recenterDelay: 1.5,      // seconds after letting go before swinging back behind the car (0 = never)
         recenterSpeed: 2,        // how quickly it swings back
         minDistance: 4,
         maxDistance: 25,
+        /** Line-of-sight check: points sampled between car and camera, and clearance above the ground. */
+        losSamples: 10,
+        losClearance: 0.8,
+        /** Hood camera position in car space (+x = left, +y = up, +z = forward). */
+        hoodOffset: new THREE.Vector3(0, 1.5, 0.4),
+        /** Hood camera tilt down (radians), so a strip of bonnet stays in view. */
+        hoodPitch: 0.06,
     };
 
+    /** Per-mode framing. Zooming with the wheel edits the active mode's entry. */
+    readonly views: Record<Exclude<CameraMode, 'hood'>, ModeView> = {
+        chase: { distance: 8.5, height: 3.2, lookAhead: 4, speedFov: 12 },
+        far: { distance: 15, height: 5.5, lookAhead: 7, speedFov: 8 },
+    };
+
+    private _mode: CameraMode = 'chase';
     private camera: THREE.PerspectiveCamera;
     private groundHeight: (x: number, z: number) => number;
     private heading = new THREE.Vector3(0, 0, 1);
     private position = new THREE.Vector3();
     private desired = new THREE.Vector3();
+    private final = new THREE.Vector3();
     private look = new THREE.Vector3();
     private carFwd = new THREE.Vector3();
     private orbitDir = new THREE.Vector3();
+    private eye = new THREE.Vector3();
+    private hoodQuat = new THREE.Quaternion();
     private initialised = false;
+    /** Metres the camera is currently raised to see over terrain (smoothed). */
+    private lift = 0;
 
     // Mouse orbit, relative to "straight behind the car".
     private orbitYaw = 0;     // radians around the car
@@ -45,6 +71,18 @@ export class FollowCamera {
         this.bindMouse(element);
     }
 
+    get mode(): CameraMode { return this._mode; }
+
+    setMode(mode: CameraMode): void {
+        if (this._mode !== 'hood') this.storeView(this._mode);
+        this._mode = mode;
+        if (mode !== 'hood') {
+            const v = this.views[mode];
+            Object.assign(this.settings, { distance: v.distance, height: v.height, lookAhead: v.lookAhead, speedFov: v.speedFov });
+        }
+        this.snap();
+    }
+
     update(dt: number, target: THREE.Vector3, targetQuat: THREE.Quaternion, speed: number): void {
         const s = this.settings;
         this.carFwd.set(0, 0, 1).applyQuaternion(targetQuat);
@@ -55,7 +93,7 @@ export class FollowCamera {
             this.heading.lerp(this.carFwd, 1 - Math.exp(-s.headingLag * dt)).normalize();
         }
 
-        // Swing back behind the car a moment after the player lets go of the mouse.
+        // Swing back to straight ahead a moment after the player lets go of the mouse.
         if (!this.dragging) {
             this.idleTime += dt;
             if (s.recenterDelay > 0 && this.idleTime > s.recenterDelay) {
@@ -65,6 +103,31 @@ export class FollowCamera {
             }
         }
 
+        if (this._mode === 'hood') this.updateHood(dt, target, targetQuat);
+        else this.updateChase(dt, target);
+
+        const fov = s.baseFov + (this._mode === 'hood' ? 6 : s.speedFov) * Math.min(1, Math.abs(speed) / 40);
+        if (Math.abs(this.camera.fov - fov) > 0.05) {
+            this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, 1 - Math.exp(-3 * dt));
+            this.camera.updateProjectionMatrix();
+        }
+    }
+
+    /** Floating-origin shift: move the camera back by (dx, dz) along with the world. */
+    shift(dx: number, dz: number): void {
+        for (const v of [this.position, this.desired, this.final, this.camera.position]) { v.x -= dx; v.z -= dz; }
+    }
+
+    /** Jump straight behind the car (after a reset). */
+    snap(): void {
+        this.initialised = false;
+        this.orbitYaw = 0;
+        this.orbitPitch = 0;
+        this.lift = 0;
+    }
+
+    private updateChase(dt: number, target: THREE.Vector3): void {
+        const s = this.settings;
         // Spherical offset around the car: default angle from distance/height, plus the mouse orbit.
         const radius = Math.hypot(s.distance, s.height);
         const basePitch = Math.atan2(s.height, s.distance);
@@ -84,34 +147,63 @@ export class FollowCamera {
             this.position.lerp(this.desired, 1 - Math.exp(-lag * dt));
         }
 
-        // Never go below the ground.
-        const minY = this.groundHeight(this.position.x, this.position.z) + 1.2;
-        if (this.position.y < minY) this.position.y = minY;
+        // See over hills: rise quickly when the view gets blocked, settle back slowly.
+        this.eye.copy(target);
+        this.eye.y += 1.2;
+        const need = Math.min(this.liftToSee(this.eye, this.position), radius);
+        const rate = need > this.lift ? 14 : 2.5;
+        this.lift += (need - this.lift) * (1 - Math.exp(-rate * dt));
+        this.final.copy(this.position);
+        this.final.y += this.lift;
 
-        this.camera.position.copy(this.position);
+        // Never go below the ground right under the camera.
+        const minY = this.groundHeight(this.final.x, this.final.z) + 1.2;
+        if (this.final.y < minY) this.final.y = minY;
+
+        this.camera.position.copy(this.final);
         // Look ahead of the car only when the camera is roughly behind it.
         const ahead = s.lookAhead * Math.max(0, Math.cos(this.orbitYaw));
-        this.look.copy(target).addScaledVector(this.heading, ahead);
-        this.look.y += 1.2;
+        this.look.copy(this.eye).addScaledVector(this.heading, ahead);
         this.camera.lookAt(this.look);
+    }
 
-        const fov = s.baseFov + s.speedFov * Math.min(1, Math.abs(speed) / 40);
-        if (Math.abs(this.camera.fov - fov) > 0.05) {
-            this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, 1 - Math.exp(-3 * dt));
-            this.camera.updateProjectionMatrix();
+    private updateHood(dt: number, target: THREE.Vector3, targetQuat: THREE.Quaternion): void {
+        // Fixed to the car, so it pitches and rolls with it; mouse turns the head.
+        this.camera.position.copy(this.settings.hoodOffset).applyQuaternion(targetQuat).add(target);
+        _q.setFromAxisAngle(UP, Math.PI + this.orbitYaw);           // camera looks down −Z; the car faces +Z
+        _q2.setFromAxisAngle(RIGHT, -this.orbitPitch * 0.8 - this.settings.hoodPitch);
+        _q3.copy(targetQuat).multiply(_q).multiply(_q2);
+        if (!this.initialised) { this.hoodQuat.copy(_q3); this.initialised = true; }
+        // A little smoothing takes the edge off suspension jitter without feeling laggy.
+        this.hoodQuat.slerp(_q3, 1 - Math.exp(-25 * dt));
+        this.camera.quaternion.copy(this.hoodQuat);
+        this.position.copy(this.camera.position);
+    }
+
+    /**
+     * How far the camera must rise so the straight line from `eye` to `cam` stays above
+     * the terrain (plus clearance). For a blocked sample at fraction t along the line,
+     * the camera height y1 must satisfy  eye.y + (y1 − eye.y)·t ≥ ground + clearance.
+     */
+    private liftToSee(eye: THREE.Vector3, cam: THREE.Vector3): number {
+        const s = this.settings;
+        let need = 0;
+        for (let i = 1; i <= s.losSamples; i++) {
+            const t = i / s.losSamples;
+            if (t < 0.2) continue; // right next to the car the car itself is the obstacle, not terrain
+            const x = eye.x + (cam.x - eye.x) * t;
+            const z = eye.z + (cam.z - eye.z) * t;
+            const y = eye.y + (cam.y - eye.y) * t;
+            const ground = this.groundHeight(x, z) + s.losClearance;
+            if (y < ground) need = Math.max(need, eye.y + (ground - eye.y) / t - cam.y);
         }
+        return need;
     }
 
-    /** Floating-origin shift: move the camera back by (dx, dz) along with the world. */
-    shift(dx: number, dz: number): void {
-        for (const v of [this.position, this.desired, this.camera.position]) { v.x -= dx; v.z -= dz; }
-    }
-
-    /** Jump straight behind the car (after a reset). */
-    snap(): void {
-        this.initialised = false;
-        this.orbitYaw = 0;
-        this.orbitPitch = 0;
+    private storeView(mode: Exclude<CameraMode, 'hood'>): void {
+        const s = this.settings, v = this.views[mode];
+        v.distance = s.distance;
+        v.height = s.height;
     }
 
     private bindMouse(el: HTMLElement): void {
@@ -125,9 +217,11 @@ export class FollowCamera {
         el.addEventListener('pointermove', (e) => {
             if (!this.dragging) return;
             const s = this.settings;
-            this.orbitYaw -= e.movementX * s.mouseSensitivity;
-            this.orbitPitch += e.movementY * s.mouseSensitivity * (s.invertY ? -1 : 1);
+            const k = s.mouseSensitivity * s.sensitivityScale;
+            this.orbitYaw -= e.movementX * k;
+            this.orbitPitch += e.movementY * k * (s.invertY ? -1 : 1);
             this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch, -0.4, 1.1);
+            if (this._mode === 'hood') this.orbitYaw = THREE.MathUtils.clamp(wrapAngle(this.orbitYaw), -2.4, 2.4);
             this.idleTime = 0;
         });
         const end = (e: PointerEvent) => {
@@ -141,6 +235,7 @@ export class FollowCamera {
         el.addEventListener('pointercancel', end);
         el.addEventListener('wheel', (e) => {
             e.preventDefault();
+            if (this._mode === 'hood') return;
             const s = this.settings;
             const scale = Math.exp(e.deltaY * 0.001);
             s.distance = THREE.MathUtils.clamp(s.distance * scale, s.minDistance, s.maxDistance);
@@ -150,6 +245,10 @@ export class FollowCamera {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+const RIGHT = new THREE.Vector3(1, 0, 0);
+const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _q3 = new THREE.Quaternion();
 
 /** Wrap an angle into (−π, π] so the camera takes the short way back. */
 function wrapAngle(a: number): number {

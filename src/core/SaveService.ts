@@ -1,0 +1,33 @@
+/**
+ * Everything the game saves goes through this interface, so the storage can later be
+ * swapped for a backend (accounts, cloud saves, leaderboards) without touching game code.
+ */
+export interface SaveService {
+    load<T>(key: string): T | undefined;
+    save(key: string, value: unknown): void;
+}
+
+/** Browser storage. It can be missing or blocked (private mode), so every call is guarded. */
+export class LocalSaveService implements SaveService {
+    private prefix: string;
+
+    constructor(prefix = 'wildlands.') {
+        this.prefix = prefix;
+    }
+
+    load<T>(key: string): T | undefined {
+        try {
+            const raw = localStorage.getItem(this.prefix + key);
+            return raw ? (JSON.parse(raw) as T) : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    save(key: string, value: unknown): void {
+        try { localStorage.setItem(this.prefix + key, JSON.stringify(value)); } catch { /* ignore */ }
+    }
+}
+
+/** The one save service the game uses. */
+export const saves: SaveService = new LocalSaveService();

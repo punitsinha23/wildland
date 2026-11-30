@@ -58,6 +58,8 @@ export class ChunkManager {
     private origin: FloatingOrigin;
     private config: Config;
     viewRadius: number;
+    /** Overrides `meshBudgetMs` (e.g. more time per frame while a loading screen hides the hitches). */
+    loadBudgetMs: number | null = null;
     /** Called when a chunk's vegetation becomes known, and when the chunk is unloaded (data = null). */
     onVegetation?: (cx: number, cz: number, data: Float32Array | null) => void;
 
@@ -118,7 +120,7 @@ export class ChunkManager {
         // (always at least one per frame, so a slow machine still makes progress).
         this.ready.sort((a, b) => this.ringOf(a.cx, a.cz) - this.ringOf(b.cx, b.cz));
         const t0 = performance.now();
-        const budgetMs = this.sync ? Infinity : this.config.meshBudgetMs;
+        const budgetMs = this.sync ? Infinity : this.loadBudgetMs ?? this.config.meshBudgetMs;
         let applied = 0;
         while (this.ready.length && (applied === 0 || performance.now() - t0 < budgetMs)) {
             this.apply(this.ready.shift()!);
@@ -154,7 +156,7 @@ export class ChunkManager {
             if (c.mesh) { meshes++; triangles += c.shown * c.shown * 2; }
             if (c.body) colliders++;
         }
-        return { chunks: this.chunks.size, meshes, colliders, triangles, queued: this.queue.length, inFlight: this.workers.length - this.idle.length };
+        return { chunks: this.chunks.size, meshes, colliders, triangles, queued: this.queue.length, inFlight: this.workers.length - this.idle.length, ready: this.ready.length };
     }
 
     /** Whether the chunk under a WORLD position has a collider yet. */
