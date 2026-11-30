@@ -220,26 +220,36 @@ The first real game: keep moving or die.
 - [x] `gameplay/Pickups.ts` is generic (`type`, `position`, `id`) so coins and later items reuse it
 - [x] Low-fuel warning (HUD flash + sound); a far-off fuel can shows as a compass marker when fuel < 25%
 - [x] Inventory: a pickup you can't use right now (tank/health ≥ 95%) is carried (max 3 each); keys 1 / 2 use them, a carried can is poured in automatically when the tank drops below 15%, and a carried kit is used automatically only when the truck would be wrecked
-- [x] Damage is per crash and based on speed lost (tree at 50 km/h ≈ 10%, 100 km/h ≈ 25%, one hit max 40%)
+- [x] Damage is per crash and based on speed lost, kept minimal since zombies are the real danger (tree at 50 km/h ≈ 1%, 100 km/h ≈ 4%, one hit max 8%)
 
 Model note: pickups use a built-in jerry can / toolbox until a model file is set in `GameplayConfig.pickups.fuelModel` / `repairModel` (any glTF/GLB, auto-scaled).
 
 **Done when:** a run has tension. You can run out of fuel, and finding a can feels like relief.
 
 ### Milestone 7 — Zombies (1–2 weeks)
-Models and animations come later; start with capsules so the systems can be built and tuned now.
-- [ ] `gameplay/zombies/ZombieManager.ts`: a fixed-size **pool** (e.g. 60–120 max on Medium). Never create or dispose zombies during play
-- [ ] Spawning: in a ring 40–120 m around the car, outside the camera view, on walkable slopes only. Density goes up at night and the longer the run lasts
-- [ ] Despawn zombies that fall > 200 m behind, and return them to the pool
-- [ ] AI (plain state machine, no navmesh): `idle/wander → notice (distance, headlights at night) → chase → attack`. Movement follows `height(x,z)`; steering avoids trees by sampling the vegetation hash. Update far zombies at a lower rate (e.g. every 4th frame)
-- [ ] No Rapier body per zombie. Hits are a cheap check of car-box vs zombie-capsule each physics step
-- [ ] Car hits zombie: speed above a threshold kills it (ragdoll-lite: fling + fade, or a simple death anim later), costs a little vehicle health and slows the car. Below the threshold the zombie clings and does damage over time until shaken off
-- [ ] Each kill drops **coins** (pickup from M6) + chance of fuel
-- [ ] Rendering: one `InstancedMesh` for capsules now. When real models arrive: GPU-skinned instancing or a small number of `SkinnedMesh` close by + baked vertex-animation instancing far away (decide when the asset is ready)
-- [ ] Sounds: groans (positional, distance-limited, few at once), hit splat
-- [ ] Debug panel: spawn rate, max count, speed, aggro radius
+Uses the rigged zombie pack (idle, walk, run, attack, two falls), baked for GPU instancing.
+- [x] `gameplay/zombies/ZombieManager.ts`: a fixed-size **pool** (e.g. 60–120 max on Medium). Never create or dispose zombies during play
+- [x] Spawning: in a ring 40–120 m around the car, outside the camera view, on walkable slopes only. Density goes up at night and the longer the run lasts
+- [x] Despawn zombies that fall > 200 m behind, and return them to the pool
+- [x] AI (plain state machine, no navmesh): idle/wander → notice (further at night) → chase → attack; movement follows `height(x,z)`; far zombies update every 4th frame
+- [ ] Zombies steer around trees (sample the vegetation hash) — for now they walk through them
+- [x] No Rapier body per zombie. Hits are a cheap check of car-box vs zombie-capsule each physics step
+- [x] Car hits zombie: speed above a threshold kills it (ragdoll-lite: fling + fade, or a simple death anim later), costs a little vehicle health and slows the car. Below the threshold the zombie clings and does damage over time until shaken off
+- [x] Each kill drops **coins** (pickup from M6) + chance of fuel
+- [x] Rendering: one `InstancedMesh` for capsules now. When real models arrive: GPU-skinned instancing or a small number of `SkinnedMesh` close by + baked vertex-animation instancing far away (decide when the asset is ready)
+- [x] Hit splat + coin sounds (synthesised)
+- [x] Blood (`BloodFX.ts`, 3 draw calls): droplet spray + red mist + gore chunks on a kill, pools where it's hit and lands, smears where bodies slide, bloody tyre tracks for 30 m
+- [x] Night: twice the zombies (70) spawning twice as fast; pool of 100
+- [x] Horde physics (`HordePhysics.ts`): zombies hanging on drag the truck (≈20 stall it), shove it and rock their side up in rhythm (≈20 on one side roll it over); zombies in the way resist being pushed. They grab on below ~22 km/h and are shaken off above ~32 km/h. Tested in `Horde.test.ts`
+- [x] Music follows the light: `public/audio/music/day.mp3` by day, crossfading at dusk/dawn to `music/night.mp3` (thriller) by night
+- [x] Heavier truck: 2600 kg (was 2000) with suspension, anti-roll, brakes, boost and air control scaled to match; torque 600 N·m (slightly less power per kg, so it feels heavier)
+- [x] Zombie voices, positional (max 4 groans at once): recorded groans (`zombie-groan.mp3`, 3 takes picked at random) while wandering, the same faster and grittier while chasing, recorded death grunt (`zombie-death.mp3`) when hit; synthesised fallback if a file fails
+- [x] Squish sound when a zombie goes under the truck (wet squelch + bone cracks, synthesised)
+- [x] Debug panel: spawn rate, max count, speed, aggro radius
 
 Performance budget: zombies < 2 ms per frame CPU for 100 active, ≤ 3 extra draw calls.
+
+Asset pipeline: `node scripts/build-zombie.mjs <unzipped zombie pack>` bakes the FBX + animations into `public/models/zombie.{json,bin}` (585 KB): one merged skinned mesh + an animation texture; all zombies draw in one instanced call (GPU skinning).
 
 **Done when:** at night a horde chases you, you plough through it, and coins and fuel spill out, at 30+ FPS on the target laptop.
 

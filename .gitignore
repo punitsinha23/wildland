@@ -26,5 +26,5 @@ dist-ssr
 # Source asset archives (unpack what the game needs into public/)
 *.zip
 
-# Original music download (the game uses the copy in public/audio/music-day.mp3)
-/gr0za-fun-fun-music-637390.mp3
+# Original sound downloads in the project root (the game uses the copies in public/audio/)
+/*.mp3

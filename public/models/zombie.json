@@ -1,0 +1,99 @@
+{
+ "vertices": 3467,
+ "triangles": 4824,
+ "bones": 55,
+ "animTexture": {
+  "width": 165,
+  "height": 295,
+  "format": "RGBA half float"
+ },
+ "height": 1.7940779298660345,
+ "footY": 0.0005912214401178062,
+ "clips": [
+  {
+   "name": "idle",
+   "start": 0,
+   "frames": 80,
+   "fps": 30,
+   "duration": 2.6666667461395264,
+   "loop": true
+  },
+  {
+   "name": "walk",
+   "start": 80,
+   "frames": 60,
+   "fps": 30,
+   "duration": 2,
+   "loop": true
+  },
+  {
+   "name": "run",
+   "start": 140,
+   "frames": 46,
+   "fps": 30,
+   "duration": 1.5333333015441895,
+   "loop": true
+  },
+  {
+   "name": "attack",
+   "start": 186,
+   "frames": 30,
+   "fps": 30,
+   "duration": 1,
+   "loop": true
+  },
+  {
+   "name": "fallBack",
+   "start": 216,
+   "frames": 43,
+   "fps": 30,
+   "duration": 1.399999976158142,
+   "loop": false
+  },
+  {
+   "name": "fallForward",
+   "start": 259,
+   "frames": 36,
+   "fps": 30,
+   "duration": 1.1666666269302368,
+   "loop": false
+  }
+ ],
+ "layout": {
+  "position": {
+   "offset": 0,
+   "length": 10401,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 41604,
+   "length": 10401,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 83208,
+   "length": 6934,
+   "type": "Float32Array"
+  },
+  "skinIndex": {
+   "offset": 110944,
+   "length": 13868,
+   "type": "Uint8Array"
+  },
+  "skinWeight": {
+   "offset": 124812,
+   "length": 13868,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 180284,
+   "length": 14472,
+   "type": "Uint16Array"
+  },
+  "anim": {
+   "offset": 209228,
+   "length": 194700,
+   "type": "Uint16Array"
+  }
+ }
+}

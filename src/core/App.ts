@@ -3,6 +3,7 @@ import { Game } from '@/core/Game';
 import { InputManager, resolveBindings } from '@/input/InputManager';
 import type { AudioManager } from '@/audio/AudioManager';
 import type { VegetationAsset } from '@/world/VegetationAssets';
+import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { loadSettings, saveSettings, type PlayerSettings } from '@/config/Settings';
 import { MainMenu } from '@/ui/MainMenu';
 import { LoadingScreen } from '@/ui/LoadingScreen';
@@ -14,6 +15,7 @@ import { keyLabel } from '@/input/InputManager';
 export interface Assets {
     vehicleModel?: THREE.Group;
     vegetationAssets?: VegetationAsset[];
+    zombieAsset?: ZombieAsset;
 }
 
 /** Longest we wait for terrain before letting the player in anyway (slow machines). */

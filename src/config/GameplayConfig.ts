@@ -34,6 +34,62 @@ export const GameplayConfig = {
         repairModel: null as string | null,
         height: 0.9,
     },
+    zombies: {
+        /** Most zombies alive at once (the pool size). Lower on slow machines. */
+        max: 100,
+        /** Target number around the car by day / by night, at the start of a run… */
+        dayCount: 12,
+        nightCount: 70,
+        /** …plus this many per minute survived (the horde grows), up to `max`. */
+        growthPerMinute: 2,
+        /** New zombies appear in this ring around the car (m), behind the camera when possible. */
+        spawnMin: 55,
+        spawnMax: 120,
+        /** Zombies further than this from the car are recycled. */
+        despawnDistance: 190,
+        /** Seconds between spawns while below the target (halved at night). */
+        spawnInterval: 0.35,
+        /** Speeds (m/s): shambling around, chasing the truck. */
+        walkSpeed: 1.1,
+        runSpeed: 5.2,
+        /** They notice the truck within this distance (m); more at night (engine noise, headlights). */
+        noticeDay: 40,
+        noticeNight: 60,
+        /** Hitting one faster than this (m/s, ~16 km/h) kills it; slower just shoves it. */
+        killSpeed: 4.5,
+        /** A kill costs the truck a little health and speed. */
+        killDamage: 0.003,
+        killSlowdown: 0.04,
+        /** Zombies next to a slow truck claw at it: health per second for each attacker. */
+        attackDamagePerSecond: 0.006,
+        /** Zombies grab on while the truck is slower than this (m/s, ~22 km/h)… */
+        attackMaxCarSpeed: 6,
+        /** …and are shaken off above this (~32 km/h). */
+        shakeOffSpeed: 9,
+        attackRange: 1.1,
+        coinsPerKill: 5,
+        /** Chance a kill also drops a fuel can. */
+        fuelDropChance: 0.08,
+        /** Model + textures in public/. */
+        model: 'models/zombie',
+        texture: 'textures/zombie.png',
+        emissive: 'textures/zombie_emission.png',
+    },
+    /** What a crowd does to the truck (forces in newtons, per zombie). See HordePhysics.ts. */
+    horde: {
+        /** A grabbing zombie holds the truck back: ~20 of them can stall it. */
+        grabDrag: 650,
+        /** …pushes inward… */
+        shove: 500,
+        /** …and heaves its side up (peak; half on average) in a rhythm at this rate. ~20 on one side can roll it. */
+        lift: 1250,
+        rockHz: 0.8,
+        /** Height above the truck's centre where they grab (higher = more leverage to tip it). */
+        grabHeight: 0.6,
+        /** A zombie in the way resists being pushed (driving slowly into a crowd). */
+        block: 1800,
+        blockHeight: 0.1,
+    },
     run: {
         /** Fuel fraction below which the HUD warns and the compass points to the nearest can. */
         lowFuel: 0.2,

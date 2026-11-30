@@ -11,6 +11,7 @@ export interface HudState {
     /** 0..1 */
     health: number;
     coins: number;
+    kills: number;
     /** Carried items and the keys that use them. */
     fuelCans: number;
     repairKits: number;
@@ -41,6 +42,7 @@ export class HUD {
     private fuelItems = h('span', { class: 'items' });
     private repairItems = h('span', { class: 'items' });
     private coins = h('div', { class: 'coins' }, '🪙 0');
+    private kills = h('div', { class: 'kills', title: 'Zombies run over' }, '🧟 0');
     private compass = h('div', { class: 'compass' });
     private strip = h('div', { class: 'strip' });
     private toastEl = h('div', { class: 'toast' });
@@ -67,7 +69,7 @@ export class HUD {
             this.compass,
             this.marker,
             this.markerLabel,
-            this.coins,
+            h('div', { class: 'tally' }, this.kills, this.coins),
             this.toastEl,
             h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter),
             h('div', { class: 'speedo' },
@@ -129,6 +131,7 @@ export class HUD {
         this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}`, () => this.items(this.fuelItems, s.fuelCans, s.fuelKey));
         this.set('repairItems', `${s.repairKits}|${s.repairKey}`, () => this.items(this.repairItems, s.repairKits, s.repairKey));
         this.set('coins', s.coins, (v) => { this.coins.textContent = `🪙 ${v}`; });
+        this.set('kills', s.kills, (v) => { this.kills.textContent = `🧟 ${v}`; });
         const label = s.target ? `${s.target.icon} ${s.target.distance >= 1000 ? (s.target.distance / 1000).toFixed(1) + ' km' : Math.round(s.target.distance / 10) * 10 + ' m'}` : '';
         this.set('target', label, (v) => { this.markerLabel.textContent = String(v); });
     }

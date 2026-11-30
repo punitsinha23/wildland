@@ -27,6 +27,10 @@ import { PickupField } from '@/gameplay/PickupField';
 import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
 import { EventBus, type GameEvents } from '@/gameplay/Events';
 import type { PickupType } from '@/gameplay/PickupPlacement';
+import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
+import { ZombieManager } from '@/gameplay/zombies/ZombieManager';
+import { BloodFX } from '@/gameplay/zombies/BloodFX';
+import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 
 /**
  * What the simulation is doing:
@@ -40,6 +44,8 @@ import type { PickupType } from '@/gameplay/PickupPlacement';
 const DRIVING_DV = 2;
 /** Velocity change beyond DRIVING_DV (m/s in 0.2 s) that counts as a hit and starts measuring a crash. */
 const HIT_TRIGGER = 2.5;
+/** How far the tyres keep printing blood after a kill. */
+const BLOODY_TIRE_METRES = 30;
 
 export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'gameOver';
 
@@ -50,6 +56,7 @@ export interface GameOptions {
     audio?: AudioManager;
     vehicleModel?: THREE.Group;
     vegetationAssets?: VegetationAsset[];
+    zombieAsset?: ZombieAsset;
 }
 
 /** Owns the world, the car and every per-frame system, and runs the main loop. */
@@ -83,6 +90,16 @@ export class Game {
     /** Pickups, damage, run over… (HUD, sound and App listen; later the network layer too). */
     readonly events = new EventBus<GameEvents>();
     private pickups: PickupField;
+    private zombies?: ZombieManager;
+    private blood: BloodFX;
+    /** Zombie claw damage builds up here and flashes the screen in bigger steps. */
+    private clawDamage = 0;
+    /** Metres of bloody tyre tracks left after running something over, and distance since the last mark. */
+    private bloodyTires = 0;
+    /** Zombies touching the truck (from the last zombie update), pushed on it every physics step. */
+    private horde: HordeContact[] = [];
+    private hordeWarned = 0;
+    private tireMark = 0;
     /** Developer cheats (debug panel). */
     private cheats = { infiniteFuel: false, invincible: false };
     // Run-end and warning timers (seconds).
@@ -161,6 +178,12 @@ export class Game {
 
         this.pickups = new PickupField(this.scene, this.world.generator, this.world.origin, this.spawnWX, this.spawnWZ);
         void this.pickups.loadModels();
+        this.blood = new BloodFX(this.scene, (x, z) => this.world.heightAt(x, z));
+        if (o.zombieAsset) {
+            const gen = this.world.generator;
+            this.zombies = new ZombieManager(this.scene, o.zombieAsset,
+                { height: (x, z) => gen.height(x, z), slope: (x, z) => gen.slope(x, z) }, gen.seedHash);
+        }
         this.listen();
 
         this.followCam = new FollowCamera(this.camera, (x, z) => this.world.heightAt(x, z), this.renderer.domElement);
@@ -246,6 +269,22 @@ export class Game {
         g.add(this.stats.inventory, 'fuel', 0, 3, 1).name('carried fuel cans').listen();
         g.add(this.stats.inventory, 'repair', 0, 3, 1).name('carried repair kits').listen();
         g.close();
+        const z = this.debug.gui.addFolder('Zombies');
+        const zc = GameplayConfig.zombies;
+        if (this.zombies) z.add(this.zombies, 'spawning');
+        z.add(zc, 'dayCount', 0, 70, 1).name('count by day');
+        z.add(zc, 'nightCount', 0, 70, 1).name('count by night');
+        z.add(zc, 'runSpeed', 1, 10, 0.1).name('run speed (m/s)');
+        z.add(zc, 'noticeDay', 5, 120, 1).name('notice distance (day)');
+        z.add(zc, 'killSpeed', 1, 15, 0.5).name('kill speed (m/s)');
+        z.add(zc, 'attackDamagePerSecond', 0, 0.2, 0.005).name('claw damage /s');
+        const hc = GameplayConfig.horde;
+        z.add(hc, 'grabDrag', 0, 3000, 50).name('grab drag (N each)');
+        z.add(hc, 'lift', 0, 4000, 50).name('rocking lift (N each)');
+        z.add(hc, 'shove', 0, 3000, 50).name('shove (N each)');
+        z.add(hc, 'block', 0, 5000, 100).name('blocking (N each)');
+        z.add({ clear: () => this.zombies?.clear() }, 'clear').name('remove all');
+        z.close();
     }
 
     /** Game events → HUD and sound. */
@@ -265,6 +304,8 @@ export class Game {
             else this.hud.toast(e.auto ? '🔧 Emergency repair kit used!' : `🔧 Used a repair kit: +${Math.round(e.amount * 100)}%`, 2.4);
         });
         this.events.on('damage', (e) => this.hud.flashDamage(e.amount));
+        this.events.on('zombieKilled', () => this.audio?.squish());
+        this.events.on('coins', () => this.audio?.coin());
         this.events.on('fuelEmpty', () => {
             this.hud.toast('⛽ Out of fuel!', 3);
             this.audio?.warning();
@@ -281,6 +322,11 @@ export class Game {
         Object.assign(this.stats, newRunStats());
         this.stats.inventory = Object.assign(inv, { fuel: 0, repair: 0 });
         this.pickups.reset();
+        this.zombies?.clear();
+        this.blood.clear();
+        this.bloodyTires = 0;
+        this.horde = [];
+        this.clawDamage = 0;
         this.emptyTime = this.stalledTime = this.warnTimer = 0;
         this.guide = null;
         this.vehicle.physics.engineOn = true;
@@ -304,6 +350,7 @@ export class Game {
         const v = this.vehicle.physics;
         if (this.cheats.infiniteFuel) this.stats.fuel = 1;
         v.engineOn = this.stats.fuel > 0;
+        if (this.horde.length) applyHordeForces(this.vehicle.body, this.horde, this.stats.time, dt);
         this.vehicle.fixedUpdate(controls, dt);
         // Burn with the pedal that's actually driving (S drives in reverse).
         const pedal = v.drivetrain.gear < 0 ? controls.brake : controls.throttle;
@@ -372,6 +419,72 @@ export class Game {
         }
     }
 
+    /** The horde: move, fight, and turn what happened into damage, kills and coins. */
+    private updateZombies(dt: number): void {
+        if (!this.zombies) return;
+        const body = this.vehicle.body.linvel();
+        const o = this.world.origin;
+        this.camera.getWorldDirection(this.bearingDir);
+        const r = this.zombies.update(dt, {
+            car: this.vehicle.root.position, carYaw: this.vehicle.yaw, carVX: body.x, carVZ: body.z,
+            viewYaw: Math.atan2(this.bearingDir.x, this.bearingDir.z),
+            night: 1 - this.dayNight.state.daylight, runTime: this.stats.time,
+            toWorldX: (x) => o.toWorldX(x), toWorldZ: (z) => o.toWorldZ(z),
+        });
+        this.horde = dt > 0 ? r.contacts : [];
+        // A crowd hanging on: tell the player what's happening (and what to do), now and then.
+        this.hordeWarned -= dt;
+        const grabbing = r.contacts.filter((c) => c.grab).length;
+        if (grabbing >= 6 && this.hordeWarned <= 0) {
+            this.hordeWarned = 12;
+            this.hud.toast(`🧟 ${grabbing} zombies are hanging on — floor it, boost!`, 2.5);
+        }
+        for (const h of r.hits) this.blood.hit(h.x, h.y, h.z, h.vx, h.vz);
+        for (const l of r.landings) this.blood.pool(l.x, l.z);
+        for (const m of r.smears) this.blood.smear(m.x, m.z, m.yaw, 1.4, 0.7);
+        if (r.kills.length) this.bloodyTires = BLOODY_TIRE_METRES;
+        for (const v of r.voices) this.audio?.zombieVoice(v.kind === 'scream' ? 'scream' : v.kind, v.x, v.y, v.z);
+        const zc = GameplayConfig.zombies;
+        for (const k of r.kills) {
+            this.stats.kills++;
+            this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerKill);
+            if (Math.random() < zc.fuelDropChance) this.pickups.drop('fuel', k.x, k.z, k.y);
+            this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
+        }
+        if (r.slowdown > 0) {
+            const k = Math.max(0.5, 1 - r.slowdown);
+            this.vehicle.body.setLinvel({ x: body.x * k, y: body.y, z: body.z * k }, true);
+        }
+        if (r.damage > 0 && !this.cheats.invincible) {
+            const lost = applyDamage(this.stats, r.damage);
+            // Claws tick every frame; flash the screen in visible steps, not 60 tiny ones.
+            this.clawDamage += lost;
+            if (this.clawDamage >= 0.02 || (r.kills.length && lost > 0)) {
+                this.events.emit('damage', { amount: this.clawDamage, health: this.stats.health });
+                this.clawDamage = 0;
+            }
+        }
+    }
+
+    /**
+     * After a kill the rear tyres print blood for a while: a smear under each rear wheel
+     * every ~1.2 m, getting fainter (narrower) as the blood wears off.
+     */
+    private tireTracks(dt: number): void {
+        if (this.bloodyTires <= 0) return;
+        const v = this.vehicle.physics;
+        this.tireMark += Math.abs(v.speed) * dt;
+        if (this.tireMark < 1.2) return;
+        this.tireMark = 0;
+        const fade = this.bloodyTires / BLOODY_TIRE_METRES;
+        this.bloodyTires -= 1.2;
+        const yaw = this.vehicle.yaw;
+        for (const w of [v.wheels[2], v.wheels[3]]) {
+            if (!w.grounded) continue;
+            this.blood.smear(w.contactPoint.x, w.contactPoint.z, yaw, 1.2, 0.18 + 0.2 * fade);
+        }
+    }
+
     /** Tank or health level (0..1) for a pickup type. */
     private meter(t: PickupType): number {
         return t === 'fuel' ? this.stats.fuel : this.stats.health;
@@ -414,6 +527,11 @@ export class Game {
         const full = (t: PickupType) => this.meter(t) >= cfg.pickups.storeAbove;
         const accept = (t: PickupType) => !full(t) || inv[t] < cfg.pickups.maxCarried;
         for (const p of this.pickups.update(dt, this.vehicle.root.position, true, accept)) {
+            if (p.type === 'coin') {
+                this.stats.coins += p.value;
+                this.events.emit('coins', { amount: p.value, total: this.stats.coins });
+                continue;
+            }
             if (full(p.type)) {
                 inv[p.type]++;
                 this.events.emit('pickup', { type: p.type, id: p.id, amount: 0, stored: true });
@@ -445,6 +563,8 @@ export class Game {
         } else if (fuel >= cfg.run.guideFuel) {
             this.guide = null;
         }
+
+        this.updateZombies(dt);
 
         // How a run ends.
         if (this.stats.health <= 0) { this.endRun('Your truck is wrecked'); return; }
@@ -478,6 +598,9 @@ export class Game {
         }
         // Frozen world while paused; in the menu the scenery lives (wind, birds) but the clock stands still.
         const dt = playing || this._state === 'menu' ? this.time.frameDt : 0;
+        // Game rules (zombies, timers, distance) run on simulated time, so they stay in step with
+        // physics even when a slow frame hits the 5-substep cap. At normal frame rates it's the same.
+        const simDt = playing ? steps * this.time.fixedDt : 0;
 
         // Stream terrain around the car; far from the origin, shift everything back to it.
         const shift = this.world.update(this.vehicle.position.x, this.vehicle.position.z);
@@ -488,6 +611,8 @@ export class Game {
             this.grass?.shift(shift.dx, shift.dz);
             this.dust.shift(shift.dx, shift.dz);
             this.birds.shift(shift.dx, shift.dz);
+            this.zombies?.shift(shift.dx, shift.dz);
+            this.blood.shift(shift.dx, shift.dz);
         }
 
         const p = this.vehicle.position;
@@ -497,7 +622,7 @@ export class Game {
             // On its side or roof → offer the "Flip upright" button (R does the same).
             this.flipPrompt.setVisible(this.vehicle.physics.isStuckFlipped);
             const wx = this.world.origin.toWorldX(p.x), wz = this.world.origin.toWorldZ(p.z);
-            addDriving(this.stats, wx - this.lastWX, wz - this.lastWZ, dt);
+            addDriving(this.stats, wx - this.lastWX, wz - this.lastWZ, simDt);
             this.lastWX = wx;
             this.lastWZ = wz;
         }
@@ -506,19 +631,25 @@ export class Game {
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
-        if (playing) this.survival(dt, carWX, carWZ);
+        if (playing) this.survival(simDt, carWX, carWZ);
         else this.pickups.update(dt, this.vehicle.root.position, false);
+        if (!playing && this.zombies) this.updateZombies(0); // paused / game over: frozen in place
+        if (playing) this.tireTracks(simDt);
+        this.blood.update(simDt);
         this.vegetation?.update(dt, carWX, carWZ);
         this.grass?.update(dt, carWX, carWZ);
         this.dust.update(dt, this.vehicle.physics, this.controller.state.throttle,
             this.dayNight.state.daylight, this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))));
         this.dayNight.update(playing ? dt : 0);
-        // Daytime music: fades out as night falls and back in at dawn.
-        this.audio?.setMusicLevel(THREE.MathUtils.smoothstep(this.dayNight.state.daylight, 0.25, 0.65));
+        // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk.
+        this.audio?.setMusicDaylight(this.dayNight.state.daylight);
         this.sky.apply(this.dayNight, this.time.elapsedReal);
         this.vehicle.setHeadlights(this.dayNight.state.headlights);
         this.sky.follow(this.vehicle.root.position);
         this.sky.centerOn(this.camera.position);
+        this.camera.getWorldDirection(this.bearingDir);
+        const c = this.camera.position, f = this.bearingDir;
+        this.audio?.setListener(c.x, c.y, c.z, f.x, f.y, f.z);
 
         const v = this.vehicle.physics;
         if (playing) {
@@ -547,6 +678,7 @@ export class Game {
                 fuel: this.stats.fuel,
                 health: this.stats.health,
                 coins: this.stats.coins,
+                kills: this.stats.kills,
                 fuelCans: this.stats.inventory.fuel,
                 repairKits: this.stats.inventory.repair,
                 fuelKey: keyLabel(this.input.bindings.useFuel[0]),
@@ -568,7 +700,7 @@ export class Game {
                 `world ${Math.round(carWX)}, ${Math.round(carWZ)}   ` +
                 `chunks ${cs.meshes}/${cs.chunks} (${cs.colliders} colliders, ${cs.queued + cs.inFlight} building)   ` +
                 `${Math.round(cs.triangles / 1000)}k terrain tris   origin shifts ${this.world.origin.shifts}\n` +
-                `fuel ${(this.stats.fuel * VehicleConfig.fuel.capacity).toFixed(1)} L   health ${Math.round(this.stats.health * 100)}%   pickups ${this.pickups.activeCount}   ` +
+                `fuel ${(this.stats.fuel * VehicleConfig.fuel.capacity).toFixed(1)} L   health ${Math.round(this.stats.health * 100)}%   pickups ${this.pickups.activeCount}   zombies ${this.zombies?.active ?? 0}   ` +
                 `last crash ${Math.round(this.lastHit.crash * 3.6)} km/h → −${Math.round(this.lastHit.damage * 100)}%\n` +
                 `time ${this.dayNight.clock}   trees+rocks ${this.vegetation?.instances ?? 0}   grass ${this.grass?.count ?? 0}   ` +
                 `draw calls ${this.renderer.info.render.calls}   ${Math.round(this.renderer.info.render.triangles / 1000)}k tris drawn   F3 hides this`,

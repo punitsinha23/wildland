@@ -5,6 +5,8 @@ import { VehicleConfig } from "@/config/VehicleConfig";
 import { loadVehicleModel } from "@/vehicle/VehicleModel";
 import { AudioManager } from "@/audio/AudioManager";
 import { loadVegetationAssets } from "@/world/VegetationAssets";
+import { loadZombieAsset } from "@/gameplay/zombies/ZombieAsset";
+import { GameplayConfig } from "@/config/GameplayConfig";
 
 /**
  * Show the main menu right away and load everything heavy behind it, so by the time
@@ -23,7 +25,11 @@ function boot() {
             console.warn("Trees and rocks failed to load, continuing without them:", err);
             return undefined;
         }),
-    ]).then(([, vehicleModel, , vegetationAssets]) => ({ vehicleModel, vegetationAssets }));
+        loadZombieAsset(GameplayConfig.zombies.model, GameplayConfig.zombies.texture, GameplayConfig.zombies.emissive).catch((err) => {
+            console.warn("Zombies failed to load, continuing without them:", err);
+            return undefined;
+        }),
+    ]).then(([, vehicleModel, , vegetationAssets, zombieAsset]) => ({ vehicleModel, vegetationAssets, zombieAsset }));
 
     const app = new App(assets, audio);
     // Dev only: poke at the game from the browser console (window.app).

@@ -8,6 +8,9 @@ export interface GameEvents {
     used: { type: PickupType; amount: number; auto: boolean };
     damage: { amount: number; health: number };
     fuelEmpty: Record<string, never>;
+    /** A zombie was run over (WORLD position). */
+    zombieKilled: { x: number; z: number; total: number };
+    coins: { amount: number; total: number };
     runOver: { reason: string };
 }
 

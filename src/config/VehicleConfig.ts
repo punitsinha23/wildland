@@ -15,7 +15,7 @@ export const VehicleConfig = {
         offset: { x: 0, y: -0.51, z: -0.115 },
     },
 
-    mass: 2000,                              // kg
+    mass: 2600,                              // kg — heavy: carries momentum, ploughs through bodies
     /** Collision box (half extents) and where its centre sits in chassis space. */
     chassis: { halfWidth: 0.95, halfHeight: 0.95, halfLength: 2.4, offsetY: 0.52, offsetZ: -0.36 },
     centerOfMassY: 0.4,                      // chassis space; ~1.25 m above the ground — top-heavy camper:
@@ -33,23 +33,23 @@ export const VehicleConfig = {
 
     suspension: {
         restLength: 0.45,   // m of travel below the mount
-        stiffness: 42000,   // N/m   (~1.5 Hz per corner)
-        damping: 4200,      // N·s/m while compressing (~0.5 of critical)
-        reboundDamping: 12000, // N·s/m while extending (≈ critical) — stops landings bouncing back up
-        bumpStop: 150000,   // N/m extra stiffness in the last 20% of travel (hard landings)
-        maxForce: 60000,    // N per wheel, upper clamp
+        stiffness: 54600,   // N/m   (~1.5 Hz per corner; scaled with mass)
+        damping: 5460,      // N·s/m while compressing (~0.5 of critical)
+        reboundDamping: 15600, // N·s/m while extending (≈ critical) — stops landings bouncing back up
+        bumpStop: 195000,   // N/m extra stiffness in the last 20% of travel (hard landings)
+        maxForce: 78000,    // N per wheel, upper clamp
     },
 
     antiRoll: {
-        front: 22000,       // N per metre of left/right compression difference
-        rear: 16000,
+        front: 28600,       // N per metre of left/right compression difference
+        rear: 20800,
     },
 
     engine: {
         idleRpm: 900,
         launchRpm: 2800,    // clutch slip: the engine can rev this high before the wheels catch up
         redlineRpm: 6200,
-        peakTorque: 480,    // N·m
+        peakTorque: 600,    // N·m
         peakRpm: 3800,
         gears: [3.9, 2.4, 1.65, 1.2, 0.92],
         reverseGear: 3.6,
@@ -61,11 +61,11 @@ export const VehicleConfig = {
         maxReverseSpeed: 12, // m/s
         frontBias: 0.4,     // share of drive to front wheels (0 = RWD, 0.5 = even AWD)
         loadBasedDrive: 0.8, // 0 = fixed split, 1 = drive follows tire load (like locking diffs)
-        brakeForce: 20000,  // N total
+        brakeForce: 25000,  // N total
     },
 
     boost: {
-        force: 7000,        // N extra push
+        force: 9000,        // N extra push
         drainRate: 0.3,     // tank fraction per second while boosting
         rechargeRate: 0.12, // tank fraction per second otherwise
     },
@@ -87,8 +87,8 @@ export const VehicleConfig = {
         downforce: 1.2,          // N per (m/s)^2, only with wheels on the ground
         groundAngularDamping: 0.4,
         airAngularDamping: 0.8,  // calmer rotation in the air → controllable jumps
-        pitchTorque: 5000,       // N·m from throttle/brake while airborne
-        yawTorque: 3500,         // N·m from steering while airborne
+        pitchTorque: 6500,       // N·m from throttle/brake while airborne
+        yawTorque: 4500,         // N·m from steering while airborne
     },
 
     controls: {
@@ -119,10 +119,13 @@ export const VehicleConfig = {
         safeCrashSpeed: 4,
         /** Landings are softened by the suspension: falling slower than this is free (~2.5 m drop). */
         safeLandingSpeed: 7,
-        /** Health (0..1) lost per m/s above the safe speed: tree at 50 km/h ≈ 12%, at 100 km/h ≈ 30%, 10 m drop ≈ 9%. */
-        damagePerSpeed: 0.0125,
+        /**
+         * Health (0..1) lost per m/s above the safe speed. Kept small: zombies are the real danger.
+         * Tree at 50 km/h ≈ 1%, at 100 km/h ≈ 4%, 10 m drop ≈ 2%.
+         */
+        damagePerSpeed: 0.0018,
         /** No single crash takes more than this. */
-        maxDamagePerHit: 0.4,
+        maxDamagePerHit: 0.08,
     },
 };
 

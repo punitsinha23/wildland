@@ -7,7 +7,7 @@
  * Skids, wind and landing thuds are made from filtered noise, so they need no extra files.
  *
  * Mixing: engine + road → engineBus, skid + wind + thuds → fxBus, both → gameGate → master;
- * music → musicGain → master. Pausing closes the gate (engine and effects go quiet) but the
+ * day + night music (crossfaded) → musicGain → master. Pausing closes the gate (engine and effects go quiet) but the
  * music keeps playing, so menus aren't silent.
  * Browsers only allow audio after a user gesture; the menu's Play click unlocks it,
  * then `begin()` cranks the engine.
@@ -27,11 +27,30 @@ export interface AudioState {
 }
 
 const ENGINE_URL = 'audio/engine.mp3';
-const MUSIC_URL = 'audio/music-day.mp3';
+/** Background music: cheerful by day, a thriller track by night (crossfaded with the light). */
+const MUSIC = { day: 'audio/music/day.mp3', night: 'audio/music/night.mp3' };
+const ZOMBIE_URL = 'audio/zombie-death.mp3';
+const GROAN_URL = 'audio/zombie-groan.mp3';
+/** The groan recording holds three separate groans (seconds): one is picked at random each time. */
+const GROAN_PARTS: [number, number][] = [[0.3, 2.65], [2.85, 5.3], [5.55, 7.8]];
 const ROAD_URL = 'audio/road.mp3';
 const STARTER = { start: 0, end: 2.4 };     // seconds in engine.mp3
 const ENGINE_LOOP = { start: 3.0, end: 9.8 };
 const CROSSFADE = 0.3;                      // seconds blended at the loop seam
+
+interface MusicTrack {
+    el: HTMLAudioElement;
+    gain: GainNode;
+    /** Target loudness 0..1 (before the music volume setting). */
+    level: number;
+    /** Audio-clock time it went silent (0 = audible), to pause it after a while. */
+    silentSince: number;
+}
+
+function smoothstep(x: number, a: number, b: number): number {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+}
 
 export class AudioManager {
     private ctx: AudioContext;
@@ -39,11 +58,9 @@ export class AudioManager {
     private engineBus: GainNode;
     private fxBus: GainNode;
     private gameGate: GainNode;
+    /** Music volume setting; both tracks go through it. */
     private musicGain: GainNode;
-    private music: HTMLAudioElement;
-    private musicVolume = 0.5;
-    /** 0..1 set by the game (fades with daylight). */
-    private musicLevel = 1;
+    private tracks: Record<'day' | 'night', MusicTrack>;
     private skidGain: GainNode;
     private skidFilter: BiquadFilterNode;
     private windGain: GainNode;
@@ -60,6 +77,14 @@ export class AudioManager {
     private started = false;
     private wantStart = false;
     private noiseStarted = false;
+    private lastCoin = 0;
+    /** Zombie voices playing right now (capped, so a horde doesn't become a wall of noise). */
+    private voicesPlaying = 0;
+    /** Recorded zombie grunt: death sound as-is, groans/snarls pitched down/up. Synth fallback without it. */
+    private zombieSample?: AudioBuffer;
+    /** Recorded groans (GROAN_PARTS). Without it, groans/snarls are made from the death grunt. */
+    private groanSample?: AudioBuffer;
+    private grit?: Float32Array<ArrayBuffer>;
     private muted = false;
     private volume = 0.8;
 
@@ -76,15 +101,23 @@ export class AudioManager {
         this.fxBus = this.ctx.createGain();
         this.fxBus.connect(this.gameGate);
 
-        // Music streams from an <audio> element (a 4 MB track decoded up front would cost
-        // ~100 MB of RAM and a long wait), routed through Web Audio for volume and fades.
-        this.music = new Audio(import.meta.env.BASE_URL + MUSIC_URL);
-        this.music.loop = true;
-        this.music.preload = 'auto';
-        this.music.crossOrigin = 'anonymous';
+        // Music streams from <audio> elements (a 4 MB track decoded up front would cost
+        // ~100 MB of RAM and a long wait), routed through Web Audio for volume and crossfades.
         this.musicGain = this.ctx.createGain();
-        this.musicGain.gain.value = 0;
-        this.ctx.createMediaElementSource(this.music).connect(this.musicGain).connect(this.master);
+        this.musicGain.gain.value = 0.5;
+        this.musicGain.connect(this.master);
+        const track = (url: string, level: number): MusicTrack => {
+            const el = new Audio(import.meta.env.BASE_URL + url);
+            el.loop = true;
+            el.preload = url === MUSIC.day ? 'auto' : 'metadata';
+            el.crossOrigin = 'anonymous';
+            const gain = this.ctx.createGain();
+            gain.gain.value = 0;
+            this.ctx.createMediaElementSource(el).connect(gain).connect(this.musicGain);
+            return { el, gain, level, silentSince: 0 };
+        };
+        // Levels start unknown (-1) so the first setMusicDaylight() fades the right track in.
+        this.tracks = { day: track(MUSIC.day, -1), night: track(MUSIC.night, -1) };
 
         // Engine: source → low-pass (opens with throttle) → gain → master.
         this.engineFilter = this.ctx.createBiquadFilter();
@@ -125,7 +158,7 @@ export class AudioManager {
             void this.ctx.resume();
             this.startMusic();
             // Keep listening until both the context and the music are really running.
-            if (this.ctx.state === 'running' && !this.music.paused) {
+            if (this.ctx.state === 'running' && (!this.tracks.day.el.paused || !this.tracks.night.el.paused)) {
                 removeEventListener('keydown', unlock, true);
                 removeEventListener('pointerdown', unlock, true);
             }
@@ -146,6 +179,12 @@ export class AudioManager {
         this.starter = this.slice(engine, STARTER.start, STARTER.end);
         this.engineLoop = this.makeLoop(engine, ENGINE_LOOP.start, ENGINE_LOOP.end);
         this.roadLoop = this.makeLoop(road, 1, road.duration - 1);
+        // Optional: the game works (with synthesised voices) if this one is missing.
+        [this.zombieSample, this.groanSample] = await Promise.all([ZOMBIE_URL, GROAN_URL].map((url) =>
+            this.decode(base + url).catch((err) => {
+                console.warn(`${url} failed to load, falling back to other zombie sounds:`, err);
+                return undefined;
+            })));
         if (this.wantStart) this.start();
     }
 
@@ -226,6 +265,272 @@ export class AudioManager {
         notes.forEach((f, i) => this.blip(f, this.ctx.currentTime + i * 0.08, 0.18, 0.22, 'triangle'));
     }
 
+    /**
+     * A zombie going under the truck: a heavy body thump, a wet squelch that wobbles as it
+     * squeezes, and a handful of sharp bone cracks scattered over the first ~150 ms.
+     */
+    squish(): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime, r = Math.random;
+        this.impact(0.55);
+
+        // Squelch: band-passed noise sweeping down, its pitch wobbling (the "squeeze").
+        const wet = ctx.createBufferSource();
+        wet.buffer = this.noise;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.value = 3;
+        bp.frequency.setValueAtTime(1100 + r() * 300, t);
+        bp.frequency.exponentialRampToValueAtTime(160, t + 0.45);
+        const wobble = ctx.createOscillator();
+        wobble.frequency.value = 14 + r() * 8;
+        const wobbleAmt = ctx.createGain();
+        wobbleAmt.gain.value = 250;
+        wobble.connect(wobbleAmt).connect(bp.frequency);
+        const wg = ctx.createGain();
+        wg.gain.setValueAtTime(0.0001, t);
+        wg.gain.exponentialRampToValueAtTime(1.1, t + 0.03);
+        wg.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+        wet.connect(bp).connect(wg).connect(this.fxBus);
+        wet.start(t, r());
+        wet.stop(t + 0.55);
+        wobble.start(t);
+        wobble.stop(t + 0.55);
+
+        // Bone cracks: very short, bright clicks.
+        const cracks = 3 + Math.floor(r() * 4);
+        for (let i = 0; i < cracks; i++) {
+            const at = t + 0.01 + r() * 0.15;
+            const c = ctx.createBufferSource();
+            c.buffer = this.noise;
+            const hp = ctx.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.value = 1800 + r() * 2500;
+            const cg = ctx.createGain();
+            cg.gain.setValueAtTime(0.9 * (0.5 + r() * 0.5), at);
+            cg.gain.exponentialRampToValueAtTime(0.0001, at + 0.012 + r() * 0.02);
+            c.connect(hp).connect(cg).connect(this.fxBus);
+            c.start(at, r() * 1.5);
+            c.stop(at + 0.04);
+        }
+    }
+
+    /** Coin collected: a short bright ding (rate-limited so a shower of coins doesn't clip). */
+    coin(): void {
+        if (this.ctx.state !== 'running') return;
+        const t = this.ctx.currentTime;
+        if (t - this.lastCoin < 0.06) return;
+        this.lastCoin = t;
+        this.blip(1320 + Math.random() * 200, t, 0.12, 0.12, 'sine');
+        this.blip(1980, t + 0.05, 0.1, 0.08, 'sine');
+    }
+
+    /** The ears are at the camera: call each frame so zombie voices come from the right side. */
+    setListener(x: number, y: number, z: number, fx: number, fy: number, fz: number): void {
+        const l = this.ctx.listener;
+        if (l.positionX) {
+            const t = this.ctx.currentTime;
+            l.positionX.setTargetAtTime(x, t, 0.02); l.positionY.setTargetAtTime(y, t, 0.02); l.positionZ.setTargetAtTime(z, t, 0.02);
+            l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(fy, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
+            l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0;
+        } else {
+            l.setPosition(x, y, z);
+            l.setOrientation(fx, fy, fz, 0, 1, 0);
+        }
+    }
+
+    /**
+     * A zombie voice at a position (same coordinates as setListener), synthesised:
+     * a buzzy throat tone (two detuned oscillators + breath noise) through two vowel
+     * formants, a little distortion for grit, and a pitch/volume contour per kind.
+     *   groan  — low, slow "uhhh" (wandering)
+     *   snarl  — harsher, growling, shorter (chasing / clawing)
+     *   scream — high, rising then choking off (run over)
+     */
+    zombieVoice(kind: 'groan' | 'snarl' | 'scream', x: number, y: number, z: number): void {
+        if (this.ctx.state !== 'running') return;
+        if (kind !== 'scream' && this.voicesPlaying >= 4) return; // groans are long: keep a horde audible, not a wall
+        if (kind !== 'scream' && this.groanSample) { this.recordedGroan(kind, x, y, z); return; }
+        if (this.zombieSample) { this.sampledVoice(kind, x, y, z); return; }
+        const ctx = this.ctx, t = ctx.currentTime + 0.01, r = Math.random;
+        const v = {
+            groan:  { f0: 70 + r() * 25,   bend: 0.82, len: 1.2 + r() * 0.9, f1: 420, f2: 880,  noise: 0.25, vol: 0.55, growl: 0 },
+            snarl:  { f0: 105 + r() * 40,  bend: 0.9,  len: 0.6 + r() * 0.4, f1: 650, f2: 1250, noise: 0.5,  vol: 0.7,  growl: 22 },
+            scream: { f0: 230 + r() * 80,  bend: 0.6,  len: 0.55 + r() * 0.2, f1: 850, f2: 2100, noise: 0.35, vol: 0.9,  growl: 9 },
+        }[kind];
+
+        // Position in the world: louder close by, fades with distance, panned left/right.
+        const pan = ctx.createPanner();
+        pan.panningModel = 'equalpower';
+        pan.distanceModel = 'inverse';
+        pan.refDistance = 5;
+        pan.rolloffFactor = 1.3;
+        pan.maxDistance = 90;
+        if (pan.positionX) { pan.positionX.value = x; pan.positionY.value = y; pan.positionZ.value = z; }
+        else pan.setPosition(x, y, z);
+        pan.connect(this.fxBus);
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.exponentialRampToValueAtTime(v.vol, t + (kind === 'groan' ? 0.18 : 0.04));
+        env.gain.setValueAtTime(v.vol, t + v.len * 0.55);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + v.len);
+        env.connect(pan);
+
+        // Grit, then two vowel formants in parallel.
+        const shaper = ctx.createWaveShaper();
+        shaper.curve = this.gritCurve();
+        [v.f1, v.f2].forEach((f, i) => {
+            const bp = ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(f, t);
+            bp.frequency.linearRampToValueAtTime(f * (kind === 'scream' ? 0.7 : 0.85), t + v.len);
+            bp.Q.value = i === 0 ? 4 : 6;
+            const g = ctx.createGain();
+            g.gain.value = i === 0 ? 1.4 : 0.8;
+            shaper.connect(bp).connect(g).connect(env);
+        });
+
+        // Throat: two detuned sawtooths with a pitch contour and a slow wobble.
+        const throat = ctx.createGain();
+        throat.gain.value = 0.5;
+        throat.connect(shaper);
+        const stop = t + v.len + 0.05;
+        for (const detune of [-8, 7]) {
+            const o = ctx.createOscillator();
+            o.type = 'sawtooth';
+            o.detune.value = detune;
+            o.frequency.setValueAtTime(v.f0, t);
+            if (kind === 'scream') o.frequency.linearRampToValueAtTime(v.f0 * 1.25, t + v.len * 0.3);
+            o.frequency.exponentialRampToValueAtTime(v.f0 * v.bend, t + v.len);
+            const wob = ctx.createOscillator();
+            wob.frequency.value = 4 + r() * 3;
+            const wobAmt = ctx.createGain();
+            wobAmt.gain.value = v.f0 * 0.04;
+            wob.connect(wobAmt).connect(o.frequency);
+            o.connect(throat);
+            o.start(t); o.stop(stop);
+            wob.start(t); wob.stop(stop);
+        }
+        // Growl: fast tremolo on the throat (the rattle in a snarl).
+        if (v.growl) {
+            const lfo = ctx.createOscillator();
+            lfo.type = 'square';
+            lfo.frequency.value = v.growl + r() * 6;
+            const depth = ctx.createGain();
+            depth.gain.value = 0.35;
+            lfo.connect(depth).connect(throat.gain);
+            lfo.start(t); lfo.stop(stop);
+        }
+        // Breath / rasp.
+        const breath = ctx.createBufferSource();
+        breath.buffer = this.noise;
+        const bg = ctx.createGain();
+        bg.gain.value = v.noise;
+        breath.connect(bg).connect(shaper);
+        breath.start(t, r() * 1.5);
+        breath.stop(stop);
+
+        this.voicesPlaying++;
+        breath.onended = () => { this.voicesPlaying--; pan.disconnect(); };
+    }
+
+    /**
+     * Voice from the recorded grunt. Slowing a recording down makes it deeper and longer, so
+     * one clip gives three sounds: groan (half speed, dark), snarl (near normal, gritty) and the
+     * death scream (as recorded, loud). Each gets a little random pitch so a horde isn't uniform.
+     */
+    private sampledVoice(kind: 'groan' | 'snarl' | 'scream', x: number, y: number, z: number): void {
+        const ctx = this.ctx, t = ctx.currentTime + 0.01, r = Math.random;
+        const v = {
+            groan:  { rate: 0.48 + r() * 0.14, vol: 0.75, cutoff: 1400, ref: 5 },
+            snarl:  { rate: 0.78 + r() * 0.18, vol: 0.9,  cutoff: 3500, ref: 6 },
+            scream: { rate: 0.95 + r() * 0.15, vol: 1.4,  cutoff: 12000, ref: 9 },
+        }[kind];
+        const src = ctx.createBufferSource();
+        src.buffer = this.zombieSample!;
+        src.playbackRate.value = v.rate;
+        // Groans sag in pitch as they trail off.
+        if (kind === 'groan') src.playbackRate.linearRampToValueAtTime(v.rate * 0.85, t + this.zombieSample!.duration / v.rate);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = v.cutoff;
+        const g = ctx.createGain();
+        g.gain.value = v.vol;
+        const pan = this.panner(x, y, z, v.ref);
+        src.connect(lp).connect(g).connect(pan);
+        if (kind === 'snarl') { // a little grit
+            const sh = ctx.createWaveShaper();
+            sh.curve = this.gritCurve();
+            const sg = ctx.createGain();
+            sg.gain.value = 0.25;
+            lp.connect(sh).connect(sg).connect(pan);
+        }
+        src.start(t);
+        this.voicesPlaying++;
+        src.onended = () => { this.voicesPlaying--; pan.disconnect(); };
+    }
+
+    /**
+     * Groan or snarl from the groan recording: one of its three groans at random, with a
+     * little random pitch so a horde doesn't sound like copies. Snarls are played faster,
+     * brighter and with some grit. Short fades at both ends avoid clicks at the cut points.
+     */
+    private recordedGroan(kind: 'groan' | 'snarl', x: number, y: number, z: number): void {
+        const ctx = this.ctx, t = ctx.currentTime + 0.01, r = Math.random;
+        const [from, to] = GROAN_PARTS[Math.floor(r() * GROAN_PARTS.length)];
+        const rate = kind === 'groan' ? 0.88 + r() * 0.2 : 1.1 + r() * 0.15;
+        const length = (to - from) / rate;
+        const src = ctx.createBufferSource();
+        src.buffer = this.groanSample!;
+        src.playbackRate.value = rate;
+        const vol = kind === 'groan' ? 0.8 : 1;
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.exponentialRampToValueAtTime(vol, t + 0.05);
+        env.gain.setValueAtTime(vol, t + length - 0.12);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + length);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = kind === 'groan' ? 2500 : 6000;
+        const pan = this.panner(x, y, z, kind === 'groan' ? 5 : 6);
+        src.connect(lp).connect(env).connect(pan);
+        if (kind === 'snarl') {
+            const sh = ctx.createWaveShaper();
+            sh.curve = this.gritCurve();
+            const sg = ctx.createGain();
+            sg.gain.value = 0.2;
+            lp.connect(sh).connect(sg).connect(env);
+        }
+        src.start(t, from, to - from);
+        this.voicesPlaying++;
+        src.onended = () => { this.voicesPlaying--; pan.disconnect(); };
+    }
+
+    /** A positioned sound source (same coordinates as setListener), into the effects bus. */
+    private panner(x: number, y: number, z: number, refDistance: number): PannerNode {
+        const pan = this.ctx.createPanner();
+        pan.panningModel = 'equalpower';
+        pan.distanceModel = 'inverse';
+        pan.refDistance = refDistance;
+        pan.rolloffFactor = 1.3;
+        pan.maxDistance = 90;
+        if (pan.positionX) { pan.positionX.value = x; pan.positionY.value = y; pan.positionZ.value = z; }
+        else pan.setPosition(x, y, z);
+        pan.connect(this.fxBus);
+        return pan;
+    }
+
+    /** Soft-clipping curve shared by all voices. */
+    private gritCurve(): Float32Array<ArrayBuffer> {
+        if (!this.grit) {
+            const n = 1024;
+            this.grit = new Float32Array(n);
+            for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; this.grit[i] = Math.tanh(x * 3.5); }
+        }
+        return this.grit;
+    }
+
     /** Low-fuel warning: two short low beeps. */
     warning(): void {
         if (this.ctx.state !== 'running') return;
@@ -250,8 +555,7 @@ export class AudioManager {
     /** Volumes 0..1. */
     setVolumes(master: number, engine: number, effects: number, music: number): void {
         const t = this.ctx.currentTime;
-        this.musicVolume = music;
-        this.musicGain.gain.setTargetAtTime(music * this.musicLevel, t, 0.1);
+        this.musicGain.gain.setTargetAtTime(music, t, 0.1);
         this.volume = master;
         this.master.gain.setTargetAtTime(this.muted ? 0 : master, t, 0.05);
         this.engineBus.gain.setTargetAtTime(engine, t, 0.05);
@@ -275,18 +579,41 @@ export class AudioManager {
         this.gameGate.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.08);
     }
 
-    /** Music loudness 0..1 on top of the music volume setting, e.g. fading out as night falls. */
-    setMusicLevel(level: number): void {
-        if (Math.abs(level - this.musicLevel) < 0.01) return;
-        this.musicLevel = level;
-        // Slow time constant: a gentle fade even if the level jumps.
-        this.musicGain.gain.setTargetAtTime(this.musicVolume * level, this.ctx.currentTime, 1.5);
-        if (level > 0.01) this.startMusic();
+    /**
+     * Per frame with the daylight (0 = night, 1 = day): crossfade day ↔ night music.
+     * The day track fades out through dusk while the night track fades in (they overlap a
+     * little), and the other way round at dawn. A track silent for a while is paused.
+     */
+    setMusicDaylight(daylight: number): void {
+        const day = smoothstep(daylight, 0.3, 0.65);
+        const night = 1 - smoothstep(daylight, 0.15, 0.5);
+        this.setTrack(this.tracks.day, day);
+        this.setTrack(this.tracks.night, night);
+    }
+
+    private setTrack(tr: MusicTrack, level: number): void {
+        const now = this.ctx.currentTime;
+        if (Math.abs(level - tr.level) >= 0.01) {
+            tr.level = level;
+            // Slow time constant: a gentle fade even if the level jumps (e.g. time of day changed in debug).
+            tr.gain.gain.setTargetAtTime(level, now, 1.5);
+        }
+        if (level > 0.01) {
+            tr.silentSince = 0;
+            this.playTrack(tr);
+        } else if (!tr.el.paused) {
+            if (!tr.silentSince) tr.silentSince = now;
+            else if (now - tr.silentSince > 8) tr.el.pause(); // faded out long ago: stop decoding it
+        }
     }
 
     private startMusic(): void {
-        if (!this.music.paused || this.musicLevel <= 0.01) return;
-        this.music.play().catch(() => { /* no user gesture yet: the unlock listener retries */ });
+        for (const tr of Object.values(this.tracks)) if (tr.level > 0.01) this.playTrack(tr);
+    }
+
+    private playTrack(tr: MusicTrack): void {
+        if (!tr.el.paused) return;
+        tr.el.play().catch(() => { /* no user gesture yet: the unlock listener retries */ });
     }
 
     /** Resume the context, start the noise loops, crank the starter, then bring in the engine and road loops. */
