@@ -1,0 +1,106 @@
+/**
+ * Every handling constant for the placeholder SUV, in one place.
+ * The debug panel edits this object live.
+ */
+export const VehicleConfig = {
+    name: 'Drifter',
+
+    /**
+     * Visual model. The FBX is in centimetres and faces +X; it's rotated to face +Z,
+     * scaled, then shifted by `offset` (chassis space, metres) so its wheels sit on the mounts.
+     */
+    model: {
+        url: 'models/jeep.fbx',
+        scale: 0.0085,          // 85% of the original 5.7 m truck
+        offset: { x: 0, y: -0.51, z: -0.115 },
+    },
+
+    mass: 2000,                              // kg
+    /** Collision box (half extents) and where its centre sits in chassis space. */
+    chassis: { halfWidth: 0.95, halfHeight: 0.95, halfLength: 2.4, offsetY: 0.52, offsetZ: -0.36 },
+    centerOfMassY: 0.4,                      // chassis space; ~1.25 m above the ground — top-heavy camper:
+                                             // full lock at 110 km/h, turning hard across a steep side
+                                             // slope, or sliding sideways into a bank can roll it
+    inertiaScale: 1.0,                       // >1 = more sluggish rotation, harder to flip
+
+    wheel: {
+        radiusFront: 0.425,
+        radiusRear: 0.468,
+        width: 0.29,
+        // Mount points (chassis space). x = half track, y = top of suspension travel.
+        x: 1.197, frontY: -0.1, rearY: -0.06, frontZ: 1.2075, rearZ: -1.2075,
+    },
+
+    suspension: {
+        restLength: 0.45,   // m of travel below the mount
+        stiffness: 42000,   // N/m   (~1.5 Hz per corner)
+        damping: 4200,      // N·s/m while compressing (~0.5 of critical)
+        reboundDamping: 12000, // N·s/m while extending (≈ critical) — stops landings bouncing back up
+        bumpStop: 150000,   // N/m extra stiffness in the last 20% of travel (hard landings)
+        maxForce: 60000,    // N per wheel, upper clamp
+    },
+
+    antiRoll: {
+        front: 22000,       // N per metre of left/right compression difference
+        rear: 16000,
+    },
+
+    engine: {
+        idleRpm: 900,
+        launchRpm: 2800,    // clutch slip: the engine can rev this high before the wheels catch up
+        redlineRpm: 6200,
+        peakTorque: 480,    // N·m
+        peakRpm: 3800,
+        gears: [3.9, 2.4, 1.65, 1.2, 0.92],
+        reverseGear: 3.6,
+        finalDrive: 4.6,    // matched to the 0.47 m rear wheels
+        efficiency: 0.85,
+        shiftUpRpm: 5600,
+        shiftDownRpm: 2300,
+        shiftTime: 0.2,     // s with no drive while changing gear
+        maxReverseSpeed: 12, // m/s
+        frontBias: 0.4,     // share of drive to front wheels (0 = RWD, 0.5 = even AWD)
+        loadBasedDrive: 0.8, // 0 = fixed split, 1 = drive follows tire load (like locking diffs)
+        brakeForce: 20000,  // N total
+    },
+
+    boost: {
+        force: 7000,        // N extra push
+        drainRate: 0.3,     // tank fraction per second while boosting
+        rechargeRate: 0.12, // tank fraction per second otherwise
+    },
+
+    tire: {
+        grip: 0.55,              // fraction of contact side-velocity removed per step (0..1)
+        friction: 0.95,          // μ on dirt: max tire force = μ · load (tan 45° = 1 → slides at 45°+)
+        handbrakeRearFriction: 0.35, // multiplier on rear μ while handbrake held and moving
+        rollingResistance: 0.012, // coefficient × tire load, on top of the surface's own
+        forceLift: 0,            // m above contact point where tire forces act (>0 = less body roll, harder to flip)
+    },
+
+    steering: {
+        maxAngle: 34,            // degrees at standstill
+        speedFalloff: 0.045,     // higher = less steering at speed
+    },
+
+    air: {
+        downforce: 1.2,          // N per (m/s)^2, only with wheels on the ground
+        groundAngularDamping: 0.4,
+        airAngularDamping: 0.8,  // calmer rotation in the air → controllable jumps
+        pitchTorque: 5000,       // N·m from throttle/brake while airborne
+        yawTorque: 3500,         // N·m from steering while airborne
+    },
+
+    controls: {
+        steerSpeed: 3.5,         // input units per second
+        steerReturnSpeed: 6,
+        throttleSpeed: 6,
+    },
+
+    aero: { drag: 1.0 },         // N per (m/s)^2
+
+    /** Seconds on its side/roof (and nearly stopped) before the "Flip upright" prompt appears. */
+    flipPromptDelay: 1,
+};
+
+export type VehicleConfigType = typeof VehicleConfig;

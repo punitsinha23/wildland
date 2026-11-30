@@ -1,0 +1,67 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { PhysicsWorld } from '@/physics/PhysicsWorld';
+import { TerrainGenerator } from '@/world/TerrainGenerator';
+import { TerrainPatch } from '@/world/TerrainPatch';
+import { Vehicle } from '@/vehicle/Vehicle';
+import { VehicleConfig } from '@/config/VehicleConfig';
+import type { ControlState } from '@/input/InputManager';
+
+const DT = 1 / 60;
+const idle = (): ControlState => ({ throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false });
+
+/** Headless driving sim on the real terrain. */
+function setup() {
+    const physics = new PhysicsWorld(DT);
+    const terrain = new TerrainGenerator('wildlands');
+    const { x, z } = terrain.flattestNear(0, 0);
+    new TerrainPatch(terrain, physics, 512, 256);
+    const car = new Vehicle(physics, structuredClone(VehicleConfig), new THREE.Vector3(x, terrain.height(x, z) + 1.5, z));
+    const run = (seconds: number, controls: ControlState) => {
+        for (let i = 0; i < seconds / DT; i++) {
+            car.fixedUpdate(controls, DT);
+            physics.step();
+            car.postPhysics();
+        }
+    };
+    const upright = () => new THREE.Vector3(0, 1, 0).applyQuaternion(car.quaternion).y;
+    return { physics, terrain, car, run, upright };
+}
+
+describe('Vehicle (headless)', () => {
+    beforeAll(async () => { await RAPIER.init(); });
+
+    it('settles on all four wheels and stays still', () => {
+        const { car, run, upright } = setup();
+        run(4, idle());
+        expect(car.physics.groundedWheels).toBe(4);
+        expect(upright()).toBeGreaterThan(0.85);
+        expect(Math.abs(car.physics.speed)).toBeLessThan(0.3);
+    });
+
+    it('accelerates forward on the hills and brakes to a stop', () => {
+        const { car, run, upright } = setup();
+        run(2, idle());
+        const start = car.position.clone();
+        run(4, { ...idle(), throttle: 1 });
+        const speed = car.physics.speed;
+        console.log('speed after 4 s throttle:', (speed * 3.6).toFixed(0), 'km/h, moved', car.position.distanceTo(start).toFixed(1), 'm');
+        expect(speed).toBeGreaterThan(13);
+        expect(upright()).toBeGreaterThan(0.7);
+
+        const before = car.physics.speed;
+        let t = 0;
+        while (car.physics.speed > 1 && t < 5) { run(DT, { ...idle(), brake: 1 }); t += DT; }
+        console.log(`braking: ${before.toFixed(1)} m/s → stopped in ${t.toFixed(2)} s`);
+        expect(t).toBeLessThan(4); // on hilly grass, grip and downhill slopes limit braking
+        expect(upright()).toBeGreaterThan(0.7);
+    });
+
+    it('reverses when S is held from standstill', () => {
+        const { car, run } = setup();
+        run(2, idle());
+        run(3, { ...idle(), brake: 1 });
+        expect(car.physics.speed).toBeLessThan(-3);
+    });
+});

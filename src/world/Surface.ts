@@ -1,0 +1,26 @@
+/** Ground surface types. The terrain reports one per point; tires read it for grip. */
+export type SurfaceType = 'grass' | 'dirt' | 'rock' | 'mud';
+
+export const SurfaceProperties: Record<SurfaceType, { friction: number; rolling: number }> = {
+    //        friction = multiplier on tire μ;  rolling = rolling-resistance coefficient (× tire load)
+    grass: { friction: 0.9, rolling: 0.03 },
+    dirt: { friction: 1.0, rolling: 0.02 },
+    rock: { friction: 1.05, rolling: 0.015 },
+    mud: { friction: 0.55, rolling: 0.16 },
+};
+
+export interface SurfaceWeights {
+    grass: number;
+    dirt: number;
+    rock: number;
+    mud: number;
+}
+
+export function dominantSurface(w: SurfaceWeights): SurfaceType {
+    let best: SurfaceType = 'grass';
+    let max = w.grass;
+    if (w.dirt > max) { best = 'dirt'; max = w.dirt; }
+    if (w.mud > max) { best = 'mud'; max = w.mud; }
+    if (w.rock > max) { best = 'rock'; }
+    return best;
+}

@@ -4,12 +4,15 @@ export class Time {
     private accumulator = 0;
     private last = performance.now() / 1000;
     alpha = 0
+    /** Real seconds since the previous frame (clamped). */
+    frameDt = 0;
 
     tick(): number {
         const now = performance.now() / 1000;
         let frame = now - this.last;
         this.last = now;
         frame = Math.min(frame, 0.25);
+        this.frameDt = frame;
 
         this.accumulator += frame;
         let step = 0;

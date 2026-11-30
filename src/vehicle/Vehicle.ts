@@ -1,0 +1,216 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import type { PhysicsWorld } from '@/physics/PhysicsWorld';
+import type { VehicleConfigType } from '@/config/VehicleConfig';
+import type { ControlState } from '@/input/InputManager';
+import { VehiclePhysics, type SurfaceQuery } from '@/vehicle/VehiclePhysics';
+
+/** Glue between the Rapier chassis body, the vehicle physics and the visual model. */
+export class Vehicle {
+    readonly body: RAPIER.RigidBody;
+    readonly physics: VehiclePhysics;
+    readonly root = new THREE.Group();
+
+    private config: VehicleConfigType;
+    private wheelPivots: THREE.Group[] = [];
+    private wheelSpinners: THREE.Group[] = [];
+    // Physics transforms at the previous and current fixed step, for interpolation.
+    private prevPos = new THREE.Vector3();
+    private currPos = new THREE.Vector3();
+    private prevQuat = new THREE.Quaternion();
+    private currQuat = new THREE.Quaternion();
+
+    /**
+     * @param model visual model from `loadVehicleModel()`; without it a box placeholder is built
+     *              (used by the headless tests, or if the model fails to load).
+     */
+    constructor(world: PhysicsWorld, config: VehicleConfigType, spawn: THREE.Vector3,
+        surfaceAt?: SurfaceQuery, model?: THREE.Group) {
+        this.config = config;
+        const c = config.chassis;
+
+        this.body = world.world.createRigidBody(
+            RAPIER.RigidBodyDesc.dynamic()
+                .setTranslation(spawn.x, spawn.y, spawn.z)
+                .setLinearDamping(0.02)
+                .setAngularDamping(config.air.groundAngularDamping)
+                .setCanSleep(false),
+        );
+
+        // Box inertia, scaled up for stability. Centre of mass set low, in chassis space
+        // (Rapier wants it relative to the collider, which is offset).
+        const m = config.mass, s = config.inertiaScale;
+        const w = c.halfWidth * 2, h = c.halfHeight * 2, l = c.halfLength * 2;
+        const inertia = {
+            x: (m / 12) * (h * h + l * l) * s,
+            y: (m / 12) * (w * w + l * l) * s,
+            z: (m / 12) * (w * w + h * h) * s,
+        };
+        world.world.createCollider(
+            RAPIER.ColliderDesc.cuboid(c.halfWidth, c.halfHeight, c.halfLength)
+                .setTranslation(0, c.offsetY, c.offsetZ)
+                .setMassProperties(m, { x: 0, y: config.centerOfMassY - c.offsetY, z: -c.offsetZ }, inertia, { x: 0, y: 0, z: 0, w: 1 })
+                .setFriction(0.2)       // body hits slide instead of sticking
+                .setRestitution(0),
+            this.body,
+        );
+
+        this.physics = new VehiclePhysics(this.body, world, config, surfaceAt);
+        if (model) this.useModel(model);
+        else this.buildPlaceholder();
+        this.snapTransforms();
+    }
+
+    /** Before the physics world steps. */
+    fixedUpdate(controls: ControlState, dt: number): void {
+        this.physics.step(controls, dt);
+    }
+
+    /** After the physics world steps: remember the new transform. */
+    postPhysics(): void {
+        this.prevPos.copy(this.currPos);
+        this.prevQuat.copy(this.currQuat);
+        this.readBody(this.currPos, this.currQuat);
+    }
+
+    /** Once per rendered frame: interpolate between the last two physics states. */
+    render(alpha: number): void {
+        this.root.position.lerpVectors(this.prevPos, this.currPos, alpha);
+        this.root.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
+
+        this.physics.wheels.forEach((w, i) => {
+            const pivot = this.wheelPivots[i];
+            pivot.position.copy(w.mountLocal);
+            pivot.position.y -= w.suspensionLength;
+            pivot.rotation.y = w.steerAngle;
+            this.wheelSpinners[i].rotation.x = w.spinAngle;
+        });
+    }
+
+    /** Put the car upright at (x, y, z) facing `yaw`, with no velocity. */
+    resetAt(x: number, y: number, z: number, yaw: number): void {
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        this.body.setTranslation({ x, y, z }, true);
+        this.body.setRotation(q, true);
+        this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        this.physics.flippedTime = 0;
+        this.snapTransforms();
+    }
+
+    /** Heading around world Y (0 = facing +Z). */
+    get yaw(): number {
+        const f = new THREE.Vector3(0, 0, 1).applyQuaternion(this.currQuat);
+        return Math.atan2(f.x, f.z);
+    }
+
+    get position(): THREE.Vector3 { return this.currPos; }
+    get quaternion(): THREE.Quaternion { return this.currQuat; }
+
+    private readBody(pos: THREE.Vector3, quat: THREE.Quaternion): void {
+        const t = this.body.translation();
+        const r = this.body.rotation();
+        pos.set(t.x, t.y, t.z);
+        quat.set(r.x, r.y, r.z, r.w);
+    }
+
+    private snapTransforms(): void {
+        this.readBody(this.currPos, this.currQuat);
+        this.prevPos.copy(this.currPos);
+        this.prevQuat.copy(this.currQuat);
+    }
+
+    /**
+     * Use a loaded model: body parts stay where they are; each wheel mesh is moved into
+     * a pivot (suspension + steering) → spinner (rolling) pair, keeping its exact placement.
+     */
+    private useModel(model: THREE.Group): void {
+        this.root.add(model);
+        this.root.updateMatrixWorld(true);
+
+        const wheelMeshes: THREE.Object3D[] = [];
+        model.traverse((o) => { if (/wheel/i.test(o.name) && (o as THREE.Mesh).isMesh) wheelMeshes.push(o); });
+
+        const center = new THREE.Vector3();
+        for (const w of this.physics.wheels) {
+            const pivot = new THREE.Group();
+            const spinner = new THREE.Group();
+            pivot.add(spinner);
+            this.root.add(pivot);
+
+            // Nearest model wheel to this mount (compare in chassis space, ignoring height).
+            let best: THREE.Object3D | undefined;
+            let bestDist = Infinity;
+            for (const mesh of wheelMeshes) {
+                new THREE.Box3().setFromObject(mesh).getCenter(center);
+                this.root.worldToLocal(center);
+                const d = Math.hypot(center.x - w.mountLocal.x, center.z - w.mountLocal.z);
+                if (d < bestDist) { bestDist = d; best = mesh; }
+            }
+            if (best) {
+                new THREE.Box3().setFromObject(best).getCenter(center);
+                this.root.worldToLocal(center);
+                pivot.position.copy(center);
+                pivot.updateMatrixWorld(true);
+                spinner.attach(best); // keeps the mesh exactly where it was, now relative to the spinner
+                wheelMeshes.splice(wheelMeshes.indexOf(best), 1);
+            }
+            this.wheelPivots.push(pivot);
+            this.wheelSpinners.push(spinner);
+        }
+    }
+
+    /** Box-and-cylinder stand-in car. */
+    private buildPlaceholder(): void {
+        const c = this.config.chassis;
+        const paint = new THREE.MeshStandardMaterial({ color: 0xb5452a, roughness: 0.5, metalness: 0.3 });
+        const glass = new THREE.MeshStandardMaterial({ color: 0x2c3a48, roughness: 0.1, metalness: 0.4 });
+        const trim = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.8 });
+        const light = new THREE.MeshStandardMaterial({ color: 0xfff4d0, emissive: 0xfff4d0, emissiveIntensity: 0.6 });
+        const tail = new THREE.MeshStandardMaterial({ color: 0x8a0d0d, emissive: 0x600000, emissiveIntensity: 0.8 });
+        const tireMatBody = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
+
+        const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(x, y, z);
+            mesh.castShadow = true;
+            this.root.add(mesh);
+            return mesh;
+        };
+
+        // Body sits above the wheels (the physics box is lower, for ground clearance only).
+        const bw = c.halfWidth * 1.8, bl = c.halfLength * 2;
+        add(new THREE.BoxGeometry(bw, 0.62, bl), paint, 0, 0.2, 0);                       // lower body
+        add(new THREE.BoxGeometry(c.halfWidth * 2.02, 0.12, bl * 0.98), trim, 0, -0.08, 0); // side skirts / arches
+        add(new THREE.BoxGeometry(bw * 0.94, 0.62, bl * 0.56), glass, 0, 0.82, -0.3);     // cabin glass
+        add(new THREE.BoxGeometry(bw * 0.96, 0.08, bl * 0.58), paint, 0, 1.15, -0.3);     // roof
+        add(new THREE.BoxGeometry(bw * 0.2, 0.62, bl * 0.56), paint, 0, 0.82, -0.3);      // centre pillar (reads as two windows)
+        add(new THREE.BoxGeometry(c.halfWidth * 2.05, 0.22, 0.22), trim, 0, -0.02, c.halfLength + 0.05);  // front bumper
+        add(new THREE.BoxGeometry(c.halfWidth * 2.05, 0.22, 0.22), trim, 0, -0.02, -c.halfLength - 0.05); // rear bumper
+        add(new THREE.BoxGeometry(0.32, 0.14, 0.05), light, 0.62, 0.35, c.halfLength + 0.01);
+        add(new THREE.BoxGeometry(0.32, 0.14, 0.05), light, -0.62, 0.35, c.halfLength + 0.01);
+        add(new THREE.BoxGeometry(0.28, 0.14, 0.05), tail, 0.66, 0.35, -c.halfLength - 0.01);
+        add(new THREE.BoxGeometry(0.28, 0.14, 0.05), tail, -0.66, 0.35, -c.halfLength - 0.01);
+        add(new THREE.BoxGeometry(0.7, 0.7, 0.18), tireMatBody, 0, 0.45, -c.halfLength - 0.1); // spare wheel
+
+        const { width } = this.config.wheel;
+        const tireMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
+        const hubMat = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.4, metalness: 0.7 });
+
+        for (const w of this.physics.wheels) {
+            const tireGeo = new THREE.CylinderGeometry(w.radius, w.radius, width, 24).rotateZ(Math.PI / 2);
+            const hubGeo = new THREE.BoxGeometry(width * 1.05, w.radius * 1.1, 0.12);
+            const pivot = new THREE.Group();   // moves with suspension, rotates for steering
+            const spinner = new THREE.Group(); // rotates with wheel spin
+            const tire = new THREE.Mesh(tireGeo, tireMat);
+            const hub = new THREE.Mesh(hubGeo, hubMat);
+            tire.castShadow = true;
+            spinner.add(tire, hub);
+            pivot.add(spinner);
+            pivot.position.copy(w.mountLocal);
+            this.root.add(pivot);
+            this.wheelPivots.push(pivot);
+            this.wheelSpinners.push(spinner);
+        }
+    }
+}
