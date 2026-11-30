@@ -1,0 +1,293 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { TerrainGenerator } from '@/world/TerrainGenerator';
+import type { FloatingOrigin } from '@/core/FloatingOrigin';
+import { GameplayConfig } from '@/config/GameplayConfig';
+import { pickupsInCell, type PickupSpot, type PickupType } from '@/gameplay/PickupPlacement';
+
+/** A model as instanceable parts: each part becomes one InstancedMesh (one draw call). */
+interface ModelPart { geometry: THREE.BufferGeometry; material: THREE.Material }
+
+interface Kind {
+    parts: THREE.InstancedMesh[];
+    beam: THREE.InstancedMesh;
+    active: PickupSpot[];
+}
+
+const MAX_PER_KIND = 128;
+const BEAM_HEIGHT = 16;
+const TYPES: PickupType[] = ['fuel', 'repair'];
+
+/**
+ * The pickups around the car: which ones exist (from the seeded placement), drawing them
+ * (bobbing, spinning, with a light beam so you can find them), and collecting them.
+ *
+ * Works in WORLD coordinates and converts to render space each frame, so floating-origin
+ * shifts need no special handling.
+ */
+export class PickupField {
+    private kinds = {} as Record<PickupType, Kind>;
+    private cache = new Map<string, PickupSpot[]>();
+    private collected = new Set<string>();
+    private centerCX = NaN;
+    private centerCZ = NaN;
+    private time = 0;
+    private group = new THREE.Group();
+    private gen: TerrainGenerator;
+    private origin: FloatingOrigin;
+    private spawnX: number;
+    private spawnZ: number;
+    private cfg = GameplayConfig.pickups;
+
+    constructor(scene: THREE.Scene, gen: TerrainGenerator, origin: FloatingOrigin, spawnWX: number, spawnWZ: number) {
+        this.gen = gen;
+        this.origin = origin;
+        this.spawnX = spawnWX;
+        this.spawnZ = spawnWZ;
+        const beamGeo = new THREE.CylinderGeometry(0.25, 0.35, 1, 12, 1, true).translate(0, 0.5, 0);
+        for (const type of TYPES) {
+            const beam = new THREE.InstancedMesh(beamGeo, beamMaterial(type === 'fuel' ? 0xffa040 : 0x6cff8a), MAX_PER_KIND);
+            beam.frustumCulled = false; // instances spread over ~1 km; one big bound isn't worth computing
+            beam.count = 0;
+            beam.renderOrder = 2;
+            this.group.add(beam);
+            this.kinds[type] = { parts: [], beam, active: [] };
+            this.setModel(type, type === 'fuel' ? placeholderFuelCan() : placeholderRepairKit());
+        }
+        scene.add(this.group);
+    }
+
+    /** Load the model files named in GameplayConfig (if any); the placeholders stay on failure. */
+    async loadModels(): Promise<void> {
+        const jobs: [PickupType, string | null][] = [['fuel', this.cfg.fuelModel], ['repair', this.cfg.repairModel]];
+        await Promise.all(jobs.map(async ([type, url]) => {
+            if (!url) return;
+            try {
+                this.setModel(type, await loadModel(import.meta.env.BASE_URL + url, this.cfg.height));
+            } catch (err) {
+                console.warn(`Pickup model ${url} failed to load, using the placeholder:`, err);
+            }
+        }));
+    }
+
+    /** Swap a pickup type's model. */
+    setModel(type: PickupType, parts: ModelPart[]): void {
+        const k = this.kinds[type];
+        for (const m of k.parts) { this.group.remove(m); m.dispose(); }
+        k.parts = parts.map((p) => {
+            const m = new THREE.InstancedMesh(p.geometry, p.material, MAX_PER_KIND);
+            m.castShadow = true;
+            m.frustumCulled = false;
+            m.count = 0;
+            this.group.add(m);
+            return m;
+        });
+    }
+
+    /**
+     * Per frame. Keeps the set of nearby pickups current, animates them and, if `collect`,
+     * picks up any the car is touching that `accept` agrees to. Returns what was picked up.
+     */
+    update(dt: number, carRender: THREE.Vector3, collect: boolean, accept: (type: PickupType) => boolean = () => true): PickupSpot[] {
+        this.time += dt;
+        const carWX = this.origin.toWorldX(carRender.x), carWZ = this.origin.toWorldZ(carRender.z);
+        const cx = Math.floor(carWX / this.cfg.cellSize), cz = Math.floor(carWZ / this.cfg.cellSize);
+        if (cx !== this.centerCX || cz !== this.centerCZ) {
+            this.centerCX = cx;
+            this.centerCZ = cz;
+            this.refresh();
+        }
+
+        const taken: PickupSpot[] = [];
+        if (collect) {
+            const r2 = this.cfg.pickupRadius ** 2;
+            for (const type of TYPES) {
+                const k = this.kinds[type];
+                k.active = k.active.filter((p) => {
+                    const dx = p.x - carWX, dz = p.z - carWZ;
+                    if (dx * dx + dz * dz > r2 || Math.abs(p.y + 0.5 - carRender.y) > 4 || !accept(p.type)) return true;
+                    this.collected.add(p.id);
+                    taken.push(p);
+                    return false;
+                });
+            }
+        }
+        this.draw();
+        return taken;
+    }
+
+    /** Nearest not-yet-collected pickup of a type within `maxDist` metres (world coords), for the compass. */
+    nearest(type: PickupType, worldX: number, worldZ: number, maxDist: number): PickupSpot | null {
+        const size = this.cfg.cellSize;
+        const R = Math.ceil(maxDist / size);
+        const cx = Math.floor(worldX / size), cz = Math.floor(worldZ / size);
+        let best: PickupSpot | null = null;
+        let bestD = maxDist * maxDist;
+        for (let dz = -R; dz <= R; dz++) {
+            for (let dx = -R; dx <= R; dx++) {
+                for (const p of this.spots(cx + dx, cz + dz)) {
+                    if (p.type !== type || this.collected.has(p.id)) continue;
+                    const d = (p.x - worldX) ** 2 + (p.z - worldZ) ** 2;
+                    if (d < bestD) { bestD = d; best = p; }
+                }
+            }
+        }
+        return best;
+    }
+
+    /** New run: every pickup is back. */
+    reset(): void {
+        this.collected.clear();
+        this.centerCX = NaN;
+    }
+
+    get activeCount(): number {
+        return this.kinds.fuel.active.length + this.kinds.repair.active.length;
+    }
+
+    // --- internals -------------------------------------------------------------
+
+    private spots(cx: number, cz: number): PickupSpot[] {
+        const key = cx + ',' + cz;
+        let s = this.cache.get(key);
+        if (!s) {
+            if (this.cache.size > 4000) this.cache.clear(); // long drives: don't grow forever
+            s = pickupsInCell(this.gen, cx, cz, this.spawnX, this.spawnZ, this.cfg);
+            this.cache.set(key, s);
+        }
+        return s;
+    }
+
+    /** The car entered a new cell: recompute which pickups are close enough to show. */
+    private refresh(): void {
+        const R = this.cfg.activeRadiusCells;
+        for (const type of TYPES) this.kinds[type].active = [];
+        for (let dz = -R; dz <= R; dz++) {
+            for (let dx = -R; dx <= R; dx++) {
+                for (const p of this.spots(this.centerCX + dx, this.centerCZ + dz)) {
+                    const k = this.kinds[p.type];
+                    if (!this.collected.has(p.id) && k.active.length < MAX_PER_KIND) k.active.push(p);
+                }
+            }
+        }
+    }
+
+    private draw(): void {
+        for (const type of TYPES) {
+            const k = this.kinds[type];
+            k.active.forEach((p, i) => {
+                // Each pickup bobs and spins at its own phase so they don't move in lockstep.
+                const phase = (p.x * 0.37 + p.z * 0.71) % 6.28;
+                const x = this.origin.toRenderX(p.x), z = this.origin.toRenderZ(p.z);
+                _pos.set(x, p.y + 0.45 + Math.sin(this.time * 2 + phase) * 0.12, z);
+                _quat.setFromAxisAngle(UP, this.time * 1.1 + phase);
+                _mat.compose(_pos, _quat, ONE);
+                for (const m of k.parts) m.setMatrixAt(i, _mat);
+                _pos.set(x, p.y + 1.15, z); // starts above the can so it never hides it
+                _scale.set(1, BEAM_HEIGHT, 1);
+                _mat.compose(_pos, IDENTITY, _scale);
+                k.beam.setMatrixAt(i, _mat);
+            });
+            for (const m of [...k.parts, k.beam]) {
+                m.count = k.active.length;
+                m.instanceMatrix.needsUpdate = true;
+            }
+        }
+    }
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+const ONE = new THREE.Vector3(1, 1, 1);
+const IDENTITY = new THREE.Quaternion();
+const _pos = new THREE.Vector3();
+const _scale = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _mat = new THREE.Matrix4();
+
+/** Soft additive light beam that fades out upwards. */
+function beamMaterial(color: number): THREE.MeshBasicMaterial {
+    const h = 64;
+    const data = new Uint8Array(h * 4);
+    for (let i = 0; i < h; i++) {
+        const t = i / (h - 1);
+        const a = Math.round(255 * Math.pow(1 - t, 1.6) * Math.min(1, t * 5));
+        data.set([a, a, a, 255], i * 4);
+    }
+    const alpha = new THREE.DataTexture(data, 1, h);
+    alpha.needsUpdate = true;
+    return new THREE.MeshBasicMaterial({
+        color, alphaMap: alpha, transparent: true, opacity: 0.45, depthWrite: false,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    });
+}
+
+/** Build one vertex-coloured geometry from coloured boxes/cylinders (one draw call for the whole model). */
+function coloured(parts: [THREE.BufferGeometry, number][]): ModelPart {
+    const c = new THREE.Color();
+    const geos = parts.map(([g, hex]) => {
+        const geo = g.index ? g.toNonIndexed() : g;
+        c.setHex(hex, THREE.SRGBColorSpace);
+        const n = geo.getAttribute('position').count;
+        const col = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        return geo;
+    });
+    const geometry = mergeGeometries(geos)!;
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25, emissive: 0x220500 });
+    return { geometry, material };
+}
+
+/** Red jerry can, ~0.9 m tall (larger than life so it reads at driving speed). */
+function placeholderFuelCan(): ModelPart[] {
+    const red = 0xc4261b, dark = 0x2a2a2a, brass = 0xb8902e;
+    return [coloured([
+        [new THREE.BoxGeometry(0.62, 0.78, 0.26).translate(0, 0.39, 0), red],
+        [new THREE.BoxGeometry(0.5, 0.6, 0.3).translate(0, 0.38, 0), red],            // the X-ridge bulge
+        [new THREE.BoxGeometry(0.42, 0.06, 0.08).translate(-0.04, 0.86, 0), dark],     // handle bar
+        [new THREE.BoxGeometry(0.06, 0.1, 0.08).translate(-0.22, 0.81, 0), dark],
+        [new THREE.BoxGeometry(0.06, 0.1, 0.08).translate(0.14, 0.81, 0), dark],
+        [new THREE.CylinderGeometry(0.055, 0.065, 0.16, 10).rotateZ(-0.5).translate(0.25, 0.84, 0), brass], // spout
+    ])];
+}
+
+/** Green toolbox with a white cross. */
+function placeholderRepairKit(): ModelPart[] {
+    const green = 0x2f8a4a, white = 0xf2f2f2, dark = 0x2a2a2a;
+    const part = coloured([
+        [new THREE.BoxGeometry(0.72, 0.44, 0.42).translate(0, 0.22, 0), green],
+        [new THREE.BoxGeometry(0.3, 0.08, 0.02).translate(0, 0.24, 0.215), white],
+        [new THREE.BoxGeometry(0.08, 0.3, 0.02).translate(0, 0.24, 0.215), white],
+        [new THREE.BoxGeometry(0.3, 0.08, 0.02).translate(0, 0.24, -0.215), white],
+        [new THREE.BoxGeometry(0.08, 0.3, 0.02).translate(0, 0.24, -0.215), white],
+        [new THREE.BoxGeometry(0.36, 0.06, 0.06).translate(0, 0.52, 0), dark],
+        [new THREE.BoxGeometry(0.05, 0.1, 0.06).translate(-0.16, 0.47, 0), dark],
+        [new THREE.BoxGeometry(0.05, 0.1, 0.06).translate(0.16, 0.47, 0), dark],
+    ]);
+    (part.material as THREE.MeshStandardMaterial).emissive.setHex(0x031a08);
+    return [part];
+}
+
+/** Any glTF/GLB: each mesh becomes a part, baked into one frame, scaled to `height`, base at y = 0. */
+async function loadModel(url: string, height: number): Promise<ModelPart[]> {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    const root = gltf.scene;
+    root.updateMatrixWorld(true);
+    const parts: ModelPart[] = [];
+    root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+        const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        parts.push({ geometry, material });
+    });
+    if (!parts.length) throw new Error('no meshes in model');
+    const box = new THREE.Box3();
+    for (const p of parts) { p.geometry.computeBoundingBox(); box.union(p.geometry.boundingBox!); }
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const s = height / Math.max(size.y, 1e-6);
+    for (const p of parts) p.geometry.translate(-center.x, -box.min.y, -center.z).scale(s, s, s);
+    return parts;
+}

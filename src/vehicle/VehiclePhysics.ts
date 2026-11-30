@@ -46,6 +46,8 @@ export class VehiclePhysics {
     uprightness = 1;
     /** Seconds spent flipped over and stuck. */
     flippedTime = 0;
+    /** False when out of fuel: no drive (forward or reverse) and no boost. Brakes and steering still work. */
+    engineOn = true;
 
     private body: RAPIER.RigidBody;
     private world: PhysicsWorld;
@@ -144,7 +146,7 @@ export class VehiclePhysics {
         else if (this.speed < -1) direction = -1;
         else if (controls.throttle > 0.05) direction = 1;
         else if (controls.brake > 0.05) direction = -1;
-        const drivePedal = direction > 0 ? controls.throttle : controls.brake;
+        const drivePedal = !this.engineOn ? 0 : direction > 0 ? controls.throttle : controls.brake;
         const brakePedal = direction > 0 ? controls.brake : controls.throttle;
         const driveForce = this.drivetrain.update(drivePedal, direction, this.speed, this.groundedWheels > 0, dt);
 
@@ -274,7 +276,7 @@ export class VehiclePhysics {
         }
 
         // Boost: drains a tank, pushes the car forward while it has grip.
-        this.boosting = controls.boost && controls.throttle > 0.1 && this.boostTank > 0 && this.groundedWheels >= 2;
+        this.boosting = this.engineOn && controls.boost && controls.throttle > 0.1 && this.boostTank > 0 && this.groundedWheels >= 2;
         if (this.boosting) {
             this.boostTank = Math.max(0, this.boostTank - cfg.boost.drainRate * dt);
             body.applyImpulse(_imp.copy(_fwd).multiplyScalar(cfg.boost.force * dt), true);

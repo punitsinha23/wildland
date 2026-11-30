@@ -102,7 +102,7 @@ export class App {
             this.mainMenu.setStatus(msg);
             return;
         }
-        this.game.onRunOver = (reason) => this.gameOver.open(reason, this.game!.stats);
+        this.game.events.on('runOver', ({ reason }) => this.gameOver.open(reason, this.game!.stats));
         this.game.setState('menu');
         this.game.start();
         document.body.classList.add('world-ready'); // fades the menu backdrop from solid to see-through

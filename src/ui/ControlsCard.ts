@@ -13,6 +13,8 @@ export function controlsCard(b: Bindings): HTMLElement {
             row('Boost', b.boost),
             row('Flip / reset', b.reset),
             row('Camera', b.camera),
+            row('Use fuel can', b.useFuel),
+            row('Use repair kit', b.useRepair),
             h('tr', {}, h('td', {}, 'Look around'), h('td', { class: 'hint' }, 'drag mouse')),
             row('Mute', b.mute),
             row('Pause', b.pause),

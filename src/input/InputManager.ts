@@ -17,6 +17,8 @@ export const DefaultBindings = {
     boost: ['ShiftLeft', 'ShiftRight'],
     reset: ['KeyR'],
     camera: ['KeyC'],
+    useFuel: ['Digit1'],
+    useRepair: ['Digit2'],
     mute: ['KeyM'],
     pause: ['Escape', 'KeyP'],
     debug: ['F3', 'Backquote'],
@@ -34,6 +36,8 @@ export const RebindableActions: { action: Action; label: string }[] = [
     { action: 'boost', label: 'Boost' },
     { action: 'reset', label: 'Flip / reset car' },
     { action: 'camera', label: 'Change camera' },
+    { action: 'useFuel', label: 'Use fuel can' },
+    { action: 'useRepair', label: 'Use repair kit' },
     { action: 'mute', label: 'Mute sound' },
 ];
 

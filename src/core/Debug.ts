@@ -14,6 +14,7 @@ export class Debug {
     constructor() {
         document.body.appendChild(this.stats.dom);
         this.stats.dom.style.zIndex = '5';
+        this.stats.dom.style.top = '96px'; // below the HUD's fuel and health bars
         Object.assign(this.readout.style, {
             position: 'fixed', left: '8px', bottom: '8px', padding: '6px 10px',
             font: '12px/1.5 ui-monospace, monospace', color: '#fff',

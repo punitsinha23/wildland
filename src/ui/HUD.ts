@@ -11,8 +11,15 @@ export interface HudState {
     /** 0..1 */
     health: number;
     coins: number;
+    /** Carried items and the keys that use them. */
+    fuelCans: number;
+    repairKits: number;
+    fuelKey: string;
+    repairKey: string;
     /** Compass bearing of the view in degrees: 0 = north (+Z), 90 = east (+X). */
     bearing: number;
+    /** Something to steer towards (nearest fuel when low), shown on the compass; null hides it. */
+    target: { bearing: number; distance: number; icon: string } | null;
 }
 
 const PX_PER_DEG = 2;
@@ -31,26 +38,35 @@ export class HUD {
     private fuelFill = h('div', { class: 'fill' });
     private healthMeter = h('div', { class: 'meter health' });
     private healthFill = h('div', { class: 'fill' });
+    private fuelItems = h('span', { class: 'items' });
+    private repairItems = h('span', { class: 'items' });
     private coins = h('div', { class: 'coins' }, '🪙 0');
     private compass = h('div', { class: 'compass' });
     private strip = h('div', { class: 'strip' });
     private toastEl = h('div', { class: 'toast' });
     private help = h('div', { class: 'help' });
+    private marker = h('div', { class: 'marker' });
+    private markerLabel = h('div', { class: 'marker-label' });
+    private hurt = h('div', { class: 'hurt' });
+    private hurtLevel = 0;
     private last: Record<string, string | number> = {};
     private sinceText = 1;
     private toastTimer = 0;
     private helpTimer = 0;
 
     constructor() {
-        this.fuelMeter.append(h('span', {}, '⛽'), h('div', { class: 'track' }, this.fuelFill));
-        this.healthMeter.append(h('span', {}, '🔧'), h('div', { class: 'track' }, this.healthFill));
+        this.fuelMeter.append(h('span', {}, '⛽'), h('div', { class: 'track' }, this.fuelFill), this.fuelItems);
+        this.healthMeter.append(h('span', {}, '🔧'), h('div', { class: 'track' }, this.healthFill), this.repairItems);
         this.fuelMeter.title = 'Fuel';
         this.healthMeter.title = 'Vehicle health';
         this.compass.append(this.strip);
         this.buildCompass();
 
         this.el = h('div', { class: 'hud' },
+            this.hurt,
             this.compass,
+            this.marker,
+            this.markerLabel,
             this.coins,
             this.toastEl,
             h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter),
@@ -71,6 +87,21 @@ export class HUD {
         // Compass: centre the current bearing (the strip covers −180°…540°, so no wrap is visible).
         const b = ((s.bearing % 360) + 360) % 360;
         this.strip.style.transform = `translateX(${COMPASS_WIDTH / 2 - (b + 180) * PX_PER_DEG}px)`;
+
+        // Target marker: offset from the centre by the angle between view and target.
+        if (s.target) {
+            const off = ((s.target.bearing - b + 540) % 360) - 180; // −180..180
+            const px = Math.max(-COMPASS_WIDTH / 2 + 10, Math.min(COMPASS_WIDTH / 2 - 10, off * PX_PER_DEG));
+            this.marker.style.transform = `translateX(${px}px)`;
+            this.marker.classList.toggle('edge', Math.abs(off * PX_PER_DEG) > COMPASS_WIDTH / 2 - 10);
+            this.marker.textContent = s.target.icon;
+        }
+        this.marker.hidden = this.markerLabel.hidden = !s.target;
+
+        if (this.hurtLevel > 0) {
+            this.hurtLevel = Math.max(0, this.hurtLevel - dt * 1.8);
+            this.hurt.style.opacity = String(this.hurtLevel);
+        }
 
         if (this.toastTimer > 0) {
             this.toastTimer -= dt;
@@ -95,7 +126,22 @@ export class HUD {
             this.healthFill.style.width = `${(v as number) / 2}%`;
             this.healthMeter.classList.toggle('low', s.health < 0.25);
         });
+        this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}`, () => this.items(this.fuelItems, s.fuelCans, s.fuelKey));
+        this.set('repairItems', `${s.repairKits}|${s.repairKey}`, () => this.items(this.repairItems, s.repairKits, s.repairKey));
         this.set('coins', s.coins, (v) => { this.coins.textContent = `🪙 ${v}`; });
+        const label = s.target ? `${s.target.icon} ${s.target.distance >= 1000 ? (s.target.distance / 1000).toFixed(1) + ' km' : Math.round(s.target.distance / 10) * 10 + ' m'}` : '';
+        this.set('target', label, (v) => { this.markerLabel.textContent = String(v); });
+    }
+
+    /** "×2 [1]" next to a meter: how many are carried and which key uses one. Hidden at 0. */
+    private items(el: HTMLElement, count: number, key: string): void {
+        el.hidden = count <= 0;
+        el.replaceChildren(`×${count}`, h('kbd', {}, key));
+    }
+
+    /** Red flash at the screen edges; `amount` is the health lost (0..1). */
+    flashDamage(amount: number): void {
+        this.hurtLevel = Math.min(1, this.hurtLevel + 0.35 + amount * 2);
     }
 
     /** Short message at the top of the screen. */

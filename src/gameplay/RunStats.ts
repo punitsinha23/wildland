@@ -9,13 +9,15 @@ export interface RunStats {
     time: number;
     coins: number;
     kills: number;
-    /** Placeholders until M6: 0..1. */
+    /** 0..1: fraction of the tank / of full health. */
     fuel: number;
     health: number;
+    /** Pickups carried for later (used with keys 1 / 2, or automatically as a last resort). */
+    inventory: { fuel: number; repair: number };
 }
 
 export function newRunStats(): RunStats {
-    return { distance: 0, time: 0, coins: 0, kills: 0, fuel: 1, health: 1 };
+    return { distance: 0, time: 0, coins: 0, kills: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
 }
 
 /** Add one frame of driving. Teleports (resets, origin shifts) are passed as 0 movement by the caller. */

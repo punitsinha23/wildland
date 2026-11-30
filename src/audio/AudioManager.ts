@@ -22,6 +22,8 @@ export interface AudioState {
     grounded: boolean;
     /** 0..1 how hard the tires are sliding. */
     skid: number;
+    /** False when out of fuel: the engine note winds down to silence. */
+    engineOn: boolean;
 }
 
 const ENGINE_URL = 'audio/engine.mp3';
@@ -165,6 +167,13 @@ export class AudioManager {
         this.windFilter.frequency.setTargetAtTime(250 + 1400 * wind, t, 0.3);
 
         if (!this.engineSource) return;
+        if (!s.engineOn) {
+            // Out of fuel: the note sags and fades over about a second.
+            this.engineSource.playbackRate.setTargetAtTime(0.5, t, 0.5);
+            this.engineGain.gain.setTargetAtTime(0, t, 0.35);
+            this.roadGain.gain.setTargetAtTime(Math.min(1, s.speed / 30) * 0.7 * (s.grounded ? 1 : 0.15), t, 0.15);
+            return;
+        }
         const rev = Math.min(1, Math.max(0, (s.rpm - s.idleRpm) / (s.redlineRpm - s.idleRpm)));
 
         // Pitch: 0.8× at idle up to ~2.3× at redline (the loop was recorded near idle).
@@ -208,6 +217,34 @@ export class AudioManager {
         crunch.connect(f).connect(ng).connect(this.fxBus);
         crunch.start(t, Math.random());
         crunch.stop(t + 0.35);
+    }
+
+    /** Pickup jingle: a quick rising pair of notes (fuel) or a softer triad (repair). */
+    pickup(kind: 'fuel' | 'repair'): void {
+        if (this.ctx.state !== 'running') return;
+        const notes = kind === 'fuel' ? [660, 990] : [523, 659, 784];
+        notes.forEach((f, i) => this.blip(f, this.ctx.currentTime + i * 0.08, 0.18, 0.22, 'triangle'));
+    }
+
+    /** Low-fuel warning: two short low beeps. */
+    warning(): void {
+        if (this.ctx.state !== 'running') return;
+        const t = this.ctx.currentTime;
+        this.blip(440, t, 0.12, 0.16, 'square');
+        this.blip(440, t + 0.2, 0.12, 0.16, 'square');
+    }
+
+    private blip(freq: number, at: number, length: number, volume: number, type: OscillatorType): void {
+        const o = this.ctx.createOscillator();
+        o.type = type;
+        o.frequency.value = freq;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(volume, at + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+        o.connect(g).connect(this.fxBus);
+        o.start(at);
+        o.stop(at + length + 0.05);
     }
 
     /** Volumes 0..1. */

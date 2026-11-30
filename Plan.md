@@ -212,13 +212,17 @@ The frame every later feature plugs into. No new gameplay yet.
 
 ### Milestone 6 — Fuel & Survival Loop (1 week)
 The first real game: keep moving or die.
-- [ ] `gameplay/Fuel.ts`: tank capacity and burn rate in `VehicleConfig`. Burn grows with throttle and boost, plus a small idle burn. At 0 the engine force drops to 0, and the run ends a few seconds after the car stops
-- [ ] Fuel pickups (jerry cans): placed per chunk from a hash of (chunk, seed), like vegetation, so the same world has the same cans. Rarer the further you get from spawn. Each can lives in an "already collected" set keyed by its id, so unloading and reloading a chunk doesn't respawn it during the run
-- [ ] Pickup = distance check against the car (no physics body needed); glow/bob animation so cans can be found at dusk; sound + HUD toast
-- [ ] Vehicle health: damage from hard landings and high-speed impacts (use the impulse/velocity change you already read for the landing thud). 0 health → game over
-- [ ] Repair kits: rarer pickup, same system as fuel
-- [ ] `gameplay/Pickups.ts` is generic (`type`, `position`, `id`) so coins and later items reuse it
-- [ ] Low-fuel warning (HUD flash + sound); a far-off fuel can shows as a compass marker when fuel < 25%
+- [x] Fuel (`gameplay/Survival.ts`): tank capacity and burn rate in `VehicleConfig` (~6½ min at full throttle). Burn grows with throttle and boost, plus a small idle burn. At 0 the engine force drops to 0, and the run ends a few seconds after the car stops
+- [x] Fuel pickups (jerry cans): placed per chunk from a hash of (chunk, seed), like vegetation, so the same world has the same cans. Rarer the further you get from spawn. Each can lives in an "already collected" set keyed by its id, so unloading and reloading a chunk doesn't respawn it during the run
+- [x] Pickup = distance check against the car (no physics body needed); glow/bob animation so cans can be found at dusk; sound + HUD toast
+- [x] Vehicle health: damage from hard landings and high-speed impacts (use the impulse/velocity change you already read for the landing thud). 0 health → game over
+- [x] Repair kits: rarer pickup, same system as fuel
+- [x] `gameplay/Pickups.ts` is generic (`type`, `position`, `id`) so coins and later items reuse it
+- [x] Low-fuel warning (HUD flash + sound); a far-off fuel can shows as a compass marker when fuel < 25%
+- [x] Inventory: a pickup you can't use right now (tank/health ≥ 95%) is carried (max 3 each); keys 1 / 2 use them, a carried can is poured in automatically when the tank drops below 15%, and a carried kit is used automatically only when the truck would be wrecked
+- [x] Damage is per crash and based on speed lost (tree at 50 km/h ≈ 10%, 100 km/h ≈ 25%, one hit max 40%)
+
+Model note: pickups use a built-in jerry can / toolbox until a model file is set in `GameplayConfig.pickups.fuelModel` / `repairModel` (any glTF/GLB, auto-scaled).
 
 **Done when:** a run has tension. You can run out of fuel, and finding a can feels like relief.
 
@@ -319,7 +323,7 @@ About 3 months to a released single-player game, then multiplayer.
 ## 6. Future-Proofing (not now, but don't block it)
 - **Multiplayer (M10):** rules to follow from now on so M10 isn't a rewrite:
   - Keep `ControlState` and `VehicleState` serialisable (plain data, no Three.js objects).
-  - Every pickup and zombie has a stable numeric `id`; pickup ids come from (chunk, index, seed).
+  - Every pickup and zombie has a stable `id`; pickup ids come from the seeded placement (`fuel:cx:cz`).
   - Gameplay rules (fuel burn, damage, kill threshold, coin drops) are pure functions in `gameplay/`, not inside rendering code, so the server can run them.
   - Use the seeded PRNG for spawns, never `Math.random()`, in gameplay code.
   - Game events (`pickup`, `zombieKilled`, `damaged`, `gameOver`) go through one small event bus, so the network layer can later send or receive them.

@@ -4,7 +4,7 @@ import { Debug } from '@/core/Debug';
 import { Sky } from '@/environment/Sky';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { World } from '@/world/World';
-import type { InputManager } from '@/input/InputManager';
+import { keyLabel, type InputManager } from '@/input/InputManager';
 import { VehicleController } from '@/vehicle/VehicleController';
 import { Vehicle } from '@/vehicle/Vehicle';
 import { FollowCamera } from '@/camera/FollowCamera';
@@ -22,6 +22,11 @@ import { Birds } from '@/environment/Birds';
 import type { VegetationAsset } from '@/world/VegetationAssets';
 import { CameraModes, saveSettings, type PlayerSettings } from '@/config/Settings';
 import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
+import { GameplayConfig } from '@/config/GameplayConfig';
+import { PickupField } from '@/gameplay/PickupField';
+import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
+import { EventBus, type GameEvents } from '@/gameplay/Events';
+import type { PickupType } from '@/gameplay/PickupPlacement';
 
 /**
  * What the simulation is doing:
@@ -31,6 +36,11 @@ import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
  * - playing:  everything runs
  * - paused / gameOver: the frame keeps rendering, but physics, the clock and sound are frozen
  */
+/** Most velocity change (m/s) normal driving can cause in 0.2 s: hard braking or a sharp turn (~1 g). */
+const DRIVING_DV = 2;
+/** Velocity change beyond DRIVING_DV (m/s in 0.2 s) that counts as a hit and starts measuring a crash. */
+const HIT_TRIGGER = 2.5;
+
 export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'gameOver';
 
 export interface GameOptions {
@@ -70,8 +80,18 @@ export class Game {
     readonly hud = new HUD();
     readonly stats: RunStats = newRunStats();
     private _state: RunState = 'paused'; // App moves it to 'menu' or 'loading' right after construction
-    /** Called when a run ends (the reason is shown on the game-over screen). */
-    onRunOver?: (reason: string) => void;
+    /** Pickups, damage, run over… (HUD, sound and App listen; later the network layer too). */
+    readonly events = new EventBus<GameEvents>();
+    private pickups: PickupField;
+    /** Developer cheats (debug panel). */
+    private cheats = { infiniteFuel: false, invincible: false };
+    // Run-end and warning timers (seconds).
+    private emptyTime = 0;
+    private stalledTime = 0;
+    private warnTimer = 0;
+    private guideTimer = 0;
+    private lowWarned = false;
+    private guide: { x: number; z: number } | null = null;
 
     // Spawn point in WORLD coordinates (stable across origin shifts) for restarts.
     private spawnWX: number;
@@ -82,8 +102,14 @@ export class Game {
     // Impact detection (landing thuds now; damage in M6).
     private airTime = 0;
     private fallSpeed = 0;
-    private prevVel = new THREE.Vector3();
-    private impactCooldown = 0;
+    /** The crash being measured right now (see detectImpacts). */
+    private hit = { open: false, timer: 0, cooldown: 0, crash: 0, landing: 0, refX: 0, refZ: 0 };
+    /** Horizontal velocity over the last 0.2 s (x, z pairs), for crash detection. */
+    private velHistory = new Float32Array(12 * 2);
+    private velIndex = 0;
+    private velFilled = 0;
+    /** Last measured crash, for the F3 readout (speed lost in m/s, health lost 0..1). */
+    private lastHit = { crash: 0, landing: 0, damage: 0 };
     private graphicsKey = '';
     private bearingDir = new THREE.Vector3();
     private loadingFrames = 0;
@@ -132,6 +158,10 @@ export class Game {
         this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z), o.vehicleModel);
         this.scene.add(this.vehicle.root);
         this.markPosition();
+
+        this.pickups = new PickupField(this.scene, this.world.generator, this.world.origin, this.spawnWX, this.spawnWZ);
+        void this.pickups.loadModels();
+        this.listen();
 
         this.followCam = new FollowCamera(this.camera, (x, z) => this.world.heightAt(x, z), this.renderer.domElement);
         this.followCam.setMode(this.settings.cameraMode);
@@ -206,6 +236,39 @@ export class Game {
         f.add(this.dayNight, 'timeScale', 0, 60, 1).name('game min / real s').onChange((v: number) => { s.timeScale = v; saveSettings(s); });
         f.add({ gameOver: () => this.endRun('Test: ended from the debug panel') }, 'gameOver').name('test game over');
         f.close();
+        const g = this.debug.gui.addFolder('Survival');
+        g.add(this.stats, 'fuel', 0, 1, 0.01).listen();
+        g.add(this.stats, 'health', 0, 1, 0.01).listen();
+        g.add(this.cheats, 'infiniteFuel').name('infinite fuel');
+        g.add(this.cheats, 'invincible');
+        g.add(VehicleConfig.fuel, 'throttleBurn', 0, 2, 0.01).name('burn L/s (full throttle)');
+        g.add(GameplayConfig.pickups, 'fuelAmount', 0.05, 1, 0.05).name('fuel per can');
+        g.add(this.stats.inventory, 'fuel', 0, 3, 1).name('carried fuel cans').listen();
+        g.add(this.stats.inventory, 'repair', 0, 3, 1).name('carried repair kits').listen();
+        g.close();
+    }
+
+    /** Game events → HUD and sound. */
+    private listen(): void {
+        const litres = (f: number) => Math.round(f * VehicleConfig.fuel.capacity);
+        this.events.on('pickup', (e) => {
+            this.audio?.pickup(e.type);
+            const name = e.type === 'fuel' ? '⛽ Fuel can' : '🔧 Repair kit';
+            const key = keyLabel(this.input.bindings[e.type === 'fuel' ? 'useFuel' : 'useRepair'][0]);
+            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type]}) — press ${key} to use`, 2.4);
+            else if (e.type === 'fuel') this.hud.toast(`⛽ +${litres(e.amount)} L fuel`);
+            else this.hud.toast(`🔧 Repaired +${Math.round(e.amount * 100)}%`);
+        });
+        this.events.on('used', (e) => {
+            this.audio?.pickup(e.type);
+            if (e.type === 'fuel') this.hud.toast(e.auto ? `⛽ Fuel low — refilled from a spare can (+${litres(e.amount)} L)` : `⛽ Used a fuel can: +${litres(e.amount)} L`, 2.4);
+            else this.hud.toast(e.auto ? '🔧 Emergency repair kit used!' : `🔧 Used a repair kit: +${Math.round(e.amount * 100)}%`, 2.4);
+        });
+        this.events.on('damage', (e) => this.hud.flashDamage(e.amount));
+        this.events.on('fuelEmpty', () => {
+            this.hud.toast('⛽ Out of fuel!', 3);
+            this.audio?.warning();
+        });
     }
 
     start(): void {
@@ -214,7 +277,13 @@ export class Game {
 
     /** Back to the spawn point with fresh stats, then `next` (loading → playing, or the menu). */
     restart(next: 'loading' | 'menu' = 'loading'): void {
+        const inv = this.stats.inventory; // keep the same object (the debug panel is bound to it)
         Object.assign(this.stats, newRunStats());
+        this.stats.inventory = Object.assign(inv, { fuel: 0, repair: 0 });
+        this.pickups.reset();
+        this.emptyTime = this.stalledTime = this.warnTimer = 0;
+        this.guide = null;
+        this.vehicle.physics.engineOn = true;
         this.dayNight.time = this.settings.timeOfDay;
         this.controller.state.throttle = this.controller.state.brake = this.controller.state.steer = 0;
         const x = this.world.origin.toRenderX(this.spawnWX), z = this.world.origin.toRenderZ(this.spawnWZ);
@@ -226,43 +295,165 @@ export class Game {
     endRun(reason: string): void {
         if (this._state !== 'playing') return;
         this.setState('gameOver');
-        this.onRunOver?.(reason);
+        this.events.emit('runOver', { reason });
     }
 
     /** Runs at exactly 60 Hz while playing. */
     private fixedUpdate(dt: number): void {
         const controls = this.controller.update(this.input, dt);
+        const v = this.vehicle.physics;
+        if (this.cheats.infiniteFuel) this.stats.fuel = 1;
+        v.engineOn = this.stats.fuel > 0;
         this.vehicle.fixedUpdate(controls, dt);
+        // Burn with the pedal that's actually driving (S drives in reverse).
+        const pedal = v.drivetrain.gear < 0 ? controls.brake : controls.throttle;
+        if (burnFuel(this.stats, VehicleConfig.fuel, pedal, v.boosting, dt)) this.events.emit('fuelEmpty', {});
         this.physics.step();
         this.vehicle.postPhysics();
         this.detectImpacts(dt);
     }
 
     /**
-     * Landings and crashes, as a 0..1 strength. Two signals:
-     * - touching down after real air time, scaled by the fall speed just before;
-     * - a sudden velocity change in one step (hitting a tree or rock).
-     * M6 turns the same number into vehicle damage.
+     * Landings and crashes. A crash plays out over several physics steps (the truck squashes
+     * into a tree, bounces, stops), so per-step jumps in velocity are small even in a big
+     * crash. Instead we compare the horizontal velocity with what it was 0.2 s ago: driving
+     * (hard braking, sharp turns) can't change it by more than ~2 m/s in that time, so
+     * anything beyond that is a hit. Each crash is one event: when a hit is detected we keep
+     * the velocity from just before it, follow the crash for half a second measuring the
+     * whole change against that velocity, then charge damage once. Landings use how fast
+     * the truck was falling when it touched down.
      */
     private detectImpacts(dt: number): void {
         const v = this.vehicle.body.linvel();
         const grounded = this.vehicle.physics.groundedWheels > 0;
-        let impact = 0;
+        const d = VehicleConfig.durability;
+        let landing = 0;
         if (!grounded) {
             this.airTime += dt;
             this.fallSpeed = Math.max(0, -v.y);
         } else {
-            if (this.airTime > 0.25) impact = Math.max(impact, (this.fallSpeed - 3) / 12);
+            if (this.airTime > 0.25) landing = this.fallSpeed;
             this.airTime = 0;
         }
-        const dv = Math.hypot(v.x - this.prevVel.x, v.y - this.prevVel.y, v.z - this.prevVel.z);
-        if (dv > 2.5) impact = Math.max(impact, (dv - 1.5) / 10);
-        this.prevVel.set(v.x, v.y, v.z);
 
-        this.impactCooldown -= dt;
-        if (impact > 0.02 && this.impactCooldown <= 0) {
-            this.impactCooldown = 0.25;
-            this.audio?.impact(impact);
+        // Horizontal velocity history (ring buffer, 0.2 s).
+        const hist = this.velHistory;
+        const i = this.velIndex;
+        const oldX = hist[i * 2], oldZ = hist[i * 2 + 1];
+        hist[i * 2] = v.x;
+        hist[i * 2 + 1] = v.z;
+        this.velIndex = (i + 1) % (hist.length / 2);
+        if (this.velFilled < hist.length / 2) { this.velFilled++; return; } // not enough history yet (just spawned/reset)
+        const recent = Math.max(0, Math.hypot(v.x - oldX, v.z - oldZ) - DRIVING_DV);
+
+        const hit = this.hit;
+        hit.cooldown -= dt;
+        if (!hit.open && hit.cooldown <= 0 && (recent > HIT_TRIGGER || landing > d.safeLandingSpeed * 0.5)) {
+            hit.open = true;
+            hit.timer = 0.5;
+            hit.crash = hit.landing = 0;
+            hit.refX = oldX; // velocity before the hit
+            hit.refZ = oldZ;
+            this.audio?.impact(Math.max((landing - 3) / 12, (recent + 4) / 16));
+        }
+        if (!hit.open) return;
+
+        hit.crash = Math.max(hit.crash, Math.hypot(v.x - hit.refX, v.z - hit.refZ) - DRIVING_DV);
+        hit.landing = Math.max(hit.landing, landing);
+        hit.timer -= dt;
+        if (hit.timer > 0) return;
+        hit.open = false;
+        hit.cooldown = 0.25; // the 0.2 s history still remembers this crash; don't count it twice
+        const damage = this.cheats.invincible ? 0 : crashDamage(hit.crash, hit.landing, d);
+        this.lastHit = { crash: hit.crash, landing: hit.landing, damage };
+        if (damage > 0) {
+            const lost = applyDamage(this.stats, damage);
+            if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
+        }
+    }
+
+    /** Tank or health level (0..1) for a pickup type. */
+    private meter(t: PickupType): number {
+        return t === 'fuel' ? this.stats.fuel : this.stats.health;
+    }
+
+    /** Pour a can into the tank / apply a repair kit. Returns what was actually added. */
+    private applyItem(t: PickupType): number {
+        const p = GameplayConfig.pickups;
+        if (t === 'fuel') {
+            const added = refill(this.stats.fuel, p.fuelAmount);
+            this.stats.fuel += added;
+            this.emptyTime = this.stalledTime = 0;
+            return added;
+        }
+        const added = refill(this.stats.health, p.repairAmount);
+        this.stats.health += added;
+        return added;
+    }
+
+    /** Use one carried item (keys 1 / 2, or automatically). */
+    private useItem(t: PickupType, auto = false): void {
+        const inv = this.stats.inventory;
+        if (inv[t] <= 0) {
+            this.hud.toast(t === 'fuel' ? 'No fuel cans carried' : 'No repair kits carried');
+            return;
+        }
+        if (!auto && this.meter(t) >= 0.99) {
+            this.hud.toast(t === 'fuel' ? 'Tank is already full' : 'Truck is already fully repaired');
+            return;
+        }
+        inv[t]--;
+        this.events.emit('used', { type: t, amount: this.applyItem(t), auto });
+    }
+
+    /** Per frame while playing: pickups, warnings and the ways a run ends. */
+    private survival(dt: number, carWX: number, carWZ: number): void {
+        const cfg = GameplayConfig;
+        // Pickups: use them now if they're needed, otherwise keep them for later.
+        const inv = this.stats.inventory;
+        const full = (t: PickupType) => this.meter(t) >= cfg.pickups.storeAbove;
+        const accept = (t: PickupType) => !full(t) || inv[t] < cfg.pickups.maxCarried;
+        for (const p of this.pickups.update(dt, this.vehicle.root.position, true, accept)) {
+            if (full(p.type)) {
+                inv[p.type]++;
+                this.events.emit('pickup', { type: p.type, id: p.id, amount: 0, stored: true });
+            } else {
+                this.events.emit('pickup', { type: p.type, id: p.id, amount: this.applyItem(p.type), stored: false });
+            }
+        }
+
+        // A carried can goes in by itself once the tank drops below autoRefuelBelow;
+        // a carried kit is used only as a last resort, when the truck would be wrecked.
+        if (this.stats.fuel < cfg.pickups.autoRefuelBelow && inv.fuel > 0) this.useItem('fuel', true);
+        if (this.stats.health <= 0 && inv.repair > 0) this.useItem('repair', true);
+
+        // Low fuel: beep every few seconds, and point the compass at the nearest can.
+        const fuel = this.stats.fuel;
+        this.warnTimer -= dt;
+        if (fuel > 0 && fuel < cfg.run.lowFuel && this.warnTimer <= 0) {
+            if (!this.lowWarned) this.hud.toast('⛽ Low fuel — follow the compass', 3);
+            this.lowWarned = true;
+            this.warnTimer = 8;
+            this.audio?.warning();
+        }
+        if (fuel >= cfg.run.lowFuel) this.lowWarned = false;
+        this.guideTimer -= dt;
+        if (fuel < cfg.run.guideFuel && this.guideTimer <= 0) {
+            this.guideTimer = 0.5;
+            const near = this.pickups.nearest('fuel', carWX, carWZ, 1500);
+            this.guide = near ? { x: near.x, z: near.z } : null;
+        } else if (fuel >= cfg.run.guideFuel) {
+            this.guide = null;
+        }
+
+        // How a run ends.
+        if (this.stats.health <= 0) { this.endRun('Your truck is wrecked'); return; }
+        if (fuel <= 0) {
+            this.emptyTime += dt;
+            this.stalledTime = Math.abs(this.vehicle.physics.speed) < 0.8 ? this.stalledTime + dt : 0;
+            if (this.stalledTime > cfg.run.stalledSeconds || this.emptyTime > cfg.run.maxCoastSeconds) {
+                this.endRun('Out of fuel — stranded in the wild');
+            }
         }
     }
 
@@ -315,6 +506,8 @@ export class Game {
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
+        if (playing) this.survival(dt, carWX, carWZ);
+        else this.pickups.update(dt, this.vehicle.root.position, false);
         this.vegetation?.update(dt, carWX, carWZ);
         this.grass?.update(dt, carWX, carWZ);
         this.dust.update(dt, this.vehicle.physics, this.controller.state.throttle,
@@ -340,6 +533,7 @@ export class Game {
                 speed: Math.abs(v.speed),
                 grounded: v.groundedWheels > 0,
                 skid: Math.min(1, Math.max(0, (slip - 1.5) / 6)),
+                engineOn: v.engineOn,
             });
         }
 
@@ -353,7 +547,16 @@ export class Game {
                 fuel: this.stats.fuel,
                 health: this.stats.health,
                 coins: this.stats.coins,
+                fuelCans: this.stats.inventory.fuel,
+                repairKits: this.stats.inventory.repair,
+                fuelKey: keyLabel(this.input.bindings.useFuel[0]),
+                repairKey: keyLabel(this.input.bindings.useRepair[0]),
                 bearing: THREE.MathUtils.radToDeg(Math.atan2(this.bearingDir.x, this.bearingDir.z)),
+                target: this.guide && {
+                    icon: '⛽',
+                    bearing: THREE.MathUtils.radToDeg(Math.atan2(this.guide.x - carWX, this.guide.z - carWZ)),
+                    distance: Math.hypot(this.guide.x - carWX, this.guide.z - carWZ),
+                },
             }, this.time.frameDt);
         }
 
@@ -365,6 +568,8 @@ export class Game {
                 `world ${Math.round(carWX)}, ${Math.round(carWZ)}   ` +
                 `chunks ${cs.meshes}/${cs.chunks} (${cs.colliders} colliders, ${cs.queued + cs.inFlight} building)   ` +
                 `${Math.round(cs.triangles / 1000)}k terrain tris   origin shifts ${this.world.origin.shifts}\n` +
+                `fuel ${(this.stats.fuel * VehicleConfig.fuel.capacity).toFixed(1)} L   health ${Math.round(this.stats.health * 100)}%   pickups ${this.pickups.activeCount}   ` +
+                `last crash ${Math.round(this.lastHit.crash * 3.6)} km/h → −${Math.round(this.lastHit.damage * 100)}%\n` +
                 `time ${this.dayNight.clock}   trees+rocks ${this.vegetation?.instances ?? 0}   grass ${this.grass?.count ?? 0}   ` +
                 `draw calls ${this.renderer.info.render.calls}   ${Math.round(this.renderer.info.render.triangles / 1000)}k tris drawn   F3 hides this`,
             );
@@ -400,6 +605,8 @@ export class Game {
     /** Edge-triggered keys while driving. */
     private handleKeys(): void {
         if (this.input.consumePressed('reset')) this.resetVehicle();
+        if (this.input.consumePressed('useFuel')) this.useItem('fuel');
+        if (this.input.consumePressed('useRepair')) this.useItem('repair');
         if (this.input.consumePressed('camera')) {
             const next = CameraModes[(CameraModes.indexOf(this.followCam.mode) + 1) % CameraModes.length];
             this.followCam.setMode(next);
@@ -422,7 +629,8 @@ export class Game {
         this.followCam.snap();
         this.markPosition();
         this.airTime = 0;
-        this.prevVel.set(0, 0, 0);
+        this.hit.open = false;
+        this.velFilled = 0; // a teleport isn't a crash
     }
 
     /** Teleports don't count as distance driven. */

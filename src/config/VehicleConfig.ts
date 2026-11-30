@@ -101,6 +101,29 @@ export const VehicleConfig = {
 
     /** Seconds on its side/roof (and nearly stopped) before the "Flip upright" prompt appears. */
     flipPromptDelay: 1,
+
+    /** Fuel tank (M6). Full throttle empties a full tank in ~6½ minutes; boost burns it much faster. */
+    fuel: {
+        capacity: 60,        // litres
+        idleBurn: 0.02,      // L/s with the engine just running
+        throttleBurn: 0.135, // L/s extra at full throttle (scales with the pedal)
+        boostBurn: 0.5,      // L/s extra while boosting
+    },
+
+    /** How much punishment the truck takes (M6). Upgrades in M8 change these. */
+    durability: {
+        /**
+         * A crash is measured by how much speed it took off the truck (m/s; 1 m/s = 3.6 km/h).
+         * Below this nothing happens: bumps, kerbs, brushing a bush. ~15 km/h.
+         */
+        safeCrashSpeed: 4,
+        /** Landings are softened by the suspension: falling slower than this is free (~2.5 m drop). */
+        safeLandingSpeed: 7,
+        /** Health (0..1) lost per m/s above the safe speed: tree at 50 km/h ≈ 12%, at 100 km/h ≈ 30%, 10 m drop ≈ 9%. */
+        damagePerSpeed: 0.0125,
+        /** No single crash takes more than this. */
+        maxDamagePerHit: 0.4,
+    },
 };
 
 export type VehicleConfigType = typeof VehicleConfig;
