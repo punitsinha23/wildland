@@ -67,6 +67,12 @@ const PATHS = {
     tyre: `<circle cx="12" cy="12" r="9.5" fill="currentColor"/><circle cx="12" cy="12" r="4.6" fill="${SHADE}"/>
            <circle cx="12" cy="12" r="2" fill="currentColor"/>
            <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1" stroke="${SHADE}" stroke-width="1.4"/>`,
+    // Tip: a light bulb.
+    bulb: `<path d="M12 2.5a6.5 6.5 0 0 0-3.9 11.7c.6.5.9 1.1.9 1.8v.5h6v-.5c0-.7.3-1.3.9-1.8A6.5 6.5 0 0 0 12 2.5z" fill="currentColor"/>
+           <path d="M9.2 18.8h5.6M10 21.3h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+    // Rain: a cloud with drops.
+    rain: `<path d="M7 14.5a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 6.8a3.9 3.9 0 0 1-.6 7.7z" fill="currentColor"/>
+           <path d="M8 17.5l-1 2.5M12.5 17.5l-1 2.5M17 17.5l-1 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
     // Save game: a floppy disk.
     save: `<path d="M4 3.5h12.5L20.5 7.5v13H4z" fill="currentColor"/><rect x="7" y="3.5" width="8" height="5" fill="${SHADE}"/>
            <rect x="7" y="12.5" width="10" height="6" rx="1" fill="${SHADE}"/>`,

@@ -27,7 +27,12 @@ export interface VegetationOptions {
 export class Vegetation {
     readonly options: VegetationOptions;
     private chunks = new Map<string, ChunkVeg>();
-    private meshes = new Map<VegetationAsset, THREE.InstancedMesh>();
+    /**
+     * One instanced mesh per model, and per near / far: the same model can be used both close
+     * up and far away, but only the near copies cast shadows (the sun's shadow box only covers
+     * ~60 m round the truck, so drawing every far tree into it was wasted work).
+     */
+    private meshes = new Map<string, THREE.InstancedMesh>();
     private near: Record<number, VegetationAsset[]>;
     private far: Record<number, VegetationAsset | null>;
     private windMaterial: THREE.MeshStandardMaterial;
@@ -161,11 +166,12 @@ export class Vegetation {
         // Instances are placed relative to the current render origin; the group's own offset is reset.
         this.group.position.set(0, 0, 0);
 
-        const lists = new Map<VegetationAsset, number[]>();
-        const add = (a: VegetationAsset, i: number, data: Float32Array, baseX: number, baseZ: number) => {
-            let l = lists.get(a);
-            if (!l) { l = []; lists.set(a, l); }
-            l.push(baseX + data[i + 2], data[i + 3], baseZ + data[i + 4], data[i + 5], data[i + 6], data[i + 1]);
+        const lists = new Map<string, { asset: VegetationAsset; near: boolean; l: number[] }>();
+        const add = (a: VegetationAsset, near: boolean, i: number, data: Float32Array, baseX: number, baseZ: number) => {
+            const key = `${a.name}|${near ? 'near' : 'far'}`;
+            let e = lists.get(key);
+            if (!e) { e = { asset: a, near, l: [] }; lists.set(key, e); }
+            e.l.push(baseX + data[i + 2], data[i + 3], baseZ + data[i + 4], data[i + 5], data[i + 6], data[i + 1]);
         };
         for (const c of this.chunks.values()) {
             const ring = Math.max(Math.abs(c.cx - this.centerX), Math.abs(c.cz - this.centerZ));
@@ -186,7 +192,7 @@ export class Vegetation {
                     asset = this.far[cat];
                     if (cat === VegCategory.Rock && d[i + 6] < 1.2) asset = null; // small far rocks: invisible anyway
                 }
-                if (asset) add(asset, i, d, baseX, baseZ);
+                if (asset) add(asset, detail, i, d, baseX, baseZ);
             }
         }
 
@@ -195,9 +201,9 @@ export class Vegetation {
         const tint = new THREE.Color();
         this.instances = 0;
         for (const mesh of this.meshes.values()) mesh.count = 0;
-        for (const [asset, l] of lists) {
+        for (const [key, { asset, near, l }] of lists) {
             const count = l.length / 6;
-            const mesh = this.meshFor(asset, count);
+            const mesh = this.meshFor(key, asset, near, count);
             for (let k = 0; k < count; k++) {
                 const j = k * 6;
                 p.set(l[j], l[j + 1], l[j + 2]);
@@ -216,10 +222,11 @@ export class Vegetation {
     }
 
     /** The instanced mesh for a model, grown to hold at least `count` instances. */
-    private meshFor(asset: VegetationAsset, count: number): THREE.InstancedMesh {
-        let mesh = this.meshes.get(asset);
+    private meshFor(key: string, asset: VegetationAsset, near: boolean, count: number): THREE.InstancedMesh {
+        const casts = this.options.castShadows && near && asset.kind !== 'rock';
+        let mesh = this.meshes.get(key);
         if (mesh && mesh.instanceMatrix.count >= count) {
-            mesh.castShadow = this.options.castShadows && asset.kind !== 'rock';
+            mesh.castShadow = casts;
             return mesh;
         }
         const capacity = Math.max(64, Math.ceil(count * 1.5));
@@ -230,11 +237,11 @@ export class Vegetation {
         next.setColorAt(0, new THREE.Color(1, 1, 1)); // allocate instanceColor
         next.frustumCulled = false;                    // spans the whole loaded area
         next.receiveShadow = true;
-        next.castShadow = this.options.castShadows && asset.kind !== 'rock';
-        next.name = asset.name;
+        next.castShadow = casts;
+        next.name = key;
         if (mesh) { this.group.remove(mesh); mesh.dispose(); }
         this.group.add(next);
-        this.meshes.set(asset, next);
+        this.meshes.set(key, next);
         return next;
     }
 }

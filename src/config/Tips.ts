@@ -1,0 +1,45 @@
+import type { Action } from '@/input/InputManager';
+
+/**
+ * One-time tips for new players (M9 onboarding). Each shows the first time its moment
+ * happens (see Game.tips), once per player, never again; Settings can show them all again.
+ * Texts take the device into account: keys on a keyboard, buttons on a phone.
+ */
+export type TipId = 'beams' | 'lowFuel' | 'storedCan' | 'firstKill' | 'coins' | 'grabbed' | 'night' | 'save';
+
+export interface TipContext { touch: boolean; key: (a: Action) => string }
+
+export const Tips: Record<TipId, { title: string; text: (c: TipContext) => string }> = {
+    beams: {
+        title: 'Look for the light beams',
+        text: () => 'Orange is fuel, green a repair kit, blue a rifle, red grenades. Drive through one to pick it up.',
+    },
+    lowFuel: {
+        title: 'Keep the tank topped up',
+        text: () => 'When fuel runs low the compass points to the nearest can. Run dry and the run is over.',
+    },
+    storedCan: {
+        title: 'Refuelling takes time',
+        text: (c) => `${c.touch ? 'Tap Refuel (above the pedals)' : `Press ${c.key('useFuel')}`} to pour a can in. It takes about 5 seconds and the truck can't move, so do it somewhere safe.`,
+    },
+    firstKill: {
+        title: 'Run them down',
+        text: () => 'Hit a zombie faster than ~16 km/h to kill it. Some drop coins: drive over them to collect.',
+    },
+    coins: {
+        title: 'Coins buy upgrades',
+        text: () => 'Coins go to the bank when the run ends. Spend them in the Garage (main menu) on armour, engine, tank and more.',
+    },
+    grabbed: {
+        title: 'They\'re hanging on!',
+        text: (c) => `Speed up past ~32 km/h to shake them off. ${c.touch ? 'Grenade' : c.key('grenade')} clears a crowd.`,
+    },
+    night: {
+        title: 'Night: the horde wakes',
+        text: () => 'They sprint and never give up. Keep moving, don\'t get cornered, and shoot crawlers before they reach you: they explode.',
+    },
+    save: {
+        title: 'Save your run',
+        text: (c) => `Pause (${c.touch ? 'top-right button' : c.key('pause')}) and Save game to keep this run. Unsaved runs are lost when you quit.`,
+    },
+};

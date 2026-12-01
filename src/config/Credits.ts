@@ -30,4 +30,6 @@ export const Credits: Credit[] = [
     { what: 'Zombie hit', title: 'HTF Flesh Impact 1', author: 'ragecore29', url: null, licence: 'Pixabay Content License' },
     { what: 'Crash', title: 'Hit Tree 03', author: 'u_xjrmmgxfru', url: null, licence: 'Pixabay Content License' },
     { what: 'Gunshots', title: 'Gun Shot', author: 'u_f09vejvoga', url: null, licence: 'Pixabay Content License' },
+    { what: 'Rain', title: 'Calming Rain', author: 'liecio', url: null, licence: 'Pixabay Content License' },
+    { what: 'Thunder', title: 'Thunder Clap', author: 'u_q2hb2391vb', url: null, licence: 'Pixabay Content License' },
 ];

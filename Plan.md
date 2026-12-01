@@ -287,11 +287,13 @@ Asset pipeline: `node scripts/build-zombie.mjs <unzipped zombie pack>` bakes the
 **Done when:** you want "one more run" to afford the next upgrade.
 
 ### Milestone 9 — Polish & Release (1 week)
-- [ ] Onboarding: first-run hints (drive, find fuel, run over zombies)
-- [ ] Gamepad support (`ControlState` already allows it)
-- [ ] Weather (stretch, from M4): rain → less grip, more fog
-- [ ] Performance pass on the target laptop against §4, with zombies on screen
-- [ ] Vercel deploy, error logging, version number on the menu
+- [x] Onboarding: one-time tips (`config/Tips.ts`, shown by `Game.tip`): light beams, low fuel, refuelling takes time, first kill, coins → garage, zombies hanging on, first night, saving. Once per player, keyboard or touch wording; Settings → Controls can turn them off or show them all again. (Plus the "How to survive" guide before the first game.)
+- [ ] Gamepad support — skipped for now (the browser Gamepad API would work; add it if players ask)
+- [x] Weather: rain showers (`environment/Weather.ts`, `Rain.ts`, `GameplayConfig.weather`): first shower after 2½–5 min, then dry spells of 4–8 min and showers of 1½–3 min. Rain streaks (one draw call), overcast sky, thicker fog, darker light, rain sound, and wet ground cuts tyre grip by up to 20% (dries over a minute). Settings → Graphics → Rain showers; `?rain` in the address forces it (testing)
+- [x] Performance pass (headless measurement at night, rain, horde): draw calls 125 / 165 / 228 (Low / Medium / High, budget 300); triangles 0.73M / 1.28M / 2.2M. Fixed: only nearby trees cast shadows (High was drawing every tree out to 640 m into the shadow map: 3.37M → 2.2M tris); the F3 readout showed 0 draw calls (now the last frame's). Still to do: profile on the real laptop (frame time), with auto-quality as the safety net
+- [x] Phones: "turn your phone sideways" is in index.html, so an upright phone sees only that from the first paint (no menu flash)
+- [x] Vercel deploy (already live)
+- [ ] Error logging, version number on the menu
 
 **Done when:** you can send the link to a friend and they play a full run without asking anything.
 

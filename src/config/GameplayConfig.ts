@@ -225,6 +225,26 @@ export const GameplayConfig = {
         dayZombiesPerNight: 2,
         maxDayExtra: 6,
     },
+    /**
+     * Rain showers (M9). Times are seconds of play. Rain darkens the sky, thickens the fog and
+     * makes the ground slippery; the ground stays wet for a while after the rain stops.
+     */
+    weather: {
+        /** The first shower comes after this long… */
+        firstRain: [150, 300] as [number, number],
+        /** …then dry spells and showers take turns. */
+        clearSeconds: [240, 480] as [number, number],
+        rainSeconds: [90, 200] as [number, number],
+        /** Seconds for rain to build up / die away. */
+        fadeSeconds: 20,
+        /** Tyre grip on soaked ground (multiplier on μ). */
+        wetGrip: 0.8,
+        /** Soaked ground takes this long to dry after the rain stops. */
+        dryingSeconds: 60,
+        /** In heavy rain (above `thunderRain`), lightning and thunder every so often (s between strikes). */
+        thunderRain: 0.45,
+        thunderGap: [12, 40] as [number, number],
+    },
     run: {
         /** Fuel fraction below which the HUD warns and the compass points to the nearest can. */
         lowFuel: 0.2,

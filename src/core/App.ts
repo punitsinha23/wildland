@@ -76,6 +76,8 @@ export class App {
     constructor(assets: Promise<Assets>, audio?: AudioManager) {
         this.assets = assets;
         this.audio = audio;
+        // Phones play in landscape only (the cover is in index.html); set up first, before any menu.
+        installRotateCover();
         // Upgrades bought in earlier sessions change the truck before anything is built.
         applyUpgrades(this.progress.upgrades);
         this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.continueRun(), () => this.openGarage(),
@@ -101,9 +103,7 @@ export class App {
             if (typing && e.code !== 'Escape') return;
             this.onPauseKey();
         });
-        // Phones play in landscape only: a cover blocks everything while upright, and turning
-        // the phone upright mid-run pauses.
-        installRotateCover();
+        // Turning the phone upright mid-run pauses (the rotate cover then blocks everything).
         onPortrait(() => this.pause());
         // Alt-tab / switching browser tabs pauses the game.
         document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });

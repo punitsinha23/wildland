@@ -6,10 +6,44 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0b0d0c" />
     <title>Wildlands</title>
-    <style>html, body { margin: 0; overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }</style>
+    <style>
+      html, body { margin: 0; overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; background: #0b0d0c; }
+      /*
+       * "Turn your phone sideways": a phone held upright sees only this, from the very first
+       * paint (before any script or stylesheet loads), so it never flashes the menus. The rule
+       * matches touch-first phone-sized screens in portrait; ui/Screen.ts adds the full-screen
+       * button and pauses the game when the phone turns upright mid-run.
+       */
+      #rotate-cover { display: none; }
+      @media (hover: none) and (pointer: coarse) and (orientation: portrait) and (max-width: 600px),
+             (hover: none) and (pointer: coarse) and (orientation: portrait) and (max-height: 600px) {
+        #rotate-cover { display: flex; position: fixed; inset: 0; z-index: 100; align-items: center; justify-content: center; padding: 24px;
+          background: radial-gradient(circle at 50% 40%, #1d2620 0%, #0b0d0c 75%); text-align: center; touch-action: none;
+          font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #eef0ea; }
+      }
+      #rotate-cover .rotate-card { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+      #rotate-cover .rotate-phone { width: 84px; height: 84px; color: #f08a45; transform: rotate(-90deg); animation: rotate-nudge 2.4s ease-in-out infinite; }
+      #rotate-cover .rotate-phone svg { width: 100%; height: 100%; display: block; }
+      @keyframes rotate-nudge { 0%, 25% { transform: rotate(-90deg); } 55%, 85% { transform: rotate(0deg); } 100% { transform: rotate(-90deg); } }
+      #rotate-cover .rotate-title { font-weight: 800; font-size: 22px; margin-top: 6px; }
+      #rotate-cover .rotate-sub { color: #a3aa9f; font-size: 15px; margin-bottom: 14px; }
+    </style>
   </head>
   <body>
+    <div id="rotate-cover" role="alert">
+      <div class="rotate-card">
+        <div class="rotate-phone">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect x="2.5" y="6.5" width="19" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="2" />
+            <circle cx="18.6" cy="12" r="1.1" fill="currentColor" />
+          </svg>
+        </div>
+        <div class="rotate-title">Turn your phone sideways</div>
+        <div class="rotate-sub">Wildlands plays in landscape.</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

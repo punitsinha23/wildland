@@ -108,6 +108,7 @@ export class SettingsMenu extends Layer {
             this.range('Resolution scale', 0.5, 1, 0.05, () => s.resolutionScale, (v) => { s.resolutionScale = v; }, (v) => `${Math.round(v * 100)}%`),
             this.check('Bloom & colour grading', () => s.postEffects, (v) => { s.postEffects = v; this.changed(true); }),
             this.check('Wheel dust', () => s.dust, (v) => { s.dust = v; this.changed(true); }),
+            this.check('Rain showers', () => s.weather, (v) => { s.weather = v; this.changed(); }),
         );
         return page;
     }
@@ -118,12 +119,17 @@ export class SettingsMenu extends Layer {
             () => s.mouseSensitivity, (v) => { s.mouseSensitivity = v; }, (v) => `${v.toFixed(1)}×`, false);
         const invert = this.check('Invert camera up/down', () => s.invertCameraY, (v) => { s.invertCameraY = v; this.changed(); });
         // Touch: no keys to rebind, and the gun always aims itself (both thumbs are driving).
-        if (isTouchDevice()) return h('div', {}, invert, lookSpeed);
+        const tips = this.check('Tips for new players', () => s.tips, (v) => { s.tips = v; this.changed(); });
+        const tipsAgain = h('div', { style: 'margin-top:10px;text-align:right' },
+            h('button', { class: 'btn small', onclick: () => { s.seenTips = []; s.tips = true; this.changed(); } }, 'Show all tips again'));
+        if (isTouchDevice()) return h('div', {}, invert, lookSpeed, tips, tipsAgain);
         return h('div', {},
             invert,
             this.select_('Gun aiming', [['auto', 'Automatic (nearest zombie ahead)'], ['manual', 'Manual (where the camera looks)']],
                 () => s.aimMode, (v) => { s.aimMode = v as 'auto' | 'manual'; this.changed(); }),
             lookSpeed,
+            tips,
+            tipsAgain,
             h('div', { class: 'label' }, 'Keys'),
             h('div', { class: 'hint' }, 'Click a key, then press the new one. Esc cancels, Backspace clears.'),
             this.keyRows,

@@ -11,7 +11,7 @@ import { isTouchDevice } from '@/input/InputManager';
  *   Browsers that can't do it (iPhone Safari) don't get the button.
  */
 
-/** Same rule as the `.rotate-cover` CSS: a phone-sized screen held upright. */
+/** Same rule as the #rotate-cover CSS in index.html: a phone-sized screen held upright. */
 const portraitQuery = typeof matchMedia === 'function'
     ? matchMedia('(orientation: portrait) and (max-width: 600px), (orientation: portrait) and (max-height: 600px)')
     : null;
@@ -26,20 +26,20 @@ export function onPortrait(cb: () => void): void {
     portraitQuery?.addEventListener('change', () => { if (isPortraitPhone()) cb(); });
 }
 
-/** Add the full-screen "turn your phone" cover (shown by CSS only on upright phones). */
+/**
+ * Phones: mark the page as touch (the touch layout's CSS keys off body.touch) and finish the
+ * "turn your phone" cover. The cover itself is in index.html, so it shows from the first
+ * paint, before any script runs; here it gets its full-screen button.
+ */
 export function installRotateCover(): void {
     if (!isTouchDevice()) return;
-    const cover = h('div', { class: 'rotate-cover', role: 'alert' },
-        h('div', { class: 'rotate-card' },
-            h('div', { class: 'rotate-phone' }, icon('phone')),
-            h('div', { class: 'rotate-title' }, 'Turn your phone sideways'),
-            h('div', { class: 'rotate-sub' }, 'Wildlands plays in landscape.'),
-            ...(canFullscreen() ? [h('button', { class: 'btn primary', onclick: () => void enterFullscreen() },
-                icon('expand'), 'Play full screen')] : []),
-        ));
+    document.body.classList.add('touch');
+    const card = document.querySelector('#rotate-cover .rotate-card');
+    if (card && canFullscreen()) {
+        card.append(h('button', { class: 'btn primary', onclick: () => void enterFullscreen() }, icon('expand'), 'Play full screen'));
+    }
     // Taps on the cover must never reach the game or the menus underneath.
-    cover.addEventListener('pointerdown', (e) => e.stopPropagation());
-    document.body.append(cover);
+    document.getElementById('rotate-cover')?.addEventListener('pointerdown', (e) => e.stopPropagation());
 }
 
 type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void>; webkitFullscreenEnabled?: boolean };

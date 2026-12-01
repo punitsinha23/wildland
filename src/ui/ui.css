@@ -324,19 +324,6 @@ kbd {
 .hud .refuel-label .icon { color: #f0c040; margin-right: 6px; }
 .hud .refuel-track { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
 .hud .refuel-track .fill { height: 100%; width: 0; background: #f0c040; transition: width 0.1s linear; }
-/* "Turn your phone sideways": over everything (menus too) on upright phones. Tablets are fine in portrait. */
-.rotate-cover { display: none; }
-@media (orientation: portrait) and (max-width: 600px), (orientation: portrait) and (max-height: 600px) {
-    .touch .rotate-cover { display: flex; position: fixed; inset: 0; z-index: 100; align-items: center; justify-content: center; padding: 24px;
-        background: radial-gradient(circle at 50% 40%, #1d2620 0%, #0b0d0c 75%); text-align: center; touch-action: none; }
-}
-.rotate-card { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.rotate-phone { width: 84px; height: 84px; color: var(--ui-accent-hi); animation: rotate-nudge 2.4s ease-in-out infinite; transform: rotate(-90deg); }
-.rotate-phone .icon { width: 100%; height: 100%; }
-@keyframes rotate-nudge { 0%, 25% { transform: rotate(-90deg); } 55%, 85% { transform: rotate(0deg); } 100% { transform: rotate(-90deg); } }
-.rotate-title { font: 800 22px var(--ui-font); margin-top: 6px; }
-.rotate-sub { color: var(--ui-dim); font-size: 15px; margin-bottom: 14px; }
-
 /* Full-screen button: in the HUD next to pause, and in the main menu's corner. */
 .hud .fullscreen-btn .icon, .menu-fullscreen .icon { width: 20px; height: 20px; }
 .menu-fullscreen { position: absolute; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: 42px; height: 42px;
@@ -424,6 +411,21 @@ kbd {
 .stat.record { border: 1px solid rgba(255, 200, 61, 0.6); background: rgba(255, 200, 61, 0.1); }
 .stat em { display: block; font: 700 10px var(--ui-font); font-style: normal; text-transform: uppercase; letter-spacing: 0.06em; color: #ffc83d; margin-top: 3px; }
 @media (max-width: 640px) { .garage-records { grid-template-columns: repeat(3, 1fr); } }
+
+/* ---------- one-time tips (onboarding) ---------- */
+.hud .tip { position: absolute; left: max(24px, env(safe-area-inset-left)); top: 150px; max-width: 330px; display: flex; gap: 10px; align-items: flex-start;
+    background: rgba(12, 16, 13, 0.78); border: 1px solid rgba(255, 210, 122, 0.45); border-left: 4px solid #ffd27a; border-radius: 10px;
+    padding: 10px 14px; pointer-events: auto; cursor: pointer; opacity: 0; transform: translateX(-12px); transition: opacity 0.35s, transform 0.35s;
+    text-shadow: none; visibility: hidden; }
+.hud .tip.show { opacity: 1; transform: none; visibility: visible; }
+.hud .tip > .icon { width: 22px; height: 22px; color: #ffd27a; margin-top: 1px; }
+.hud .tip b { display: block; font: 700 15px var(--ui-font); margin-bottom: 3px; }
+.hud .tip span { display: block; font: 13.5px/1.4 var(--ui-font); color: #d8dccf; }
+/* Phones: under the compass, clear of the buttons on both sides. */
+.touch .hud .tip { left: 50%; top: 96px; transform: translateX(-50%); max-width: min(380px, 48vw); padding: 8px 12px; }
+.touch .hud .tip.show { transform: translateX(-50%); }
+.touch .hud .tip b { font-size: 13px; }
+.touch .hud .tip span { font-size: 12px; }
 
 /* ---------- saved game ---------- */
 .continue-btn { display: flex; align-items: center; justify-content: center; gap: 2px; margin-bottom: 8px; }

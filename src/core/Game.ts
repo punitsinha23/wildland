@@ -28,6 +28,9 @@ import { PickupField } from '@/gameplay/PickupField';
 import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
 import { baseValue } from '@/gameplay/Progression';
 import { difficulty } from '@/gameplay/Difficulty';
+import { Weather } from '@/environment/Weather';
+import { Rain } from '@/environment/Rain';
+import { Tips, type TipId } from '@/config/Tips';
 import type { RunSnapshot } from '@/gameplay/SaveGame';
 import { EventBus, type GameEvents } from '@/gameplay/Events';
 import type { PickupType } from '@/gameplay/PickupPlacement';
@@ -94,6 +97,11 @@ export class Game {
      * by bit, and the truck is held still meanwhile (engine off, brakes on). null = not refuelling.
      */
     private refuel: { left: number; rate: number; added: number; auto: boolean } | null = null;
+    /** Rain showers: the schedule and light tint (Weather) and the streaks (Rain). */
+    private weather = new Weather();
+    private rain = new Rain(isTouchDevice() ? 2200 : 4500);
+    /** Draw calls and triangles of the last rendered frame, for the F3 readout. */
+    private lastDraw = { calls: 0, triangles: 0 };
     /** Frame-rate sampling for auto graphics (autoQuality). */
     private perf = { last: performance.now(), frames: 0, time: 0, grace: 5 };
     /**
@@ -224,6 +232,9 @@ export class Game {
         this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z), o.vehicleModel);
         this.vehicle.root.add(this.dashboard);
         this.scene.add(this.vehicle.root);
+        this.scene.add(this.rain.mesh);
+        // ?rain in the address: rain from the start (testing).
+        if (new URLSearchParams(location.search).has('rain')) this.weather.force = 'rain';
         this.markPosition();
 
         this.pickups = new PickupField(this.scene, this.world.generator, this.world.origin, this.spawnWX, this.spawnWZ);
@@ -317,6 +328,7 @@ export class Game {
         this.followCam.settings.invertY = s.invertCameraY;
         this.followCam.settings.sensitivityScale = s.mouseSensitivity;
         this.debug.setVisible(s.showDebug);
+        this.weather.enabled = s.weather;
 
         // Graphics changes rebuild chunks, shadow maps and render targets: only do it when something changed.
         const key = JSON.stringify([s.resolutionScale, s.viewRadius, s.shadowMapSize, s.grassRadius, s.treeDensity,
@@ -347,6 +359,8 @@ export class Game {
         f.add(this.dayNight, 'time', 0, 24, 0.1).name('time of day').listen().onFinishChange(() => { s.timeOfDay = this.dayNight.time; saveSettings(s); });
         f.add(this.dayNight, 'timeScale', 0, 60, 1).name('game min / real s').onChange((v: number) => { s.timeScale = v; saveSettings(s); });
         f.add({ gameOver: () => this.endRun('Test: ended from the debug panel') }, 'gameOver').name('test game over');
+        f.add(this.weather, 'force', ['auto', 'rain', 'clear']).name('weather');
+        f.add(this.weather, 'rain', 0, 1).name('rain now').listen().disable();
         f.close();
         const g = this.debug.gui.addFolder('Survival');
         g.add(this.stats, 'fuel', 0, 1, 0.01).listen();
@@ -468,6 +482,8 @@ export class Game {
         this.clawDamage = 0;
         this.emptyTime = this.stalledTime = this.warnTimer = 0;
         this.refuel = null;
+        this.weather.reset();
+        this.hud.clearTips();
         this.guide = null;
         this.vehicle.physics.engineOn = true;
         this.dayNight.time = this.settings.timeOfDay;
@@ -589,6 +605,7 @@ export class Game {
         // A crowd hanging on: tell the player what's happening (and what to do), now and then.
         this.hordeWarned -= dt;
         const grabbing = r.contacts.filter((c) => c.grab).length;
+        if (grabbing >= 1) this.tip('grabbed');
         if (grabbing >= 6 && this.hordeWarned <= 0) {
             this.hordeWarned = 12;
             this.hud.toast(`${grabbing} zombies are hanging on — floor it, boost${this.weapons.grenades ? ', or throw a grenade' : ''}!`, 2.5, 'warning');
@@ -623,6 +640,7 @@ export class Game {
         const zc = GameplayConfig.zombies;
         for (const k of r.kills) {
             this.stats.kills++;
+            this.tip('firstKill');
             // Drops are rare (see GameplayConfig.zombies): most zombies leave nothing.
             if (Math.random() < zc.coinDropChance) this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerDrop);
             if (Math.random() < zc.weaponDropChance) this.pickups.drop(Math.random() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y);
@@ -755,6 +773,7 @@ export class Game {
 
     /** Nightfall: which night it is, and the goal. */
     private nightBanner(): void {
+        this.tip('night');
         this.hud.banner(`Night ${this.stats.nights + 1}`, 'Goal: kill as many as you can — and survive until dawn.', 6, 'moon');
     }
 
@@ -788,6 +807,24 @@ export class Game {
     /** Tank or health level (0..1) for a pickup type. */
     private meter(t: Carried): number {
         return t === 'fuel' ? this.stats.fuel : this.stats.health;
+    }
+
+    /** Show a one-time tip (config/Tips.ts) if the player hasn't seen it. */
+    private tip(id: TipId): void {
+        const s = this.settings;
+        if (!s.tips || s.seenTips.includes(id) || this._state !== 'playing') return;
+        s.seenTips.push(id);
+        saveSettings(s);
+        const t = Tips[id];
+        this.hud.tip(t.title, t.text({ touch: !!this.touch, key: (a) => keyLabel(this.input.bindings[a][0]) }));
+    }
+
+    /** Tips that depend on how the run is going (checked every frame; each shows once ever). */
+    private checkTips(): void {
+        const st = this.stats;
+        if (st.time > 6) this.tip('beams');
+        if (st.fuel < 0.45) this.tip('lowFuel');
+        if (st.time > 200) this.tip('save');
     }
 
     /** Pour a can into the tank / apply a repair kit. Returns what was actually added. */
@@ -866,18 +903,21 @@ export class Game {
             if (p.type === 'coin') {
                 this.stats.coins += p.value;
                 this.events.emit('coins', { amount: p.value, total: this.stats.coins });
+                this.tip('coins');
                 continue;
             }
             if (p.type === 'gun') { this.events.emit('pickup', { type: 'gun', id: p.id, amount: this.weapons.addGun(), stored: false }); continue; }
             if (p.type === 'grenade') { this.events.emit('pickup', { type: 'grenade', id: p.id, amount: this.weapons.addGrenades(1), stored: false }); continue; }
             if (p.type === 'fuel' || full(p.type)) {
                 inv[p.type]++;
+                if (p.type === 'fuel') this.tip('storedCan');
                 this.events.emit('pickup', { type: p.type, id: p.id, amount: 0, stored: true });
             } else {
                 this.events.emit('pickup', { type: p.type, id: p.id, amount: this.applyItem(p.type), stored: false });
             }
         }
 
+        this.checkTips();
         // A carried can goes in by itself once the tank drops below autoRefuelBelow;
         // a carried kit is used only as a last resort, when the truck would be wrecked.
         if (this.stats.fuel < cfg.pickups.autoRefuelBelow && inv.fuel > 0) this.useItem('fuel', true);
@@ -1030,6 +1070,16 @@ export class Game {
             this.hud.banner(`Night ${this.stats.nights} survived`, `Dawn — ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight. Stock up before dark.`, 5, 'moon');
         }
         this.lastDaylight = light;
+        // Weather: showers come and go while playing; rain tints the light, closes the fog in,
+        // drums on the roof and makes the ground slippery.
+        if (this.weather.update(playing ? dt : 0)) this.hud.toast('Rain — the ground is getting slippery', 2.6, 'rain');
+        const strike = this.weather.lightning(playing ? dt : 0);
+        if (strike !== null) this.audio?.thunder(strike);
+        this.weather.tint(this.dayNight.state);
+        this.sky.setRain(this.weather.rain);
+        this.audio?.setRain(this.weather.rain);
+        this.vehicle.physics.gripScale = this.weather.grip;
+        this.rain.update(this.time.elapsedReal, this.camera.position, this.weather.rain, light);
         // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk.
         this.audio?.setMusicDaylight(this.dayNight.state.daylight);
         this.sky.apply(this.dayNight, this.time.elapsedReal);
@@ -1106,7 +1156,7 @@ export class Game {
                 `houses ${this.houses?.count ?? 0}   fuel ${(this.stats.fuel * VehicleConfig.fuel.capacity).toFixed(1)} L   health ${Math.round(this.stats.health * 100)}%   pickups ${this.pickups.activeCount}   zombies ${this.zombies ? Object.entries(this.zombies.census).map(([k, v]) => `${k} ${v}`).join(' / ') : 0}   ` +
                 `last crash ${Math.round(this.lastHit.crash * 3.6)} km/h → −${Math.round(this.lastHit.damage * 100)}%\n` +
                 `time ${this.dayNight.clock}   trees+rocks ${this.vegetation?.instances ?? 0}   grass ${this.grass?.count ?? 0}   ` +
-                `draw calls ${this.renderer.info.render.calls}   ${Math.round(this.renderer.info.render.triangles / 1000)}k tris drawn   F3 hides this`,
+                `draw calls ${this.lastDraw.calls}   ${Math.round(this.lastDraw.triangles / 1000)}k tris drawn   F3 hides this`,
             );
         }
 
@@ -1116,6 +1166,9 @@ export class Game {
         // Behind the loading screen nobody sees the frame: draw only now and then (compiles shaders,
         // uploads buffers) and give the rest of the time to building terrain.
         if (this._state !== 'loading' || this.loadingFrames++ % 15 === 0) this.post.render();
+        // The readout is written before rendering, so it shows the frame before (counters reset each frame).
+        this.lastDraw.calls = this.renderer.info.render.calls;
+        this.lastDraw.triangles = this.renderer.info.render.triangles;
         this.debug.end();
     }
 

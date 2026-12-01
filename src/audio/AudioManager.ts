@@ -46,6 +46,9 @@ const WALKER_WINDOW = 1.8;
 const WALKER_LENGTH = 3.4; // the audible part of walker.mp3
 const FLESH_URL = 'audio/fx/flesh-impact.mp3';
 const CRASH_URL = 'audio/fx/hit-tree.mp3';
+/** Rain (a long recording, streamed like the music) and thunder claps. */
+const RAIN_URL = 'audio/fx/rain.mp3';
+const THUNDER_URL = 'audio/fx/thunder.mp3';
 const GUNSHOT_URL = 'audio/fx/gunshot.mp3';
 /** gunshot.mp3 holds four different shots (seconds, each with its echo): one is picked per round. */
 const GUNSHOT_PARTS: [number, number][] = [[0.12, 0.86], [1.36, 1.88], [4.34, 5.1], [5.6, 6.1]];
@@ -93,6 +96,12 @@ export class AudioManager {
     private started = false;
     private wantStart = false;
     private noiseStarted = false;
+    private rainFilter: BiquadFilterNode;
+    private rainGain: GainNode;
+    /** The rain recording: streamed and looped; while it can't play, the synthesised hiss stands in. */
+    private rainTrack: MusicTrack;
+    private rainRecorded = true;
+    private thunderSample?: AudioBuffer;
     private lastCoin = 0;
     /** Zombie voices playing right now (capped, so a horde doesn't become a wall of noise). */
     private voicesPlaying = 0;
@@ -174,6 +183,26 @@ export class AudioManager {
         this.windGain.gain.value = 0;
         this.windFilter.connect(this.windGain).connect(this.fxBus);
 
+        // Rain: bright hiss (drops) plus a soft low rumble, both from the same noise.
+        this.rainFilter = this.ctx.createBiquadFilter();
+        this.rainFilter.type = 'bandpass';
+        this.rainFilter.frequency.value = 2600;
+        this.rainFilter.Q.value = 0.6;
+        this.rainGain = this.ctx.createGain();
+        this.rainGain.gain.value = 0;
+        this.rainFilter.connect(this.rainGain).connect(this.fxBus);
+        {
+            const el = new Audio(import.meta.env.BASE_URL + RAIN_URL);
+            el.loop = true;
+            el.preload = 'none'; // 3.5 MB: only fetched when the first shower starts
+            el.crossOrigin = 'anonymous';
+            el.addEventListener('error', () => { this.rainRecorded = false; });
+            const gain = this.ctx.createGain();
+            gain.gain.value = 0;
+            this.ctx.createMediaElementSource(el).connect(gain).connect(this.fxBus); // fxBus: silent in menus and pause
+            this.rainTrack = { el, gain, level: 0, silentSince: 0 };
+        }
+
         // Only resume the context (and the music) here; the engine starts when the game calls begin().
         const unlock = () => {
             void this.ctx.resume();
@@ -188,6 +217,34 @@ export class AudioManager {
         // but a click on a menu button is exactly the gesture that may start sound.
         addEventListener('keydown', unlock, true);
         addEventListener('pointerdown', unlock, true);
+    }
+
+    /** Rain, 0..1 (0 = silent): the recording, or a synthesised hiss if it can't play. */
+    setRain(intensity: number): void {
+        const t = this.ctx.currentTime;
+        const recorded = this.rainRecorded;
+        this.rainGain.gain.setTargetAtTime(recorded ? 0 : 0.22 * intensity, t, 0.5);
+        if (recorded) this.setTrack(this.rainTrack, 0.9 * intensity);
+    }
+
+    /**
+     * A thunder clap `delay` seconds from now (lightning far away = a longer wait and a
+     * quieter, deeper rumble). Each clap is pitched a little differently.
+     */
+    thunder(delay: number): void {
+        if (this.ctx.state !== 'running' || !this.thunderSample) return;
+        const t = this.ctx.currentTime + delay;
+        const near = Math.max(0, 1 - delay / 3);
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.thunderSample;
+        src.playbackRate.value = 0.8 + 0.2 * near + Math.random() * 0.1;
+        const g = this.ctx.createGain();
+        g.gain.value = 0.35 + 0.6 * near;
+        const lp = this.ctx.createBiquadFilter(); // far thunder loses its crack
+        lp.type = 'lowpass';
+        lp.frequency.value = 600 + 5000 * near;
+        src.connect(lp).connect(g).connect(this.fxBus);
+        src.start(t);
     }
 
     /** Fetch and decode the sounds. Safe to call before the user has interacted. */
@@ -206,7 +263,8 @@ export class AudioManager {
             return undefined;
         });
         const kinds = Object.keys(VOICES) as VoiceKind[];
-        const [death, flesh, crash, gun, ...voices] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, ...kinds.map((k) => VOICES[k].url)].map(optional));
+        const [death, flesh, crash, gun, thunder, ...voices] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, ...kinds.map((k) => VOICES[k].url)].map(optional));
+        this.thunderSample = thunder;
         this.gunSample = gun;
         this.zombieSample = death;
         this.fleshSample = flesh;
@@ -773,7 +831,7 @@ export class AudioManager {
         if (!this.noiseStarted) {
             this.noiseStarted = true;
             // Noise loops for skid and wind (silent until update() raises their gain).
-            for (const filter of [this.skidFilter, this.windFilter]) {
+            for (const filter of [this.skidFilter, this.windFilter, this.rainFilter]) {
                 const n = this.ctx.createBufferSource();
                 n.buffer = this.noise;
                 n.loop = true;

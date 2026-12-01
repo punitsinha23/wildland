@@ -103,6 +103,10 @@ export class HUD {
     private refuelBar = h('div', { class: 'refuel', role: 'status' },
         h('div', { class: 'refuel-label' }, icon('fuel'), 'Refuelling — the truck can\'t move'),
         h('div', { class: 'refuel-track' }, this.refuelFill));
+    /** One-time tips for new players: one card at a time, queued. Tap / click to dismiss. */
+    private tipEl = h('div', { class: 'tip', role: 'status' });
+    private tipQueue: { title: string; text: string }[] = [];
+    private tipTimer = 0;
     private last: Record<string, string | number> = {};
     private sinceText = 1;
     private toastTimer = 0;
@@ -115,6 +119,7 @@ export class HUD {
         this.healthMeter.title = 'Vehicle health';
         this.compass.append(this.strip);
         this.refuelBar.hidden = true;
+        this.tipEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.tipTimer = Math.min(this.tipTimer, 0.01); });
         this.buildCompass();
 
         this.el = h('div', { class: 'hud' },
@@ -125,6 +130,7 @@ export class HUD {
             h('div', { class: 'tally' }, this.distance, this.nights, this.kills, this.coins, fullscreenButton('pause-btn'), this.pauseBtn),
             this.goal,
             this.toastEl,
+            this.tipEl,
             this.bannerEl,
             this.prompts,
             this.refuelBar,
@@ -167,6 +173,17 @@ export class HUD {
         if (this.bannerTimer > 0) {
             this.bannerTimer -= dt;
             if (this.bannerTimer <= 0) this.bannerEl.classList.remove('show');
+        }
+        // Tips: the next one comes up a moment after the last one goes (not over a big banner).
+        this.tipTimer -= dt;
+        if (this.tipTimer <= 0 && this.tipEl.classList.contains('show')) {
+            this.tipEl.classList.remove('show');
+            this.tipTimer = 0.8;
+        } else if (this.tipTimer <= 0 && this.tipQueue.length && this.bannerTimer <= 0) {
+            const t = this.tipQueue.shift()!;
+            this.tipEl.replaceChildren(icon('bulb'), h('div', {}, h('b', {}, t.title), h('span', {}, t.text)));
+            this.tipEl.classList.add('show');
+            this.tipTimer = 7 + t.text.length / 30; // long enough to read
         }
         if (this.toastTimer > 0) {
             this.toastTimer -= dt;
@@ -263,6 +280,18 @@ export class HUD {
             h('div', { class: 'banner-sub' }, subtitle));
         this.bannerEl.classList.add('show');
         this.bannerTimer = seconds;
+    }
+
+    /** Queue a one-time tip (see config/Tips.ts). */
+    tip(title: string, text: string): void {
+        this.tipQueue.push({ title, text });
+    }
+
+    /** New run: drop any tips still waiting. */
+    clearTips(): void {
+        this.tipQueue = [];
+        this.tipTimer = 0;
+        this.tipEl.classList.remove('show');
     }
 
     /** Short message at the top of the screen. */

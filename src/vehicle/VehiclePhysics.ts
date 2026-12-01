@@ -48,6 +48,8 @@ export class VehiclePhysics {
     flippedTime = 0;
     /** False when out of fuel: no drive (forward or reverse) and no boost. Brakes and steering still work. */
     engineOn = true;
+    /** Weather: multiplier on tyre grip (rain makes the ground slippery). */
+    gripScale = 1;
 
     private body: RAPIER.RigidBody;
     private world: PhysicsWorld;
@@ -233,7 +235,7 @@ export class VehiclePhysics {
             let latImp = parked ? 0 : -vS * wheelMass * cfg.tire.grip + GRAVITY * _tSide.y * wheelMass * dt;
 
             // Friction circle: total tire force ≤ μ · load.
-            let mu = cfg.tire.friction * surface.friction;
+            let mu = cfg.tire.friction * surface.friction * this.gripScale;
             if (!w.isFront && handbrakeSlide) mu *= cfg.tire.handbrakeRearFriction;
             const maxImp = mu * load * dt;
             const mag = Math.hypot(longImp, latImp);

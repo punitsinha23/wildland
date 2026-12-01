@@ -48,6 +48,11 @@ export interface PlayerSettings extends QualitySettings {
     timeScale: number;
     /** Sun glare / glow amount (1 = default). */
     glare: number;
+    /** Rain showers (off = always dry). */
+    weather: boolean;
+    /** One-time tips for new players, and the ones already shown. */
+    tips: boolean;
+    seenTips: string[];
     /** World seed: same seed → same world. */
     seed: string;
     cameraMode: CameraMode;
@@ -77,7 +82,7 @@ const KEY = 'settings.v1';
 
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
-        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, glare: 1,
+        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, glare: 1, weather: true, tips: true, seenTips: [],
         seed: WorldConfig.seed, cameraMode: 'chase', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,

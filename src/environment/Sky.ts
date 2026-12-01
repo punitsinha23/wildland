@@ -12,6 +12,8 @@ export class Sky {
     readonly sky = new ThreeSky();
     /** Dark-blue gradient with stars, faded in as daylight goes (the sky shader turns black at night). */
     private night: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+    /** Rain cloud cover: a grey dome over the sky (and stars) that fades in with the rain. */
+    private overcast: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
     private lightDirection = new THREE.Vector3(0, 1, 0);
     private scene: THREE.Scene;
     private renderer: THREE.WebGLRenderer;
@@ -75,6 +77,43 @@ export class Sky {
         this.night.frustumCulled = false;
         this.scene.add(this.night);
 
+        this.overcast = new THREE.Mesh(new THREE.SphereGeometry(390, 32, 16), new THREE.ShaderMaterial({
+            uniforms: { uOpacity: { value: 0 }, uColor: { value: new THREE.Color() }, uTime: { value: 0 } },
+            vertexShader: /* glsl */ `
+                varying vec3 vDir;
+                void main() {
+                    vDir = normalize(position);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    gl_Position.z = gl_Position.w;
+                }`,
+            fragmentShader: /* glsl */ `
+                uniform float uOpacity, uTime;
+                uniform vec3 uColor;
+                varying vec3 vDir;
+                float n(vec2 p) { return fract(sin(dot(floor(p), vec2(127.1, 311.7))) * 43758.5453); }
+                float soft(vec2 p) { // value noise, smooth enough for cloud mottling
+                    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(n(i), n(i + vec2(1, 0)), f.x), mix(n(i + vec2(0, 1)), n(i + vec2(1, 1)), f.x), f.y);
+                }
+                void main() {
+                    float up = clamp(vDir.y, 0.0, 1.0);
+                    vec2 uv = vDir.xz / (0.25 + up) * 3.0 + uTime * 0.02;
+                    float cloud = 0.6 * soft(uv) + 0.4 * soft(uv * 2.3);
+                    // Heavier overhead, lighter toward the horizon (where the fog takes over).
+                    vec3 col = uColor * mix(1.0, 0.62, pow(up, 0.5)) * (0.85 + 0.3 * cloud);
+                    gl_FragColor = vec4(col, uOpacity * smoothstep(-0.05, 0.1, vDir.y + 0.05));
+                    #include <colorspace_fragment>
+                }`,
+            side: THREE.BackSide,
+            transparent: true,
+            depthWrite: false,
+            fog: false,
+        }));
+        this.overcast.renderOrder = 1.5; // over the sky and the stars
+        this.overcast.frustumCulled = false;
+        this.overcast.visible = false;
+        this.scene.add(this.overcast);
+
         const s = this.sun.shadow;
         this.sun.castShadow = true;
         s.camera.left = -60;
@@ -100,6 +139,7 @@ export class Sky {
         u['rayleigh'].value = st.rayleigh;
         u['turbidity'].value = st.turbidity;
         u['time'].value = elapsed; // drifting clouds
+        this.overcast.material.uniforms.uTime.value = elapsed;
         const nightAmount = 1 - THREE.MathUtils.smoothstep(st.sunHeight, -0.16, 0.02);
         this.night.material.uniforms.uOpacity.value = nightAmount;
         this.night.material.uniforms.uTime.value = elapsed;
@@ -143,9 +183,22 @@ export class Sky {
      * appear out of the haze instead of popping in.
      */
     setViewDistance(metres: number) {
-        const fog = this.scene.fog as THREE.FogExp2;
-        fog.density = 1.75 / (metres * 0.92);
+        this.baseFog = 1.75 / (metres * 0.92);
+        this.setRain(this.rain);
     }
+
+    /** Rain (0..1) closes the fog in: about half the view distance in a downpour. */
+    setRain(rain: number): void {
+        this.rain = rain;
+        const fog = this.scene.fog as THREE.FogExp2;
+        fog.density = this.baseFog * (1 + 1.1 * rain);
+        this.overcast.visible = rain > 0.01;
+        const u = this.overcast.material.uniforms;
+        u.uOpacity.value = Math.min(1, rain * 1.3) * 0.92;
+        u.uColor.value.copy(fog.color);
+    }
+    private baseFog = 0.0022;
+    private rain = 0;
 
     /** Keep the small, sharp shadow box centred on what the player is looking at. */
     follow(target: THREE.Vector3) {
@@ -157,5 +210,6 @@ export class Sky {
     centerOn(cameraPosition: THREE.Vector3) {
         this.sky.position.copy(cameraPosition);
         this.night.position.copy(cameraPosition);
+        this.overcast.position.copy(cameraPosition);
     }
 }
