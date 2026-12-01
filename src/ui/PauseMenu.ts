@@ -1,37 +1,60 @@
-import { h, Layer } from '@/ui/dom';
+import { confirmButton, h, Layer } from '@/ui/dom';
+import { icon } from '@/ui/Icons';
 import { controlsCard } from '@/ui/ControlsCard';
 import type { Bindings } from '@/input/InputManager';
 
 export interface PauseActions {
     resume: () => void;
+    /** Save the run as it is now (one slot). */
+    save: () => void;
     settings: () => void;
     restart: () => void;
     quit: () => void;
+    /** A saved game exists for this run (restarting would throw it away). */
+    hasSave: () => boolean;
 }
 
 /** Esc menu. The game behind it is frozen (physics, clock and sound). */
 export class PauseMenu extends Layer {
     private side = h('div', { class: 'pause-side' });
+    private status = h('p', { class: 'save-status' });
+    private saveBtn: HTMLButtonElement;
 
     constructor(a: PauseActions) {
         super('pause dim');
+        this.saveBtn = h('button', { class: 'btn wide', onclick: a.save }, icon('save'), 'Save game');
         this.el.append(h('div', { class: 'menu-wrap' },
             h('div', { class: 'panel' },
                 h('h2', {}, 'Paused'),
                 h('div', { class: 'stack' },
                     h('button', { class: 'btn primary wide', onclick: a.resume }, 'Resume'),
+                    this.saveBtn,
                     h('button', { class: 'btn wide', onclick: a.settings }, 'Settings'),
-                    h('button', { class: 'btn wide', onclick: a.restart }, 'Restart run'),
+                    confirmButton('btn wide', ['Restart run'], 'Tap again: lose the saved game', a.hasSave, a.restart),
                     h('button', { class: 'btn wide', onclick: a.quit }, 'Quit to menu'),
                 ),
+                this.status,
             ),
             this.side,
         ));
     }
 
-    open(bindings: Bindings): void {
+    open(bindings: Bindings, saveStatus: string): void {
         this.side.replaceChildren(controlsCard(bindings));
+        this.setSaveStatus(saveStatus);
         this.show();
         this.el.querySelector<HTMLButtonElement>('.btn.primary')?.focus();
+    }
+
+    /** "Saved just now" / "Not saved — quitting loses this run". */
+    setSaveStatus(text: string): void {
+        this.status.textContent = text;
+    }
+
+    /** Brief "Saved" tick on the button. */
+    flashSaved(): void {
+        this.saveBtn.replaceChildren(icon('save'), 'Saved');
+        this.saveBtn.classList.add('saved');
+        setTimeout(() => { this.saveBtn.replaceChildren(icon('save'), 'Save game'); this.saveBtn.classList.remove('saved'); }, 1500);
     }
 }

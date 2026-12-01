@@ -32,3 +32,21 @@ export class Layer {
     show(): void { this.el.hidden = false; }
     hide(): void { this.el.hidden = true; }
 }
+
+/**
+ * A button for something that can't be undone (e.g. throwing away a saved game): when
+ * `needsConfirm()` is true, the first press turns it into "`confirmText`" and only a second
+ * press within 4 s runs `action`. Otherwise one press does it.
+ */
+export function confirmButton(cls: string, label: (Node | string)[], confirmText: string, needsConfirm: () => boolean, action: () => void): HTMLButtonElement {
+    const btn = h('button', { class: cls }, ...label);
+    let armed = 0;
+    const reset = () => { clearTimeout(armed); armed = 0; btn.classList.remove('confirm'); btn.replaceChildren(...label); };
+    btn.addEventListener('click', () => {
+        if (armed || !needsConfirm()) { reset(); action(); return; }
+        btn.classList.add('confirm');
+        btn.replaceChildren(confirmText);
+        armed = window.setTimeout(reset, 4000);
+    });
+    return btn;
+}

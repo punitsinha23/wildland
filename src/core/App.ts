@@ -1,4 +1,8 @@
 import { installRotateCover, isPortraitPhone, onPortrait } from '@/ui/Screen';
+import { Garage } from '@/ui/Garage';
+import { clearSavedRun, describeRun, loadSavedRun, writeSavedRun, type SavedRun } from '@/gameplay/SaveGame';
+import { applyUpgrades, bankRun, buyUpgrade, loadProgress, saveProgress, type BestKey, type Progress } from '@/gameplay/Progression';
+import type { UpgradeId } from '@/config/UpgradeConfig';
 import type * as THREE from 'three';
 import { Game } from '@/core/Game';
 import { InputManager, resolveBindings } from '@/input/InputManager';
@@ -49,8 +53,8 @@ export class App {
     private audio?: AudioManager;
     private assets: Promise<Assets>;
     private game?: Game;
-    /** Play was clicked before the world existed: start as soon as it does. */
-    private pendingPlay = false;
+    /** Play / Continue was clicked before the world existed: start as soon as it does. */
+    private pending: 'play' | 'continue' | null = null;
 
     private mainMenu: MainMenu;
     private loading = new LoadingScreen();
@@ -59,20 +63,35 @@ export class App {
     private gameOver: GameOverScreen;
     private credits = new CreditsScreen();
     private guide = new GuideScreen();
+    /** Coins, upgrades and personal bests kept between runs (M8). */
+    private progress: Progress = loadProgress();
+    private garage = new Garage((id) => this.buy(id));
+    /** The current run's coins and records are already in `progress` (each run banks once). */
+    private runBanked = true;
+    /** The one saved game (see gameplay/SaveGame.ts); it always belongs to the current or last run. */
+    private saved: SavedRun | null = loadSavedRun();
+    /** The run being played has a save (it was saved, or continued from one). */
+    private runSaved = false;
 
     constructor(assets: Promise<Assets>, audio?: AudioManager) {
         this.assets = assets;
         this.audio = audio;
-        this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.openSettings(), () => this.credits.open(() => {}),
-            () => this.guide.open(this.input.bindings, false, () => {}));
+        // Upgrades bought in earlier sessions change the truck before anything is built.
+        applyUpgrades(this.progress.upgrades);
+        this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.continueRun(), () => this.openGarage(),
+            () => this.openSettings(), () => this.credits.open(() => {}), () => this.guide.open(this.input.bindings, false, () => {}));
+        this.mainMenu.setBank(this.progress.bank);
+        this.mainMenu.setSaved(this.saved && describeRun(this.saved));
         this.pauseMenu = new PauseMenu({
             resume: () => this.resume(),
+            save: () => this.saveGame(),
             settings: () => this.openSettings(),
             restart: () => this.restart(),
             quit: () => this.toMenu(),
+            hasSave: () => this.runSaved && !!this.saved,
         });
         this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings());
-        this.gameOver = new GameOverScreen(() => this.restart(), () => this.toMenu());
+        this.gameOver = new GameOverScreen(() => this.restart(), () => this.openGarage(), () => this.toMenu());
         this.applySettings();
 
         // Registered after InputManager's listener, which swallows keys while a rebind is waiting.
@@ -90,10 +109,11 @@ export class App {
         document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
         addEventListener('blur', () => this.pause());
 
-        let autoplay = false;
-        try { autoplay = sessionStorage.getItem(AUTOPLAY) === '1'; sessionStorage.removeItem(AUTOPLAY); } catch { /* blocked */ }
-        if (autoplay) {
-            this.pendingPlay = true;
+        // After a reload into another world (see play / continueRun): go straight in.
+        let autoplay: string | null = null;
+        try { autoplay = sessionStorage.getItem(AUTOPLAY); sessionStorage.removeItem(AUTOPLAY); } catch { /* blocked */ }
+        if (autoplay === 'play' || (autoplay === 'continue' && this.saved)) {
+            this.pending = autoplay;
             this.loading.set(0.05, 'Loading truck, trees and sounds…');
             this.loading.show();
         } else {
@@ -107,7 +127,7 @@ export class App {
     private async createWorld(): Promise<void> {
         try {
             const assets = await this.assets;
-            if (this.pendingPlay) this.loading.set(0.25, 'Building the world…');
+            if (this.pending) this.loading.set(0.25, 'Building the world…');
             await nextPaint(); // let the screen draw before the heavy synchronous world setup
             this.game = new Game({ seed: this.settings.seed, settings: this.settings, input: this.input, audio: this.audio, ...assets });
             this.game.hud.onPause = () => this.pause();
@@ -118,15 +138,19 @@ export class App {
             this.mainMenu.setStatus(msg);
             return;
         }
-        this.game.events.on('runOver', ({ reason }) => this.gameOver.open(reason, this.game!.stats));
+        this.game.events.on('runOver', ({ reason }) => {
+            const records = this.bankRun();
+            this.discardSave(); // the run is over: its save goes with it
+            this.gameOver.open(reason, this.game!.stats, { bank: this.progress.bank, records });
+        });
         this.game.setState('menu');
         this.game.start();
         document.body.classList.add('world-ready'); // fades the menu backdrop from solid to see-through
         this.mainMenu.setStatus('');
-        if (this.pendingPlay) {
-            this.pendingPlay = false;
-            this.enter();
-        }
+        const pending = this.pending;
+        this.pending = null;
+        if (pending === 'play') this.enter();
+        else if (pending === 'continue') this.enterSaved();
     }
 
     /** Settings changed (menu, keys): save and push them everywhere. */
@@ -149,17 +173,19 @@ export class App {
             });
             return;
         }
+        // A new run replaces the saved one (the menu asked "tap again" first).
+        this.discardSave();
         if (seed !== (this.game?.seed ?? this.settings.seed)) {
             // New world: save the seed and start fresh (see the class comment).
             this.settings.seed = seed;
             saveSettings(this.settings);
-            try { sessionStorage.setItem(AUTOPLAY, '1'); } catch { /* blocked: the menu shows again instead */ }
+            try { sessionStorage.setItem(AUTOPLAY, 'play'); } catch { /* blocked: the menu shows again instead */ }
             location.reload();
             return;
         }
         if (!this.game) {
             // Still loading models: show progress and jump in when the world is built.
-            this.pendingPlay = true;
+            this.pending = 'play';
             this.mainMenu.hide();
             this.loading.set(0.1, 'Loading truck, trees and sounds…');
             this.loading.show();
@@ -171,8 +197,69 @@ export class App {
     /** From the menu into the game (only waits if terrain is still building). */
     private enter(): void {
         if (isPortraitPhone()) return; // the rotate cover is up; Play can be pressed again once it's sideways
+        this.runBanked = false;
+        this.runSaved = false;
         this.mainMenu.hide();
         this.waitForWorld();
+    }
+
+    /** Continue the saved run (from the main menu). */
+    private continueRun(): void {
+        const s = this.saved;
+        if (!s) return;
+        if (s.seed !== (this.game?.seed ?? this.settings.seed)) {
+            // It's in another world: switch to that seed and come back straight into the run.
+            this.settings.seed = s.seed;
+            saveSettings(this.settings);
+            try { sessionStorage.setItem(AUTOPLAY, 'continue'); } catch { /* blocked */ }
+            location.reload();
+            return;
+        }
+        if (!this.game) {
+            this.pending = 'continue';
+            this.mainMenu.hide();
+            this.loading.set(0.1, 'Loading truck, trees and sounds…');
+            this.loading.show();
+            return;
+        }
+        this.enterSaved();
+    }
+
+    /** Put the saved run back (stats, weapons, time of day, place) and drive on. */
+    private enterSaved(): void {
+        if (isPortraitPhone() || !this.saved || !this.game) return;
+        this.runBanked = false;
+        this.runSaved = true;
+        this.mainMenu.hide();
+        this.game.restart('loading', this.saved);
+        this.waitForWorld();
+        this.game.hud.toast('Saved game loaded', 2.2, 'save');
+    }
+
+    /** Save the run as it is now (pause menu). Overwrites the one slot. */
+    private saveGame(): void {
+        if (!this.game || this.game.state !== 'paused') return;
+        this.saved = writeSavedRun(this.game.seed, this.game.snapshot());
+        this.runSaved = true;
+        this.pauseMenu.flashSaved();
+        this.pauseMenu.setSaveStatus(this.saveStatus());
+        this.mainMenu.setSaved(describeRun(this.saved));
+    }
+
+    private saveStatus(): string {
+        if (!this.runSaved || !this.saved) return 'Not saved: if you quit now, this run is lost.';
+        const mins = Math.floor((Date.now() - this.saved.savedAt) / 60000);
+        const when = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)} h ago`;
+        return `Saved ${when}. Quit any time and Continue from the main menu.`;
+    }
+
+    /** Throw the saved game away (the run ended, or a new one started). */
+    private discardSave(): void {
+        if (!this.saved) return;
+        this.saved = null;
+        this.runSaved = false;
+        clearSavedRun();
+        this.mainMenu.setSaved(null);
     }
 
     /** Show terrain-building progress until the area around the car is ready, then start driving. */
@@ -204,6 +291,7 @@ export class App {
 
     private onPauseKey(): void {
         if (this.settingsMenu.visible) { this.settingsMenu.close(); return; }
+        if (this.garage.visible) { this.garage.close(); return; }
         if (this.credits.visible) { this.credits.close(); return; }
         if (this.guide.visible) { this.guide.hide(); return; } // Esc: back without starting
         const state = this.game?.state;
@@ -214,7 +302,7 @@ export class App {
     private pause(): void {
         if (this.game?.state !== 'playing') return;
         this.game.setState('paused');
-        this.pauseMenu.open(this.input.bindings);
+        this.pauseMenu.open(this.input.bindings, this.saveStatus());
     }
 
     private resume(): void {
@@ -223,14 +311,45 @@ export class App {
         this.game.setState('playing');
     }
 
+    /** Bank the current run's coins and bests (once per run). Returns the records it broke. */
+    private bankRun(): BestKey[] {
+        if (this.runBanked || !this.game) return [];
+        this.runBanked = true;
+        const s = this.game.stats;
+        if (s.time < 1 && s.coins === 0) return []; // quit straight away: not a run
+        const records = bankRun(this.progress, s);
+        saveProgress(this.progress);
+        this.mainMenu.setBank(this.progress.bank);
+        return records;
+    }
+
+    private openGarage(): void {
+        const from = document.activeElement as HTMLElement | null;
+        this.garage.open(this.progress, () => from?.focus());
+    }
+
+    /** Buy the next level of an upgrade: the truck changes at once (between runs, so nothing jumps). */
+    private buy(id: UpgradeId): void {
+        if (!buyUpgrade(this.progress, id)) return;
+        applyUpgrades(this.progress.upgrades);
+        saveProgress(this.progress);
+        this.mainMenu.setBank(this.progress.bank);
+        this.garage.render();
+        this.audio?.coin();
+    }
+
     private openSettings(): void {
         // Settings sits on top of the menu that opened it; Back returns there with focus restored.
         const from = document.activeElement as HTMLElement | null;
         this.settingsMenu.open(() => from?.focus());
     }
 
+    /** A fresh run (pause → Restart run, or game over → Try again): ends this run and its save. */
     private restart(): void {
         if (!this.game) return;
+        this.bankRun(); // restarting from pause still keeps the coins collected so far
+        this.discardSave();
+        this.runBanked = false;
         this.pauseMenu.hide();
         this.gameOver.hide();
         this.game.restart();
@@ -240,9 +359,14 @@ export class App {
     /** Back to the main menu: the car goes back to the start and waits there behind the menu. */
     private toMenu(): void {
         if (!this.game) return;
+        // A saved run isn't over: its coins are banked when it ends (Continue carries on from the save).
+        // An unsaved run is over: keep the coins collected so far.
+        if (this.runSaved && this.saved) this.runBanked = true;
+        else this.bankRun();
         this.pauseMenu.hide();
         this.gameOver.hide();
         this.game.restart('menu');
+        this.mainMenu.setBank(this.progress.bank);
         this.mainMenu.open(this.input.bindings);
     }
 }

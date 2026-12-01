@@ -186,6 +186,17 @@ export class PickupField {
         this.centerCX = NaN;
     }
 
+    /** Ids of the seeded pickups taken this run (for a saved game). */
+    get collectedIds(): string[] {
+        return [...this.collected];
+    }
+
+    /** Loading a saved game: these pickups are already gone. */
+    restoreCollected(ids: string[]): void {
+        this.collected = new Set(ids);
+        this.centerCX = NaN; // rebuild the visible lists
+    }
+
     get activeCount(): number {
         return TYPES.reduce((n, t) => n + this.kinds[t].active.length, 0);
     }

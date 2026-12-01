@@ -1,4 +1,4 @@
-import { h, Layer } from '@/ui/dom';
+import { confirmButton, h, Layer } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
 import { controlsCard } from '@/ui/ControlsCard';
 import { fullscreenButton } from '@/ui/Screen';
@@ -12,14 +12,28 @@ export class MainMenu extends Layer {
     private seed: HTMLInputElement;
     private side = h('div', { class: 'menu-controls' });
     private status = h('div', { class: 'hint menu-status' });
+    private bankAmount = h('span');
+    /** The saved run, described ("2 nights survived · …"), or null. */
+    private saved: string | null = null;
+    private continueInfo = h('span', { class: 'continue-info' });
+    private continueBtn: HTMLButtonElement;
+    private playLabel = h('span', {}, 'Play');
+    private playBtn: HTMLButtonElement;
     private fadeTimer = 0;
     private onPlay: (seed: string) => void;
 
-    constructor(initialSeed: string, onPlay: (seed: string) => void, onSettings: () => void, onCredits: () => void, onGuide: () => void) {
+    constructor(initialSeed: string, onPlay: (seed: string) => void, onContinue: () => void, onGarage: () => void,
+        onSettings: () => void, onCredits: () => void, onGuide: () => void) {
         super('main-menu');
         this.onPlay = onPlay;
         this.seed = h('input', { type: 'text', value: initialSeed, maxlength: 32, spellcheck: false, 'aria-label': 'World seed' });
         this.seed.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.play(); });
+        this.continueBtn = h('button', { class: 'btn primary wide continue-btn', onclick: onContinue },
+            icon('play'), h('span', { class: 'continue-text' }, h('span', {}, 'Continue'), this.continueInfo));
+        this.continueBtn.hidden = true;
+        // With a saved run, a new one would replace it: ask for a second tap first.
+        this.playBtn = confirmButton('btn primary wide', [icon('play'), this.playLabel], 'Tap again: start over (the saved run is lost)',
+            () => this.saved !== null, () => this.play());
         const dice = h('button', { class: 'btn small', title: 'Random world', 'aria-label': 'Random world', onclick: () => { this.seed.value = randomSeed(); } }, icon('dice'));
 
         this.el.append(h('div', { class: 'menu-wrap' },
@@ -29,12 +43,15 @@ export class MainMenu extends Layer {
                 h('div', { class: 'menu-head' },
                     h('h1', { class: 'title' }, 'WILD', h('span', {}, 'LANDS')),
                     h('p', { class: 'tagline' }, 'Drive the wilderness. Scavenge fuel. Survive the dead.'),
-                    h('button', { class: 'btn primary wide', onclick: () => this.play() }, icon('play'), 'Play')),
+                    this.continueBtn,
+                    this.playBtn),
                 h('div', { class: 'stack menu-body' },
                     h('div', { class: 'label' }, 'World seed'),
                     h('div', { class: 'seed-row' }, this.seed, dice),
                     h('div', { class: 'hint' }, 'Same seed, same world. Share it with friends.'),
                     h('div', { class: 'menu-gap' }),
+                    h('button', { class: 'btn wide garage-btn', onclick: onGarage }, icon('garage'), 'Garage',
+                        h('span', { class: 'bank-chip', title: 'Coins in the bank' }, icon('coin'), this.bankAmount)),
                     h('button', { class: 'btn wide', onclick: onSettings }, icon('gear'), 'Settings'),
                     h('button', { class: 'btn wide', onclick: onGuide }, icon('skull'), 'How to survive'),
                     h('button', { class: 'btn wide small', onclick: onCredits }, 'Credits'),
@@ -51,6 +68,20 @@ export class MainMenu extends Layer {
         this.el.classList.remove('leaving');
         this.show();
         this.el.querySelector<HTMLButtonElement>('.btn.primary')?.focus();
+    }
+
+    /** Show Continue for a saved run (`description`), or hide it (null). Play becomes "New run". */
+    setSaved(description: string | null): void {
+        this.saved = description;
+        this.continueBtn.hidden = description === null;
+        this.continueInfo.textContent = description ?? '';
+        this.playLabel.textContent = description === null ? 'Play' : 'New run';
+        this.playBtn.classList.toggle('primary', description === null);
+    }
+
+    /** Coins in the bank, shown on the Garage button. */
+    setBank(coins: number): void {
+        this.bankAmount.textContent = String(coins);
     }
 
     /** Small line under the buttons ("Preparing the world…"); empty hides it. */

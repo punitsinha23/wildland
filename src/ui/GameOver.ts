@@ -1,34 +1,45 @@
 import { h, Layer } from '@/ui/dom';
+import { icon } from '@/ui/Icons';
 import { formatDistance, formatTime, type RunStats } from '@/gameplay/RunStats';
+import type { BestKey } from '@/gameplay/Progression';
+
+/** What the run was worth: coins banked, the bank total and any personal bests broken. */
+export interface RunResult { bank: number; records: BestKey[] }
 
 /** End-of-run screen: why it ended, the run's numbers, and what to do next. */
 export class GameOverScreen extends Layer {
     private reason = h('p', { class: 'reason' });
     private stats = h('div', { class: 'stats' });
+    private earned = h('p', { class: 'earned' });
 
-    constructor(onRestart: () => void, onMenu: () => void) {
+    constructor(onRestart: () => void, onGarage: () => void, onMenu: () => void) {
         super('game-over dim');
         this.el.append(h('div', { class: 'panel' },
             h('h2', {}, 'Run over'),
             this.reason,
             this.stats,
+            this.earned,
             h('div', { class: 'stack' },
                 h('button', { class: 'btn primary wide', onclick: onRestart }, 'Try again'),
+                h('button', { class: 'btn wide', onclick: onGarage }, icon('garage'), 'Garage'),
                 h('button', { class: 'btn wide', onclick: onMenu }, 'Main menu'),
             ),
         ));
     }
 
-    open(reason: string, s: RunStats): void {
+    open(reason: string, s: RunStats, result: RunResult): void {
         this.reason.textContent = reason;
-        const stat = (value: string, label: string) => h('div', { class: 'stat' }, h('b', {}, value), h('span', {}, label));
+        const best = new Set(result.records);
+        const stat = (key: BestKey | null, value: string, label: string) => h('div', { class: `stat${key && best.has(key) ? ' record' : ''}` },
+            h('b', {}, value), h('span', {}, label), ...(key && best.has(key) ? [h('em', {}, 'New best!')] : []));
         this.stats.replaceChildren(
-            stat(formatDistance(s.distance), 'Distance'),
-            stat(formatTime(s.time), 'Survived'),
-            stat(String(s.nights), s.nights === 1 ? 'Night' : 'Nights'),
-            stat(String(s.kills), 'Zombies'),
-            stat(String(s.coins), 'Coins'),
+            stat('distance', formatDistance(s.distance), 'Distance'),
+            stat('time', formatTime(s.time), 'Survived'),
+            stat('nights', String(s.nights), s.nights === 1 ? 'Night' : 'Nights'),
+            stat('kills', String(s.kills), 'Zombies'),
+            stat('coins', String(s.coins), 'Coins'),
         );
+        this.earned.replaceChildren(icon('coin'), `+${s.coins} banked · ${result.bank} in the bank`);
         this.show();
         this.el.querySelector<HTMLButtonElement>('.btn.primary')?.focus();
     }

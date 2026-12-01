@@ -127,6 +127,8 @@ export const VehicleConfig = {
         damagePerSpeed: 0.0018,
         /** No single crash takes more than this. */
         maxDamagePerHit: 0.08,
+        /** Share of all damage (crashes, claws, blasts, kills) that gets through; the Armour upgrade lowers it. */
+        damageTaken: 1,
     },
 };
 

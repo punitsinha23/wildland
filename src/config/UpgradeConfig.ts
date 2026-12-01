@@ -1,0 +1,78 @@
+import type { IconName } from '@/ui/Icons';
+
+/**
+ * Garage upgrades (M8), bought with coins between runs. They are pure data: each level scales
+ * config values by a fixed step, so a new upgrade is a new entry here and needs no code.
+ *
+ * `path` points into the tunable configs: `vehicle.<…>` is VehicleConfig, `zombies.<…>` is
+ * GameplayConfig.zombies. A level of `mul: 0.1` means +10% of the ORIGINAL value per level
+ * (level 3 → ×1.3); negative values reduce it. Levels never compound, so the numbers in
+ * `perLevel` stay true at every level. See gameplay/Progression.ts for how they're applied.
+ */
+export interface UpgradeEffect {
+    path: string;
+    mul: number;
+}
+
+export interface UpgradeDef {
+    id: UpgradeId;
+    name: string;
+    icon: IconName;
+    /** What it's for, in one line. */
+    blurb: string;
+    /** What one level does, shown on the card. */
+    perLevel: string;
+    /** Price of each level in coins; the number of entries is the max level. */
+    costs: number[];
+    effects: UpgradeEffect[];
+}
+
+export type UpgradeId = 'tank' | 'armour' | 'ram' | 'engine' | 'tyres';
+
+/** Rough economy: a decent run earns 100–250 coins, so the first levels come quickly. */
+const COSTS = [60, 130, 230, 370, 560];
+
+export const Upgrades: UpgradeDef[] = [
+    {
+        id: 'tank', name: 'Fuel tank', icon: 'fuel',
+        blurb: 'Drive further between fuel cans.',
+        perLevel: '+15% tank size',
+        costs: COSTS,
+        effects: [{ path: 'vehicle.fuel.capacity', mul: 0.15 }],
+    },
+    {
+        id: 'armour', name: 'Armour', icon: 'shield',
+        blurb: 'Crashes, claws and blasts hurt less.',
+        perLevel: '−11% damage taken',
+        costs: COSTS,
+        effects: [{ path: 'vehicle.durability.damageTaken', mul: -0.11 }],
+    },
+    {
+        id: 'ram', name: 'Ram bumper', icon: 'ram',
+        blurb: 'Kill zombies at lower speed, and each one costs less.',
+        perLevel: '−10% kill speed, −15% damage per kill',
+        costs: COSTS,
+        effects: [
+            { path: 'zombies.killSpeed', mul: -0.1 },
+            { path: 'zombies.killDamage', mul: -0.15 },
+        ],
+    },
+    {
+        id: 'engine', name: 'Engine', icon: 'boost',
+        blurb: 'More pull up hills and out of a crowd.',
+        perLevel: '+9% torque, +8% boost',
+        costs: COSTS,
+        effects: [
+            { path: 'vehicle.engine.peakTorque', mul: 0.09 },
+            { path: 'vehicle.boost.force', mul: 0.08 },
+        ],
+    },
+    {
+        // Kept small: the truck is top-heavy, and much more grip would roll it in hard turns.
+        id: 'tyres', name: 'Tyres', icon: 'tyre',
+        blurb: 'Better grip on dirt, grass and rock.',
+        perLevel: '+4% grip',
+        costs: COSTS,
+        effects: [{ path: 'vehicle.tire.friction', mul: 0.04 }],
+    },
+];

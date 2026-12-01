@@ -4,7 +4,7 @@ import { Debug } from '@/core/Debug';
 import { Sky } from '@/environment/Sky';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { World } from '@/world/World';
-import { isTouchDevice, keyLabel, type InputManager } from '@/input/InputManager';
+import { isTouchDevice, keyLabel, type ControlState, type InputManager } from '@/input/InputManager';
 import { VehicleController } from '@/vehicle/VehicleController';
 import { Vehicle } from '@/vehicle/Vehicle';
 import { FollowCamera } from '@/camera/FollowCamera';
@@ -26,6 +26,9 @@ import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/PickupField';
 import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
+import { baseValue } from '@/gameplay/Progression';
+import { difficulty } from '@/gameplay/Difficulty';
+import type { RunSnapshot } from '@/gameplay/SaveGame';
 import { EventBus, type GameEvents } from '@/gameplay/Events';
 import type { PickupType } from '@/gameplay/PickupPlacement';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
@@ -86,6 +89,11 @@ export class Game {
     private followCam: FollowCamera;
     private audio?: AudioManager;
     private flipPrompt = new FlipPrompt(() => this.resetVehicle());
+    /**
+     * A fuel can being poured in: takes GameplayConfig.pickups.refuelSeconds, fuel goes in bit
+     * by bit, and the truck is held still meanwhile (engine off, brakes on). null = not refuelling.
+     */
+    private refuel: { left: number; rate: number; added: number; auto: boolean } | null = null;
     /** Frame-rate sampling for auto graphics (autoQuality). */
     private perf = { last: performance.now(), frames: 0, time: 0, grace: 5 };
     /**
@@ -402,7 +410,7 @@ export class Game {
             const name = e.type === 'fuel' ? 'Fuel can' : 'Repair kit';
             const sym = e.type === 'fuel' ? 'fuel' : 'health';
             const key = keyLabel(this.input.bindings[e.type === 'fuel' ? 'useFuel' : 'useRepair'][0]);
-            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type as Carried]}) — ${touch ? 'tap the × badge to use one' : `press ${key} to use`}`, 2.4, sym);
+            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type as Carried]}) — ${touch ? `tap ${e.type === 'fuel' ? 'Refuel' : 'Repair'} (above the pedals)` : `press ${key} to use`}`, 2.4, sym);
             else if (e.type === 'fuel') this.hud.toast(`+${litres(e.amount)} L fuel`, 1.6, 'fuel');
             else this.hud.toast(`Repaired +${Math.round(e.amount * 100)}%`, 1.6, 'health');
         });
@@ -424,8 +432,27 @@ export class Game {
         this.renderer.setAnimationLoop(() => this.frame());
     }
 
-    /** Back to the spawn point with fresh stats, then `next` (loading → playing, or the menu). */
-    restart(next: 'loading' | 'menu' = 'loading'): void {
+    /** The run as it is now, for a saved game (see gameplay/SaveGame.ts). */
+    snapshot(): RunSnapshot {
+        const stats = structuredClone(this.stats);
+        // Mid-refuel: count the can as poured (the rest of it would be lost otherwise).
+        if (this.refuel) stats.fuel = Math.min(1, stats.fuel + this.refuel.rate * this.refuel.left);
+        const p = this.vehicle.position;
+        return {
+            stats,
+            weapons: { hasGun: this.weapons.hasGun, ammo: this.weapons.ammo, grenades: this.weapons.grenades },
+            timeOfDay: this.dayNight.time,
+            car: { x: this.world.origin.toWorldX(p.x), z: this.world.origin.toWorldZ(p.z), yaw: this.vehicle.yaw },
+            collected: this.pickups.collectedIds,
+            killsAtDusk: this.killsAtDusk,
+        };
+    }
+
+    /**
+     * Back to the spawn point with fresh stats, then `next` (loading → playing, or the menu).
+     * With `saved`, carry on a saved run instead: its stats, weapons, time of day and place.
+     */
+    restart(next: 'loading' | 'menu' = 'loading', saved?: RunSnapshot): void {
         const inv = this.stats.inventory; // keep the same object (the debug panel is bound to it)
         Object.assign(this.stats, newRunStats());
         this.freshRun = true;
@@ -440,12 +467,22 @@ export class Game {
         this.horde = [];
         this.clawDamage = 0;
         this.emptyTime = this.stalledTime = this.warnTimer = 0;
+        this.refuel = null;
         this.guide = null;
         this.vehicle.physics.engineOn = true;
         this.dayNight.time = this.settings.timeOfDay;
         this.controller.state.throttle = this.controller.state.brake = this.controller.state.steer = 0;
-        const x = this.world.origin.toRenderX(this.spawnWX), z = this.world.origin.toRenderZ(this.spawnWZ);
-        this.resetVehicle(x, z, 0);
+        let wx = this.spawnWX, wz = this.spawnWZ, yaw = 0;
+        if (saved) {
+            Object.assign(this.stats, structuredClone(saved.stats), { inventory: Object.assign(inv, saved.stats.inventory) });
+            this.weapons.restore(saved.weapons);
+            this.dayNight.time = saved.timeOfDay;
+            this.pickups.restoreCollected(saved.collected);
+            this.killsAtDusk = saved.killsAtDusk;
+            this.freshRun = false; // no "Gather while it's light" banner on a continued run
+            ({ x: wx, z: wz, yaw } = saved.car);
+        }
+        this.resetVehicle(this.world.origin.toRenderX(wx), this.world.origin.toRenderZ(wz), yaw);
         this.setState(next);
     }
 
@@ -462,11 +499,12 @@ export class Game {
         const v = this.vehicle.physics;
         if (this.cheats.infiniteFuel) this.stats.fuel = 1;
         v.engineOn = this.stats.fuel > 0;
+        if (this.refuel) this.pourFuel(controls, dt);
         if (this.horde.length) applyHordeForces(this.vehicle.body, this.horde, this.stats.time, dt);
         this.vehicle.fixedUpdate(controls, dt);
         // Burn with the pedal that's actually driving (S drives in reverse).
         const pedal = v.drivetrain.gear < 0 ? controls.brake : controls.throttle;
-        if (burnFuel(this.stats, VehicleConfig.fuel, pedal, v.boosting, dt)) this.events.emit('fuelEmpty', {});
+        if (!this.refuel && burnFuel(this.stats, VehicleConfig.fuel, pedal, v.boosting, dt)) this.events.emit('fuelEmpty', {});
         this.physics.step();
         this.vehicle.postPhysics();
         this.detectImpacts(dt);
@@ -528,7 +566,7 @@ export class Game {
         const damage = this.cheats.invincible ? 0 : crashDamage(hit.crash, hit.landing, d);
         this.lastHit = { crash: hit.crash, landing: hit.landing, damage };
         if (damage > 0) {
-            const lost = applyDamage(this.stats, damage);
+            const lost = applyDamage(this.stats, damage * VehicleConfig.durability.damageTaken);
             if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
         }
     }
@@ -543,6 +581,7 @@ export class Game {
             car: this.vehicle.root.position, carYaw: this.vehicle.yaw, carVX: body.x, carVZ: body.z,
             viewYaw: Math.atan2(this.bearingDir.x, this.bearingDir.z),
             night: 1 - this.dayNight.state.daylight, runTime: this.stats.time,
+            ...difficulty(this.stats.nights),
             toWorldX: (x) => o.toWorldX(x), toWorldZ: (z) => o.toWorldZ(z),
         };
         const r = this.zombies.update(dt, this.zctx);
@@ -592,7 +631,7 @@ export class Game {
         }
         for (const e of r.explosions) this.detonate(e.x, e.y, e.z, 'crawler');
         if (r.damage > 0 && !this.cheats.invincible) {
-            const lost = applyDamage(this.stats, r.damage);
+            const lost = applyDamage(this.stats, r.damage * VehicleConfig.durability.damageTaken);
             // Claws tick every frame; flash the screen in visible steps, not 60 tiny ones.
             this.clawDamage += lost;
             if (this.clawDamage >= 0.02 || (r.kills.length && lost > 0)) {
@@ -624,7 +663,7 @@ export class Game {
         if (kind === 'crawler' && d < ex.radius) {
             const k = 1 - d / ex.radius;
             if (!this.cheats.invincible) {
-                const lost = applyDamage(this.stats, ex.crawlerDamage * k);
+                const lost = applyDamage(this.stats, ex.crawlerDamage * k * VehicleConfig.durability.damageTaken);
                 if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
             }
             // Shove: away from the blast and a little up, at a point offset towards the blast (it rocks the truck).
@@ -755,7 +794,7 @@ export class Game {
     private applyItem(t: Carried): number {
         const p = GameplayConfig.pickups;
         if (t === 'fuel') {
-            const added = refill(this.stats.fuel, p.fuelAmount);
+            const added = refill(this.stats.fuel, this.canAmount());
             this.stats.fuel += added;
             this.emptyTime = this.stalledTime = 0;
             return added;
@@ -776,8 +815,41 @@ export class Game {
             this.hud.toast(t === 'fuel' ? 'Tank is already full' : 'Truck is already fully repaired');
             return;
         }
+        if (t === 'fuel') {
+            if (this.refuel) { if (!auto) this.hud.toast('Already refuelling'); return; }
+            inv.fuel--;
+            const secs = GameplayConfig.pickups.refuelSeconds;
+            this.refuel = { left: secs, rate: this.canAmount() / secs, added: 0, auto };
+            this.hud.toast(auto ? 'Out of fuel — pouring in a spare can' : 'Refuelling — the truck can\'t move', 2.2, 'fuel');
+            return;
+        }
         inv[t]--;
         this.events.emit('used', { type: t, amount: this.applyItem(t), auto });
+    }
+
+    /** What one can puts in the tank (fraction). Same litres whatever the tank size, so a bigger tank takes more cans. */
+    private canAmount(): number {
+        return GameplayConfig.pickups.fuelAmount * baseValue('vehicle.fuel.capacity') / VehicleConfig.fuel.capacity;
+    }
+
+    /** One physics step of refuelling: fuel goes in, the truck is held still. */
+    private pourFuel(controls: ControlState, dt: number): void {
+        const r = this.refuel!;
+        const v = this.vehicle.physics;
+        // Engine off, and brake whichever way it's rolling (with the engine off neither pedal drives).
+        v.engineOn = false;
+        controls.throttle = v.speed < -0.5 ? 1 : 0;
+        controls.brake = v.speed > 0.5 ? 1 : 0;
+        controls.boost = false;
+        controls.handbrake = false;
+        const add = refill(this.stats.fuel, r.rate * dt);
+        this.stats.fuel += add;
+        r.added += add;
+        r.left -= dt;
+        if (r.left > 0) return;
+        this.refuel = null;
+        this.emptyTime = this.stalledTime = 0;
+        this.events.emit('used', { type: 'fuel', amount: r.added, auto: r.auto });
     }
 
     /** Per frame while playing: pickups, warnings and the ways a run ends. */
@@ -788,7 +860,8 @@ export class Game {
         const full = (t: Carried) => this.meter(t) >= cfg.pickups.storeAbove;
         const accept = (t: PickupType) => t === 'gun' ? this.weapons.canTakeGun
             : t === 'grenade' ? this.weapons.canTakeGrenade
-                : !full(t) || inv[t] < cfg.pickups.maxCarried;
+                : t === 'fuel' ? inv.fuel < cfg.pickups.maxCarried // cans are poured by hand (it takes time)
+                    : !full(t) || inv[t] < cfg.pickups.maxCarried;
         for (const p of this.pickups.update(dt, this.vehicle.root.position, true, accept)) {
             if (p.type === 'coin') {
                 this.stats.coins += p.value;
@@ -797,7 +870,7 @@ export class Game {
             }
             if (p.type === 'gun') { this.events.emit('pickup', { type: 'gun', id: p.id, amount: this.weapons.addGun(), stored: false }); continue; }
             if (p.type === 'grenade') { this.events.emit('pickup', { type: 'grenade', id: p.id, amount: this.weapons.addGrenades(1), stored: false }); continue; }
-            if (full(p.type)) {
+            if (p.type === 'fuel' || full(p.type)) {
                 inv[p.type]++;
                 this.events.emit('pickup', { type: p.type, id: p.id, amount: 0, stored: true });
             } else {
@@ -834,7 +907,7 @@ export class Game {
 
         // How a run ends.
         if (this.stats.health <= 0) { this.endRun('Your truck is wrecked'); return; }
-        if (fuel <= 0) {
+        if (fuel <= 0 && !this.refuel) {
             this.emptyTime += dt;
             this.stalledTime = Math.abs(this.vehicle.physics.speed) < 0.8 ? this.stalledTime + dt : 0;
             if (this.stalledTime > cfg.run.stalledSeconds || this.emptyTime > cfg.run.maxCoastSeconds) {
@@ -986,6 +1059,7 @@ export class Game {
 
         const gear = v.drivetrain.gear < 0 ? 'R' : Math.abs(v.speed) < 0.3 && this.controller.state.throttle < 0.05 ? 'N' : String(v.drivetrain.gear);
         this.touch?.setWeapons(this.weapons.hasGun ? this.weapons.ammo : 0, this.weapons.grenades);
+        this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
         if (this.hud.el.hidden === false) {
             this.camera.getWorldDirection(this.bearingDir);
             this.hud.update({
@@ -1005,7 +1079,8 @@ export class Game {
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
                 reticle: playing ? this.reticle : null,
                 manualAim: this.settings.aimMode === 'manual' && !this.touch,
-                prompts: this.lowPrompts(),
+                prompts: this.refuel ? [] : this.lowPrompts(),
+                refuel: this.refuel ? 1 - this.refuel.left / GameplayConfig.pickups.refuelSeconds : null,
                 fuelCans: this.stats.inventory.fuel,
                 repairKits: this.stats.inventory.repair,
                 fuelKey: keyLabel(this.input.bindings.useFuel[0]),

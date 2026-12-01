@@ -88,6 +88,9 @@ export interface ZombieContext {
     night: number;
     /** Seconds into the run (the horde grows). */
     runTime: number;
+    /** Difficulty (see gameplay/Difficulty.ts): zombie speed multiplier, and extra zombies by day. */
+    pace?: number;
+    dayExtra?: number;
     /** Render ↔ world for terrain queries. */
     toWorldX: (x: number) => number;
     toWorldZ: (z: number) => number;
@@ -324,7 +327,8 @@ export class ZombieManager {
         const c = this.cfg;
         // The horde grows the longer you survive — at night. By day it stays a few stragglers.
         const grown = Math.min(c.nightMax, c.nightCount + c.growthPerMinute * ctx.runTime / 60);
-        const target = Math.min(c.max, Math.round(c.dayCount + (grown - c.dayCount) * ctx.night));
+        const day = c.dayCount + (ctx.dayExtra ?? 0);
+        const target = Math.min(c.max, Math.round(day + (grown - day) * ctx.night));
         this.spawnTimer -= dt;
         if (this.spawnTimer > 0) return;
         this.spawnTimer = c.spawnInterval / (1 + ctx.night); // twice as fast at night
@@ -400,7 +404,7 @@ export class ZombieManager {
             const lead = closing > 1 ? 0 : Math.min(1.2, dist / 12);
             const tx = ctx.car.x + ctx.carVX * lead, tz = ctx.car.z + ctx.carVZ * lead;
             targetYaw = Math.atan2(tx - z.x, tz - z.z);
-            targetSpeed = (t.chaseSpeedDay + (t.chaseSpeedNight - t.chaseSpeedDay) * night) * z.speedMul;
+            targetSpeed = (t.chaseSpeedDay + (t.chaseSpeedNight - t.chaseSpeedDay) * night) * z.speedMul * (ctx.pace ?? 1);
             this.setClip(z, targetSpeed < 3.2 ? 'walk' : 'run'); // stumbling after you, or sprinting
         } else if (z.state === 'attack') {
             targetYaw = Math.atan2(ctx.car.x - z.x, ctx.car.z - z.z);

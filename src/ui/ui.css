@@ -23,7 +23,7 @@ canvas { display: block; }
 .layer[hidden] { display: none; }
 .layer.dim { background: rgba(6, 8, 7, 0.55); backdrop-filter: blur(3px); }
 /* Overlays opened from a menu (settings, credits, guide) always sit above it, whatever order they were created in. */
-.layer.settings, .layer.credits, .layer.guide { z-index: 30; }
+.layer.settings, .layer.credits, .layer.guide, .layer.garage { z-index: 30; }
 
 /* ---------- panels & buttons ---------- */
 .panel {
@@ -307,6 +307,23 @@ kbd {
 .tc-grenade { width: calc(var(--u) * 0.88); height: calc(var(--u) * 0.88); }
 .tc-fire { width: calc(var(--u) * 1.05); height: calc(var(--u) * 1.05); border-color: rgba(255, 140, 110, 0.45); }
 .tc-fire.down { border-color: #f07a6e; background: linear-gradient(180deg, rgba(224, 71, 58, 0.8), rgba(180, 50, 40, 0.8)); }
+.tc-items { left: var(--edge-l); bottom: calc(var(--edge-b) + var(--u) * 2.55 + var(--gap) * 2); grid-auto-flow: column; }
+.tc-item { position: relative; width: calc(var(--u) * 0.86); height: calc(var(--u) * 0.86); }
+.tc-refuel .icon { color: #f0c040; }
+.tc-repair .icon { color: #8fd16a; }
+.tc-item.empty { opacity: 0.45; }
+.tc-item.busy { border-color: #f0c040; animation: prompt-pulse 1.1s ease-in-out infinite; }
+.tc-count { position: absolute; right: -4px; top: -4px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px;
+    font: 700 11px/18px var(--ui-font); text-align: center; color: #111; background: #ffd27a; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
+.tc-item.empty .tc-count { background: rgba(255, 255, 255, 0.5); }
+/* Refuelling bar: centre of the screen, above the speedo. */
+.hud .refuel { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); width: min(340px, 60vw); text-align: center;
+    background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(240, 192, 64, 0.5); border-radius: 10px; padding: 8px 12px; }
+.hud .refuel[hidden] { display: none; }
+.hud .refuel-label { font: 700 14px var(--ui-font); margin-bottom: 6px; }
+.hud .refuel-label .icon { color: #f0c040; margin-right: 6px; }
+.hud .refuel-track { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+.hud .refuel-track .fill { height: 100%; width: 0; background: #f0c040; transition: width 0.1s linear; }
 /* "Turn your phone sideways": over everything (menus too) on upright phones. Tablets are fine in portrait. */
 .rotate-cover { display: none; }
 @media (orientation: portrait) and (max-width: 600px), (orientation: portrait) and (max-height: 600px) {
@@ -363,6 +380,59 @@ kbd {
     .touch .hud .meter { grid-template-columns: 18px 80px auto; }
     .touch .hud .compass { width: 140px; }
 }
+
+/* ---------- garage (M8) ---------- */
+.garage .garage-panel { width: min(1000px, calc(100vw - 32px)); max-width: none; display: flex; flex-direction: column; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: hidden; }
+.garage-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.garage-head h2 { margin: 0; }
+.bank { display: flex; align-items: center; gap: 8px; font: 800 22px var(--ui-font); background: rgba(255, 200, 61, 0.1);
+    border: 1px solid rgba(255, 200, 61, 0.35); border-radius: 999px; padding: 6px 14px; font-variant-numeric: tabular-nums; }
+.bank .icon, .bank-chip .icon, .cost .icon, .earned .icon { color: #ffc83d; }
+.garage-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 900px) and (min-height: 521px) { .garage-cards { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
+.upgrade-card { display: flex; flex-direction: column; gap: 6px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--ui-line);
+    border-radius: 11px; padding: 12px; }
+.upgrade-card.maxed { border-color: rgba(127, 194, 90, 0.45); }
+.upgrade-top { display: flex; align-items: center; gap: 10px; }
+.upgrade-icon { width: 40px; height: 40px; border-radius: 9px; background: rgba(0, 0, 0, 0.35); display: grid; place-items: center; color: var(--ui-accent-hi); flex: none; }
+.upgrade-icon .icon { width: 26px; height: 26px; }
+.upgrade-name { font: 700 16px var(--ui-font); }
+.pips { display: flex; gap: 4px; margin-top: 5px; }
+.pip { width: 16px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); }
+.pip.on { background: var(--ui-accent); }
+.upgrade-card.maxed .pip.on { background: var(--ui-good); }
+.upgrade-blurb { margin: 0; font-size: 13px; color: var(--ui-dim); line-height: 1.35; flex: 1; }
+.upgrade-effect { margin: 0; font-size: 12px; color: #ffd27a; }
+.upgrade-buy { margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 10px; font-size: 14px; }
+.upgrade-buy:not([disabled]) { background: var(--ui-accent); border-color: var(--ui-accent-hi); color: #fff; }
+.upgrade-buy:not([disabled]):hover { background: var(--ui-accent-hi); }
+.upgrade-buy[disabled] { opacity: 0.55; cursor: default; }
+.upgrade-buy.maxed { opacity: 1; color: var(--ui-good); }
+.cost { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.cost .icon { margin: 0 !important; }
+.garage-sub { display: flex; align-items: center; gap: 8px; font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-dim); margin: 18px 0 8px; }
+.garage-sub .icon { color: #ffd27a; }
+.garage-records { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; text-align: center; }
+.garage-records .stat b { font-size: 17px; }
+.garage-records .stat span { font-size: 10px; }
+.garage-btn { display: flex; align-items: center; justify-content: center; }
+.bank-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; font: 700 13px var(--ui-font); padding: 3px 8px;
+    border-radius: 999px; background: rgba(255, 200, 61, 0.14); color: #ffe39a; font-variant-numeric: tabular-nums; }
+.bank-chip .icon { margin: 0 !important; width: 14px; height: 14px; }
+/* Game over: coins banked, and personal bests broken. */
+.game-over .earned { display: flex; align-items: center; justify-content: center; gap: 6px; font: 600 15px var(--ui-font); color: #ffe39a; margin: -8px 0 16px; }
+.stat.record { border: 1px solid rgba(255, 200, 61, 0.6); background: rgba(255, 200, 61, 0.1); }
+.stat em { display: block; font: 700 10px var(--ui-font); font-style: normal; text-transform: uppercase; letter-spacing: 0.06em; color: #ffc83d; margin-top: 3px; }
+@media (max-width: 640px) { .garage-records { grid-template-columns: repeat(3, 1fr); } }
+
+/* ---------- saved game ---------- */
+.continue-btn { display: flex; align-items: center; justify-content: center; gap: 2px; margin-bottom: 8px; }
+.continue-btn[hidden] { display: none; }
+.continue-text { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; }
+.continue-info { font: 500 12px var(--ui-font); opacity: 0.9; }
+.btn.confirm { background: rgba(224, 71, 58, 0.25) !important; border-color: var(--ui-bad) !important; color: #ffd0c8 !important; font-size: 14px; }
+.btn.saved { border-color: var(--ui-good); color: #c8f0b0; }
+.save-status { margin: 14px 0 0; font-size: 13px; color: var(--ui-dim); }
 
 /* ---------- responsive menus (phones) ---------- */
 /* Main menu head/body: stacked by default. */
@@ -432,10 +502,35 @@ kbd {
     /* Pause and game over: buttons in a 2 × 2 grid, stats in one row. */
     .pause .panel, .game-over .panel { width: min(520px, calc(100vw - 24px)); }
     .pause .stack { display: grid; grid-template-columns: 1fr 1fr; }
+    .pause .stack > :first-child { grid-column: 1 / -1; } /* Resume across the top, then 2 × 2 */
+    .save-status { margin-top: 8px; font-size: 12px; }
+    .main-menu .continue-btn { margin-bottom: 6px; padding: 9px 16px; }
     .pause-side { display: none; } /* no room beside the buttons; the controls card is on the main menu and in the guide */
-    .game-over .stats { grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+    .game-over .stats { grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; }
     .game-over .stat { padding: 7px; }
     .game-over .stat b { font-size: 18px; }
     .game-over .stack { display: grid; grid-template-columns: 1fr 1fr; }
     .credits .panel { width: min(720px, calc(100vw - 24px)); }
+
+    /* Garage: five slim cards in a row, records in one row. */
+    .garage .garage-panel { width: min(820px, calc(100vw - 24px)); }
+    .garage-head { margin-bottom: 8px; }
+    .bank { font-size: 17px; padding: 4px 12px; }
+    .garage-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+    .upgrade-card { padding: 8px; gap: 4px; }
+    .upgrade-top { flex-direction: column; align-items: flex-start; gap: 4px; }
+    .upgrade-icon { width: 30px; height: 30px; }
+    .upgrade-icon .icon { width: 20px; height: 20px; }
+    .upgrade-name { font-size: 13px; }
+    .pip { width: 10px; }
+    .upgrade-blurb { font-size: 11px; }
+    .upgrade-effect { font-size: 10.5px; }
+    .upgrade-buy { padding: 6px 4px; font-size: 12px; gap: 4px; }
+    .upgrade-buy .buy-word { display: none; } /* just the price: "Upgrade" doesn't fit */
+    .garage-sub { margin: 10px 0 6px; font-size: 12px; }
+    .garage-records { grid-template-columns: repeat(6, 1fr); gap: 6px; }
+    .garage-records .stat { padding: 5px; }
+    .garage-records .stat b { font-size: 14px; }
+    .game-over .earned { margin: -4px 0 10px; font-size: 13px; }
+    .game-over .stack { grid-template-columns: 1fr 1fr 1fr; }
 }

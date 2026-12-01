@@ -46,7 +46,7 @@ describe('pickup placement', () => {
         expect(far).toBeLessThan(near);
     });
 
-    it('puts at most one pickup in a cell, fuel and repair kits about equally often, weapons less', () => {
+    it('puts at most one pickup in a cell, fuel and repair kits about equally often, weapons a third', () => {
         const gen = new TerrainGenerator('alpha');
         const n: Record<string, number> = { fuel: 0, repair: 0, gun: 0, grenade: 0 };
         for (let cz = -20; cz < 20; cz++) for (let cx = -20; cx < 20; cx++) {
@@ -55,7 +55,10 @@ describe('pickup placement', () => {
             for (const p of ps) n[p.type]++;
         }
         expect(Math.abs(n.fuel - n.repair)).toBeLessThan(0.3 * (n.fuel + n.repair) / 2);
-        expect(n.gun + n.grenade).toBeLessThan(n.fuel);
+        const all = n.fuel + n.repair + n.gun + n.grenade;
+        expect((n.gun + n.grenade) / all).toBeGreaterThan(0.25);
+        expect((n.gun + n.grenade) / all).toBeLessThan(0.45);
+        expect(n.grenade).toBeLessThan(n.gun);
     });
 });
 

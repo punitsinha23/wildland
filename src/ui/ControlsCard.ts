@@ -15,7 +15,7 @@ export function controlsCard(b: Bindings): HTMLElement {
                 info('Shoot / grenade', 'Above the steering, once you have them'),
                 info('Camera', 'Camera button (chase, far, hood, first person)'),
                 info('Flip / reset', '“Flip upright” button when stuck'),
-                info('Use fuel / repair', 'Tap the × badges by the meters'),
+                info('Refuel / repair', 'Buttons above the pedals (refuelling takes ~5 s, parked)'),
                 info('Look around', 'Drag the screen'),
                 info('Pause', 'Top-right button in the HUD'),
             ),

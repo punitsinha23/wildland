@@ -167,6 +167,13 @@ export class Weapons {
         this.tracerLife.fill(0);
     }
 
+    /** Loading a saved game: the gun, rounds and grenades it had. */
+    restore(w: { hasGun: boolean; ammo: number; grenades: number }): void {
+        this.hasGun = w.hasGun;
+        this.ammo = w.ammo;
+        this.grenades = w.grenades;
+    }
+
     private drawTracers(): void {
         // Spent tracers collapse to a point (invisible) instead of resizing the buffer.
         for (let i = 0; i < TRACERS; i++) {

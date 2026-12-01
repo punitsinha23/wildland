@@ -41,6 +41,8 @@ export interface HudState {
     manualAim: boolean;
     /** Urgent "do this now" lines (low fuel / health), shown until the problem is gone. `key` is drawn as a key cap. */
     prompts: HudPrompt[];
+    /** Pouring a fuel can: progress 0..1, or null when not refuelling. */
+    refuel: number | null;
 }
 
 /** `use`: tapping the prompt uses that item (touch screens, where there's no key to press). */
@@ -97,6 +99,10 @@ export class HUD {
     private crosshair = h('div', { class: 'crosshair' });
     private prompts = h('div', { class: 'prompts' });
     private hurtLevel = 0;
+    private refuelFill = h('div', { class: 'fill' });
+    private refuelBar = h('div', { class: 'refuel', role: 'status' },
+        h('div', { class: 'refuel-label' }, icon('fuel'), 'Refuelling — the truck can\'t move'),
+        h('div', { class: 'refuel-track' }, this.refuelFill));
     private last: Record<string, string | number> = {};
     private sinceText = 1;
     private toastTimer = 0;
@@ -108,6 +114,7 @@ export class HUD {
         this.fuelMeter.title = 'Fuel';
         this.healthMeter.title = 'Vehicle health';
         this.compass.append(this.strip);
+        this.refuelBar.hidden = true;
         this.buildCompass();
 
         this.el = h('div', { class: 'hud' },
@@ -120,6 +127,7 @@ export class HUD {
             this.toastEl,
             this.bannerEl,
             this.prompts,
+            this.refuelBar,
             h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter, h('div', { class: 'weapons' }, this.ammo, this.grenades)),
             this.reticle,
             this.crosshair,
@@ -206,6 +214,10 @@ export class HUD {
         this.set('goal', s.goal ?? '', (v) => {
             this.goal.hidden = !v;
             this.goal.replaceChildren(h('span', { class: 'goal-label' }, 'Goal'), String(v));
+        });
+        this.set('refuel', s.refuel === null ? -1 : Math.round(s.refuel * 50), (v) => {
+            this.refuelBar.hidden = v === -1;
+            this.refuelFill.style.width = `${Math.max(0, v as number) * 2}%`;
         });
         this.set('prompts', s.prompts.map((p) => `${p.icon}|${p.before}|${p.key}|${p.after}|${p.use}`).join('/'), () => {
             this.prompts.hidden = s.prompts.length === 0;

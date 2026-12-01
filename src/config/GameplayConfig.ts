@@ -11,9 +11,9 @@ export const GameplayConfig = {
         itemChanceFar: 0.2,
         /**
          * Which item it is, as shares (they don't have to add up to 1). This sets the MIX:
-         * fuel and repair kits equally likely, weapons less so (~30% between them).
+         * fuel and repair kits equally likely (~33% each), weapons ~34% between them.
          */
-        itemShares: { fuel: 0.375, repair: 0.375, gun: 0.22, grenade: 0.1 },
+        itemShares: { fuel: 0.34, repair: 0.34, gun: 0.24, grenade: 0.11 },
         /** Distance (m from spawn) over which the chance drops from near to far. */
         scarcityStart: 400,
         scarcityEnd: 5000,
@@ -23,9 +23,14 @@ export const GameplayConfig = {
         trailPreference: 2,
         /** Never on slopes steeper than this (degrees): you'd never reach them. */
         maxSlope: 24,
-        /** Fraction of the tank one can refills / of health one kit repairs. */
+        /** Fraction of the (stock) tank one can refills / of health one kit repairs. */
         fuelAmount: 0.35,
         repairAmount: 0.4,
+        /**
+         * Pouring a can takes this long (s), and the truck can't move meanwhile: refuel
+         * somewhere safe. Fuel cans you drive over always go into the inventory for that reason.
+         */
+        refuelSeconds: 5.5,
         /** Pickups you can't use right now (tank/health already ≥ this) go to the inventory… */
         storeAbove: 0.95,
         /** …up to this many of each. Inventory full and meter full → the pickup stays where it is. */
@@ -91,20 +96,20 @@ export const GameplayConfig = {
          */
         bodyFriction: 0.5,
         /** Zombies next to a slow truck claw at it: health per second for each attacker. */
-        attackDamagePerSecond: 0.006,
+        attackDamagePerSecond: 0.009,
         /** Zombies grab on while the truck is slower than this (m/s, ~22 km/h)… */
         attackMaxCarSpeed: 6,
         /** …and are shaken off above this (~32 km/h). */
         shakeOffSpeed: 9,
         attackRange: 1.1,
         /**
-         * Drops are rare: about 1 kill in 10 leaves a pile of coins, 1 in 20 a weapon (a rifle or
-         * a grenade, half and half), 1 in 25 a fuel can. They lie where the zombie fell.
+         * Drops are rare: about 1 kill in 10 leaves a pile of coins, 1 in 17 a weapon (a rifle or
+         * a grenade, half and half), 1 in 33 a fuel can. They lie where the zombie fell.
          */
         coinDropChance: 0.1,
         coinsPerDrop: 10,
-        weaponDropChance: 0.05,
-        fuelDropChance: 0.04,
+        weaponDropChance: 0.06,
+        fuelDropChance: 0.03,
         /** Bullets it takes to kill a runner or walker (picked per zombie), and a crawler. */
         bulletsMin: 2,
         bulletsMax: 3,
@@ -184,7 +189,7 @@ export const GameplayConfig = {
         /** Zombies within this radius of any blast die (m). */
         radius: 7,
         /** A crawler blast right next to the truck costs this much health (less further away; grenades never). */
-        crawlerDamage: 0.06,
+        crawlerDamage: 0.08,
         /** …and shoves it (N·s at the centre). */
         crawlerShove: 9000,
     },
@@ -205,6 +210,20 @@ export const GameplayConfig = {
         /** A zombie in the way resists being pushed (driving slowly into a crowd). */
         block: 1800,
         blockHeight: 0.1,
+    },
+    /**
+     * The longer you last, the harder it gets (M8). Each night survived makes zombies faster
+     * and brings more of them out by day. (The night horde also grows by the minute, see
+     * zombies.growthPerMinute, and fuel gets scarcer with distance, see pickups.scarcity*.)
+     */
+    difficulty: {
+        /** Zombie speed +5% per night survived… */
+        pacePerNight: 0.05,
+        /** …up to +25%. */
+        maxPace: 1.25,
+        /** Extra daytime zombies per night survived, up to `maxDayExtra`. */
+        dayZombiesPerNight: 2,
+        maxDayExtra: 6,
     },
     run: {
         /** Fuel fraction below which the HUD warns and the compass points to the nearest can. */

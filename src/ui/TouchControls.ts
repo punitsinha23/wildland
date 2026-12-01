@@ -3,7 +3,7 @@ import { icon } from '@/ui/Icons';
 import type { Action, InputManager } from '@/input/InputManager';
 
 /** A thumb zone; a finger can slide between the buttons of one zone without lifting. */
-type Zone = 'drive' | 'steer' | 'actions';
+type Zone = 'drive' | 'steer' | 'actions' | 'items';
 
 interface Btn { el: HTMLButtonElement; action: Action; zone: Zone }
 
@@ -12,6 +12,7 @@ interface Btn { el: HTMLButtonElement; action: Action; zone: Zone }
  *
  *   left thumb:  accelerate / brake-reverse (with boost and handbrake beside them)
  *   right thumb: steer left / right, with shoot / grenade / camera just above
+ *   above the pedals: refuel (pour a carried can) and repair (use a carried kit), with counts
  *
  * Every button holds its action in the InputManager exactly like its key would, so the
  * game doesn't know (or care) whether a key or a thumb is driving. In the drive and steer
@@ -31,6 +32,10 @@ export class TouchControls {
     private fingers = new Map<number, Btn>();
     private fire: Btn;
     private grenade: Btn;
+    private fuelCount = h('span', { class: 'tc-count' });
+    private repairCount = h('span', { class: 'tc-count' });
+    private refuelBtn: Btn;
+    private repairBtn: Btn;
 
     constructor(input: InputManager) {
         this.input = input;
@@ -45,8 +50,13 @@ export class TouchControls {
         const camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
         this.grenade = this.button('grenade', 'actions', 'tc-grenade', icon('grenade'), 'Throw grenade');
         this.fire = this.button('fire', 'actions', 'tc-fire', icon('ammo'), 'Shoot');
+        this.refuelBtn = this.button('useFuel', 'items', 'tc-item tc-refuel', icon('fuel'), 'Refuel (pour a fuel can)');
+        this.repairBtn = this.button('useRepair', 'items', 'tc-item tc-repair', icon('health'), 'Repair (use a repair kit)');
+        this.refuelBtn.el.append(this.fuelCount);
+        this.repairBtn.el.append(this.repairCount);
 
         this.el = h('div', { class: 'touch-controls' },
+            this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
             this.zone('tc-actions', camera.el, this.grenade.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
@@ -69,6 +79,18 @@ export class TouchControls {
     setWeapons(ammo: number, grenades: number): void {
         this.show(this.fire, ammo > 0);
         this.show(this.grenade, grenades > 0);
+    }
+
+    /**
+     * Carried fuel cans / repair kits. The buttons always show (so you know they exist), dimmed
+     * at zero; `refuelling` lights the fuel button while a can is being poured.
+     */
+    setItems(fuelCans: number, repairKits: number, refuelling: boolean): void {
+        this.fuelCount.textContent = String(fuelCans);
+        this.repairCount.textContent = String(repairKits);
+        this.refuelBtn.el.classList.toggle('empty', fuelCans === 0 && !refuelling);
+        this.repairBtn.el.classList.toggle('empty', repairKits === 0);
+        this.refuelBtn.el.classList.toggle('busy', refuelling);
     }
 
     private show(b: Btn, on: boolean): void {

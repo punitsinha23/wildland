@@ -59,6 +59,24 @@ const PATHS = {
     // Phone on its side (the "turn your phone" cover).
     phone: `<rect x="2.5" y="6.5" width="19" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/>
             <circle cx="18.6" cy="12" r="1.1" fill="currentColor"/>`,
+    // Garage upgrades: armour plate, ram bumper, tyre.
+    shield: `<path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z" fill="currentColor"/>
+             <path d="M12 6.5v11" stroke="${SHADE}" stroke-width="1.6" stroke-linecap="round"/>`,
+    ram: `<rect x="2.5" y="9" width="19" height="6" rx="1.6" fill="currentColor"/>
+          <path d="M6 9V6.5M12 9V6.5M18 9V6.5M6 15v2.5M12 15v2.5M18 15v2.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>`,
+    tyre: `<circle cx="12" cy="12" r="9.5" fill="currentColor"/><circle cx="12" cy="12" r="4.6" fill="${SHADE}"/>
+           <circle cx="12" cy="12" r="2" fill="currentColor"/>
+           <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1" stroke="${SHADE}" stroke-width="1.4"/>`,
+    // Save game: a floppy disk.
+    save: `<path d="M4 3.5h12.5L20.5 7.5v13H4z" fill="currentColor"/><rect x="7" y="3.5" width="8" height="5" fill="${SHADE}"/>
+           <rect x="7" y="12.5" width="10" height="6" rx="1" fill="${SHADE}"/>`,
+    // Personal bests.
+    trophy: `<path d="M7 3.5h10v5.5a5 5 0 0 1-10 0z" fill="currentColor"/>
+             <path d="M7 5.5H4.2v1.6A3.4 3.4 0 0 0 7.6 10.5M17 5.5h2.8v1.6a3.4 3.4 0 0 1-3.4 3.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+             <path d="M12 14v3.5M8 20.5h8M9.5 17.5h5v3h-5z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>`,
+    // Garage: a roof over a door.
+    garage: `<path d="M2.5 10.5L12 4l9.5 6.5V21h-3.2v-8.5H5.7V21H2.5z" fill="currentColor"/>
+             <path d="M7.5 14.5h9M7.5 17.5h9" stroke="currentColor" stroke-width="1.7"/>`,
     // Camera / view mode.
     camera: `<path d="M3.5 7.5h4l1.6-2.2h5.8L16.5 7.5h4A1.5 1.5 0 0 1 22 9v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18V9a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/>
              <circle cx="12" cy="13.2" r="4" fill="${SHADE}"/><circle cx="12" cy="13.2" r="2.3" fill="currentColor"/>`,

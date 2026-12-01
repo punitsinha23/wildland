@@ -55,7 +55,7 @@ export class GuideScreen extends Layer {
         if (isTouchDevice()) {
             this.keys.replaceChildren(
                 'On-screen buttons: steer and pedal to drive, hold Shoot to fire, tap Grenade. ' +
-                'Tap the × badges to use fuel or repairs, drag the screen to look around, ' +
+                'Refuel and Repair are above the pedals (refuelling takes a few seconds, and the truck stops), drag the screen to look around, ' +
                 'and use the top-right button to pause.');
         } else {
             const k = (a: keyof Bindings) => keyLabel(bindings[a][0]);
