@@ -29,6 +29,10 @@ export interface AudioState {
 const ENGINE_URL = 'audio/engine.mp3';
 /** Background music: cheerful by day, a thriller track by night (crossfaded with the light). */
 const MUSIC = { day: 'audio/music/day.mp3', night: 'audio/music/night.mp3' };
+/** The day track is calm lo-fi: kept well under the nature sounds (night stays at full level). */
+const DAY_MUSIC_LEVEL = 0.5;
+/** Nature: birds by day, wind always (stronger at night and in rain). Long loops, streamed. */
+const AMBIENCE = { birds: 'audio/ambience/birds.mp3', wind: 'audio/ambience/wind.mp3' };
 const ZOMBIE_URL = 'audio/zombie-death.mp3';
 const GROAN_URL = 'audio/zombie-groan.mp3';
 /** The groan recording holds three separate groans (seconds): one is picked at random each time. */
@@ -82,6 +86,9 @@ export class AudioManager {
     /** Music volume setting; both tracks go through it. */
     private musicGain: GainNode;
     private tracks: Record<'day' | 'night', MusicTrack>;
+    /** Nature sounds, at the Effects volume; they play behind the menus too (the world is visible there). */
+    private ambienceGain: GainNode;
+    private ambience: Record<'birds' | 'wind', MusicTrack>;
     private skidGain: GainNode;
     private skidFilter: BiquadFilterNode;
     private windGain: GainNode;
@@ -143,18 +150,26 @@ export class AudioManager {
         this.musicGain = this.ctx.createGain();
         this.musicGain.gain.value = 0.5;
         this.musicGain.connect(this.master);
-        const track = (url: string, level: number): MusicTrack => {
+        const track = (url: string, level: number, out: AudioNode, preload: 'auto' | 'metadata', randomStart = false): MusicTrack => {
             const el = new Audio(import.meta.env.BASE_URL + url);
             el.loop = true;
-            el.preload = url === MUSIC.day ? 'auto' : 'metadata';
+            el.preload = preload;
             el.crossOrigin = 'anonymous';
+            // Nature loops start somewhere in the middle, so two sessions (or two loops) never line up.
+            if (randomStart) el.addEventListener('loadedmetadata', () => { el.currentTime = Math.random() * el.duration; }, { once: true });
             const gain = this.ctx.createGain();
             gain.gain.value = 0;
-            this.ctx.createMediaElementSource(el).connect(gain).connect(this.musicGain);
+            this.ctx.createMediaElementSource(el).connect(gain).connect(out);
             return { el, gain, level, silentSince: 0 };
         };
         // Levels start unknown (-1) so the first setMusicDaylight() fades the right track in.
-        this.tracks = { day: track(MUSIC.day, -1), night: track(MUSIC.night, -1) };
+        this.tracks = { day: track(MUSIC.day, -1, this.musicGain, 'auto'), night: track(MUSIC.night, -1, this.musicGain, 'metadata') };
+        this.ambienceGain = this.ctx.createGain();
+        this.ambienceGain.connect(this.master);
+        this.ambience = {
+            birds: track(AMBIENCE.birds, 0, this.ambienceGain, 'auto', true),
+            wind: track(AMBIENCE.wind, 0, this.ambienceGain, 'auto', true),
+        };
 
         // Engine: source → low-pass (opens with throttle) → gain → master.
         this.engineFilter = this.ctx.createBiquadFilter();
@@ -778,6 +793,7 @@ export class AudioManager {
         this.engineBus.gain.setTargetAtTime(engine, t, 0.05);
         this.fxBus.gain.setTargetAtTime(effects, t, 0.05);
         this.uiGain.gain.setTargetAtTime(effects, t, 0.05);
+        this.ambienceGain.gain.setTargetAtTime(effects, t, 0.1);
     }
 
     /** A menu button was pressed. */
@@ -815,7 +831,7 @@ export class AudioManager {
      * little), and the other way round at dawn. A track silent for a while is paused.
      */
     setMusicDaylight(daylight: number): void {
-        const day = smoothstep(daylight, 0.3, 0.65);
+        const day = smoothstep(daylight, 0.3, 0.65) * DAY_MUSIC_LEVEL;
         const night = 1 - smoothstep(daylight, 0.15, 0.5);
         this.setTrack(this.tracks.day, day);
         this.setTrack(this.tracks.night, night);
@@ -838,7 +854,19 @@ export class AudioManager {
     }
 
     private startMusic(): void {
-        for (const tr of Object.values(this.tracks)) if (tr.level > 0.01) this.playTrack(tr);
+        for (const tr of [...Object.values(this.tracks), ...Object.values(this.ambience)]) if (tr.level > 0.01) this.playTrack(tr);
+    }
+
+    /**
+     * Per frame: blend the nature sounds with the time of day and the weather, so they feel like
+     * one place. Birds sing by day (from dawn, quieting through dusk) and shelter when it rains;
+     * the wind is always there, softly, and picks up at night and in a storm.
+     */
+    setAmbience(daylight: number, rain: number): void {
+        const birds = 0.55 * smoothstep(daylight, 0.4, 0.75) * (1 - 0.85 * rain);
+        const wind = 0.22 + 0.12 * (1 - daylight) + 0.4 * rain;
+        this.setTrack(this.ambience.birds, birds);
+        this.setTrack(this.ambience.wind, wind);
     }
 
     private playTrack(tr: MusicTrack): void {

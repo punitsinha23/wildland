@@ -1078,6 +1078,7 @@ export class Game {
         this.weather.tint(this.dayNight.state);
         this.sky.setRain(this.weather.rain);
         this.audio?.setRain(this.weather.rain);
+        this.audio?.setAmbience(light, this.weather.rain);
         this.vehicle.physics.gripScale = this.weather.grip;
         this.rain.update(this.time.elapsedReal, this.camera.position, this.weather.rain, light);
         // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk.
