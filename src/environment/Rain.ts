@@ -4,6 +4,11 @@ import * as THREE from 'three';
  * Rain streaks: one draw call. Each drop is a short line whose position is computed in the
  * vertex shader: it falls with time and wraps around a box that follows the camera, so a few
  * thousand lines look like rain everywhere you go. Nothing is updated per drop on the CPU.
+ *
+ * What keeps it from looking fake: many faint drops rather than a few bright ones; each drop
+ * has its own speed, length and brightness; a streak fades from its head to its tail (motion
+ * blur, not a stick); and drops very close to the camera fade out, since a streak a metre
+ * from your eye would cover half the screen.
  */
 export class Rain {
     readonly mesh: THREE.LineSegments;
@@ -14,49 +19,59 @@ export class Rain {
         this.max = maxDrops;
         const pos = new Float32Array(maxDrops * 6);
         const end = new Float32Array(maxDrops * 2);
+        const rnd = new Float32Array(maxDrops * 2);
         for (let i = 0; i < maxDrops; i++) {
             const x = Math.random(), y = Math.random(), z = Math.random();
             pos.set([x, y, z, x, y, z], i * 6);
-            end[i * 2 + 1] = 1; // second vertex of each line is the streak's top
+            end[i * 2 + 1] = 1; // second vertex of each line is the streak's tail
+            const r = Math.random();
+            rnd[i * 2] = rnd[i * 2 + 1] = r; // per-drop variation (speed, length, brightness)
         }
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
         geo.setAttribute('aEnd', new THREE.BufferAttribute(end, 1));
+        geo.setAttribute('aRand', new THREE.BufferAttribute(rnd, 1));
         this.material = new THREE.ShaderMaterial({
             transparent: true,
             depthWrite: false,
             uniforms: {
                 uTime: { value: 0 },
                 uCenter: { value: new THREE.Vector3() },
-                uBox: { value: new THREE.Vector3(46, 26, 46) },
-                uFall: { value: 20 },
-                uWind: { value: new THREE.Vector2(2.5, 1.2) },
-                uLength: { value: 0.75 },
+                uBox: { value: new THREE.Vector3(40, 24, 40) },
+                uFall: { value: 17 },
+                uWind: { value: new THREE.Vector2(1.8, 0.9) },
+                uLength: { value: 0.42 },
                 uOpacity: { value: 0 },
                 uBright: { value: 1 },
             },
             vertexShader: /* glsl */ `
                 attribute float aEnd;
+                attribute float aRand;
                 uniform float uTime, uFall, uLength;
                 uniform vec3 uCenter, uBox;
                 uniform vec2 uWind;
-                varying float vFade;
+                varying float vAlpha;
                 void main() {
-                    vec3 vel = vec3(uWind.x, -uFall, uWind.y);
+                    float speed = 0.8 + 0.4 * aRand;                   // light and heavy drops
+                    vec3 vel = vec3(uWind.x, -uFall * speed, uWind.y);
                     // Falling, then wrapped into a box centred on the camera.
                     vec3 p = position * uBox + vel * uTime;
                     p = mod(p - uCenter + uBox * 0.5, uBox) - uBox * 0.5 + uCenter;
-                    // The top end trails back along the fall direction (a streak).
-                    p -= normalize(vel) * uLength * aEnd;
-                    vec3 d = p - uCenter;
-                    vFade = 1.0 - smoothstep(0.25, 0.5, length(d.xz) / uBox.x); // soft edge of the box
+                    // The tail trails back along the fall direction (longer for faster drops).
+                    p -= normalize(vel) * uLength * (0.6 + 0.8 * aRand) * aEnd;
+                    float dist = length(p - uCenter);
+                    // Close to the eye: fade out (no giant streaks). Far: thin out into the fog.
+                    float nearFade = smoothstep(1.5, 5.0, dist);
+                    float farFade = 1.0 - smoothstep(uBox.x * 0.3, uBox.x * 0.5, dist);
+                    // Bright head, transparent tail; some drops fainter than others.
+                    vAlpha = nearFade * farFade * (1.0 - aEnd) * (0.35 + 0.65 * fract(aRand * 7.31));
                     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
                 }`,
             fragmentShader: /* glsl */ `
                 uniform float uOpacity, uBright;
-                varying float vFade;
+                varying float vAlpha;
                 void main() {
-                    gl_FragColor = vec4(vec3(0.72, 0.78, 0.86) * uBright, uOpacity * vFade);
+                    gl_FragColor = vec4(vec3(0.75, 0.8, 0.88) * uBright, uOpacity * vAlpha);
                 }`,
         });
         this.mesh = new THREE.LineSegments(geo, this.material);
@@ -72,8 +87,8 @@ export class Rain {
         const u = this.material.uniforms;
         u.uTime.value = time % 1000; // keep the float small
         u.uCenter.value.copy(camera);
-        u.uOpacity.value = 0.25 + 0.3 * intensity;
+        u.uOpacity.value = 0.22 + 0.23 * intensity;
         u.uBright.value = 0.3 + 0.7 * daylight;
-        this.mesh.geometry.setDrawRange(0, Math.floor(this.max * intensity) * 2);
+        this.mesh.geometry.setDrawRange(0, Math.floor(this.max * (0.35 + 0.65 * intensity)) * 2);
     }
 }

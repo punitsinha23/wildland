@@ -99,7 +99,7 @@ export class Game {
     private refuel: { left: number; rate: number; added: number; auto: boolean } | null = null;
     /** Rain showers: the schedule and light tint (Weather) and the streaks (Rain). */
     private weather = new Weather();
-    private rain = new Rain(isTouchDevice() ? 2200 : 4500);
+    private rain = new Rain(isTouchDevice() ? 4000 : 8000); // many faint drops look like rain; a few bright ones look like sticks
     /** Draw calls and triangles of the last rendered frame, for the F3 readout. */
     private lastDraw = { calls: 0, triangles: 0 };
     /** Frame-rate sampling for auto graphics (autoQuality). */
