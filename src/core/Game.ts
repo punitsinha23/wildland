@@ -255,7 +255,7 @@ export class Game {
             this.camera.aspect = innerWidth / innerHeight;
             this.camera.updateProjectionMatrix();
             this.renderer.setSize(innerWidth, innerHeight);
-            this.post.setSize(innerWidth, innerHeight, this.settings.resolutionScale);
+            this.post.setSize(innerWidth, innerHeight, this.pixelRatio());
         });
     }
 
@@ -292,6 +292,17 @@ export class Game {
         return { progress: cs.chunks ? cs.meshes / cs.chunks : 0, done: busy === 0 && cs.meshes >= cs.chunks };
     }
 
+    /**
+     * Render pixels per CSS pixel. Phones pack 2–3 screen pixels into each CSS pixel, so drawing
+     * at 1× there looks blocky: use the screen's own density (capped at 2×, which is already
+     * sharp, to spare the GPU), times the player's resolution scale. Laptops and desktops stay
+     * at 1× (their screens are 1–1.5×, and the GPU budget is set for that).
+     */
+    private pixelRatio(): number {
+        const density = isTouchDevice() ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+        return density * this.settings.resolutionScale;
+    }
+
     /** Push the current settings into the renderer, world, lighting and camera. Cheap when graphics didn't change. */
     applySettings(): void {
         const s = this.settings;
@@ -304,11 +315,11 @@ export class Game {
             s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare]);
         if (key === this.graphicsKey) return;
         this.graphicsKey = key;
-        this.renderer.setPixelRatio(s.resolutionScale);
+        this.renderer.setPixelRatio(this.pixelRatio());
         this.renderer.setSize(innerWidth, innerHeight);
         this.post.enabled = s.postEffects;
         this.post.glare = s.glare;
-        this.post.setSize(innerWidth, innerHeight, s.resolutionScale);
+        this.post.setSize(innerWidth, innerHeight, this.pixelRatio());
         this.world.chunks.setViewRadius(s.viewRadius);
         this.sky.setViewDistance(s.viewRadius * WorldConfig.chunkSize);
         this.houses?.setRange(s.viewRadius * WorldConfig.chunkSize);
