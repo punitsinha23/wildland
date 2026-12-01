@@ -1,3 +1,4 @@
+import { isTouchDevice } from '@/input/InputManager';
 import { saves } from '@/core/SaveService';
 import { WorldConfig } from '@/config/WorldConfig';
 
@@ -80,7 +81,8 @@ export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings 
 
 /** Load saved settings on top of the defaults (so new fields get their default value). */
 export function loadSettings(): PlayerSettings {
-    return { ...defaultSettings(), ...(saves.load<Partial<PlayerSettings>>(KEY) ?? {}) };
+    // Phones start on the low preset (they can raise it in Settings).
+    return { ...defaultSettings(isTouchDevice() ? 'low' : 'medium'), ...(saves.load<Partial<PlayerSettings>>(KEY) ?? {}) };
 }
 
 export function saveSettings(s: PlayerSettings): void {

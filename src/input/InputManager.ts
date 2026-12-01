@@ -67,11 +67,19 @@ export function keyLabel(code: string | undefined): string {
     return named[code] ?? code.replace(/^Numpad/, 'Num ');
 }
 
-/** Tracks raw keyboard state. Knows nothing about cars. */
+/** A phone or tablet (touch is the main input, no hover): shows the on-screen controls. */
+export function isTouchDevice(): boolean {
+    return typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+}
+
+/** Tracks raw keyboard state (plus on-screen touch buttons). Knows nothing about cars. */
 export class InputManager {
     bindings: Bindings = resolveBindings({});
     private down = new Set<string>();
     private pressed = new Set<string>();
+    /** Actions held / just pressed through on-screen (touch) buttons. */
+    private virtualDown = new Set<Action>();
+    private virtualPressed = new Set<Action>();
     /** While set, the next key press goes here instead of to the game (key rebinding). */
     private capture: ((code: string) => void) | null = null;
 
@@ -97,21 +105,33 @@ export class InputManager {
     }
 
     isDown(action: Action): boolean {
-        return this.bindings[action].some((c) => this.down.has(c));
+        return this.virtualDown.has(action) || this.bindings[action].some((c) => this.down.has(c));
     }
 
-    /** True once per key press (edge-triggered). */
+    /** An on-screen button: hold (`down`) or release an action, exactly like its key. */
+    setVirtual(action: Action, down: boolean): void {
+        if (down && !this.virtualDown.has(action)) this.virtualPressed.add(action);
+        if (down) this.virtualDown.add(action);
+        else this.virtualDown.delete(action);
+    }
+
+    /** True once per key press or on-screen tap (edge-triggered). */
     consumePressed(action: Action): boolean {
         const codes = this.bindings[action];
-        const hit = codes.some((c) => this.pressed.has(c));
+        // Read both sources before clearing either: a key and a tap on the same frame
+        // must not leave a stale press behind for the next frame.
+        const key = codes.some((c) => this.pressed.has(c));
         codes.forEach((c) => this.pressed.delete(c));
-        return hit;
+        const tap = this.virtualPressed.delete(action);
+        return key || tap;
     }
 
     /** Forget held keys and unread presses (window lost focus: we'd never see their keyup). */
     clear(): void {
         this.down.clear();
         this.pressed.clear();
+        this.virtualDown.clear();
+        this.virtualPressed.clear();
     }
 
     /**
@@ -120,6 +140,7 @@ export class InputManager {
      */
     clearPresses(): void {
         this.pressed.clear();
+        this.virtualPressed.clear();
     }
 
     /** Send the next key press to `cb` (Esc included, so the caller can treat it as cancel). */

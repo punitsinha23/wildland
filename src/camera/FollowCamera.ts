@@ -252,24 +252,31 @@ export class FollowCamera {
 
     private bindMouse(el: HTMLElement): void {
         el.addEventListener('contextmenu', (e) => e.preventDefault()); // allow right-drag
+        // One pointer drives the drag (a second finger on the canvas is ignored). Deltas come
+        // from clientX/Y: touch pointers don't report movementX/Y on every browser.
+        let dragId = -1, lastX = 0, lastY = 0;
         el.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.button !== 2) return;
+            if (this.dragging) return;
             this.dragging = true;
+            dragId = e.pointerId; lastX = e.clientX; lastY = e.clientY;
             el.setPointerCapture(e.pointerId);
             el.style.cursor = 'grabbing';
         });
         el.addEventListener('pointermove', (e) => {
-            if (!this.dragging) return;
+            if (!this.dragging || e.pointerId !== dragId) return;
+            const dx = e.clientX - lastX, dy = e.clientY - lastY;
+            lastX = e.clientX; lastY = e.clientY;
             const s = this.settings;
             const k = s.mouseSensitivity * s.sensitivityScale;
-            this.orbitYaw -= e.movementX * k;
-            this.orbitPitch += e.movementY * k * (s.invertY ? -1 : 1);
+            this.orbitYaw -= dx * k;
+            this.orbitPitch += dy * k * (s.invertY ? -1 : 1);
             this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch, -0.4, 1.1);
             if (this._mode === 'hood') this.orbitYaw = THREE.MathUtils.clamp(wrapAngle(this.orbitYaw), -2.4, 2.4);
             this.idleTime = 0;
         });
         const end = (e: PointerEvent) => {
-            if (!this.dragging) return;
+            if (!this.dragging || e.pointerId !== dragId) return;
             this.dragging = false;
             this.idleTime = 0;
             if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
@@ -278,6 +285,7 @@ export class FollowCamera {
         };
         el.addEventListener('pointerup', end);
         el.addEventListener('pointercancel', end);
+        el.addEventListener('lostpointercapture', end); // capture lost without a pointerup: don't stay stuck dragging
         el.addEventListener('wheel', (e) => {
             e.preventDefault();
             if (this._mode === 'hood') return;

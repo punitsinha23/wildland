@@ -5,6 +5,7 @@ export class FlipPrompt {
     private visible = false;
 
     constructor(onFlip: () => void) {
+        this.el.className = 'flip-prompt';
         this.el.append(icon('flip'), 'Flip upright');
         this.el.insertAdjacentHTML('beforeend', '<kbd>R</kbd>');
         Object.assign(this.el.style, {

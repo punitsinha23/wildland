@@ -1,6 +1,6 @@
 import { h, Layer } from '@/ui/dom';
 import { icon, type IconName } from '@/ui/Icons';
-import { keyLabel, type Bindings } from '@/input/InputManager';
+import { isTouchDevice, keyLabel, type Bindings } from '@/input/InputManager';
 
 interface Kind { name: string; icon: IconName; danger: string; level: 'high' | 'low' | 'boom'; text: string }
 
@@ -51,11 +51,18 @@ export class GuideScreen extends Layer {
     /** `playing`: opened right before a game (button says "Start"); otherwise from the menu ("Back"). */
     open(bindings: Bindings, playing: boolean, onClose: () => void): void {
         this.onClose = onClose;
-        const k = (a: keyof Bindings) => keyLabel(bindings[a][0]);
-        this.keys.replaceChildren(
-            'Drive ', h('kbd', {}, k('forward')), h('kbd', {}, k('left')), h('kbd', {}, k('back')), h('kbd', {}, k('right')),
-            '  ·  shoot ', h('kbd', {}, k('fire')), '  ·  grenade ', h('kbd', {}, k('grenade')),
-            '  ·  boost ', h('kbd', {}, k('boost')), '  ·  pause ', h('kbd', {}, k('pause')));
+        if (isTouchDevice()) {
+            this.keys.replaceChildren(
+                'On-screen buttons: steer and pedal to drive, hold Shoot to fire, tap Grenade. ' +
+                'Tap the × badges to use fuel or repairs, drag the screen to look around, ' +
+                'and use the top-right button to pause.');
+        } else {
+            const k = (a: keyof Bindings) => keyLabel(bindings[a][0]);
+            this.keys.replaceChildren(
+                'Drive ', h('kbd', {}, k('forward')), h('kbd', {}, k('left')), h('kbd', {}, k('back')), h('kbd', {}, k('right')),
+                '  ·  shoot ', h('kbd', {}, k('fire')), '  ·  grenade ', h('kbd', {}, k('grenade')),
+                '  ·  boost ', h('kbd', {}, k('boost')), '  ·  pause ', h('kbd', {}, k('pause')));
+        }
         this.action.replaceChildren(...(playing ? [icon('play'), 'Start'] : ['Back']));
         this.show();
         this.action.focus();

@@ -266,3 +266,86 @@ kbd {
 .hud .banner-title .icon { margin-right: 12px; }
 .hud .banner-sub { font: 600 clamp(15px, 2vw, 20px) var(--ui-font); color: #ffd27a; margin-top: 6px; }
 @media (max-width: 700px) { .guide-kind { grid-template-columns: 56px 1fr; } .guide-portrait { width: 56px; height: 56px; } .guide-portrait .icon { width: 42px; height: 42px; } }
+
+/* ---------- touch controls (phones / tablets; body.touch) ---------- */
+.touch canvas { touch-action: none; }
+.touch-controls { position: fixed; inset: 0; z-index: 9; pointer-events: none; user-select: none; -webkit-user-select: none;
+    --u: clamp(52px, 13vmin, 78px); --gap: 10px;
+    --edge-l: max(18px, env(safe-area-inset-left)); --edge-r: max(18px, env(safe-area-inset-right));
+    --edge-b: max(16px, env(safe-area-inset-bottom)); }
+.touch-controls[hidden] { display: none; }
+.tc-zone { position: absolute; display: grid; gap: var(--gap); }
+
+/* Left thumb: gas over brake; boost and handbrake on the inner side, level with each pedal. */
+.tc-drive { left: var(--edge-l); bottom: var(--edge-b);
+    grid-template-columns: calc(var(--u) * 1.15) calc(var(--u) * 0.78);
+    grid-template-rows: calc(var(--u) * 1.5) calc(var(--u) * 1.05); align-items: center; justify-items: center; }
+/* Right thumb: left / right side by side, actions in a row right above them. */
+.tc-steer { right: var(--edge-r); bottom: var(--edge-b); grid-auto-flow: column; }
+.tc-actions { right: var(--edge-r); bottom: calc(var(--edge-b) + var(--u) * 1.15 + var(--gap) * 1.6);
+    grid-auto-flow: column; align-items: end; justify-items: center; }
+
+.tc-btn { pointer-events: auto; touch-action: none; -webkit-touch-callout: none; padding: 0; margin: 0; cursor: pointer;
+    width: var(--u); height: var(--u); border-radius: 50%; display: grid; place-items: center;
+    color: rgba(255, 255, 255, 0.92); background: linear-gradient(180deg, rgba(34, 38, 35, 0.5), rgba(10, 12, 11, 0.55));
+    border: 1.5px solid rgba(255, 255, 255, 0.2); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); transition: transform 0.05s, background 0.05s, border-color 0.05s; }
+.tc-btn[hidden] { display: none; }
+.tc-btn.down { transform: scale(0.95); color: #fff; border-color: var(--ui-accent-hi);
+    background: linear-gradient(180deg, rgba(240, 138, 69, 0.75), rgba(226, 112, 45, 0.75)); }
+.tc-btn .tc-arrow { width: 44%; height: 44%; }
+.tc-btn .icon { width: 46%; height: 46%; }
+
+/* Pedals and steering are rounded rectangles: big, easy targets. */
+.tc-gas, .tc-brake, .tc-left, .tc-right { border-radius: 20px; }
+.tc-gas { width: calc(var(--u) * 1.15); height: calc(var(--u) * 1.5); }
+.tc-brake { width: calc(var(--u) * 1.15); height: calc(var(--u) * 1.05); }
+.tc-left, .tc-right { width: calc(var(--u) * 1.3); height: calc(var(--u) * 1.15); }
+.tc-gas.down { border-color: #9be07a; background: linear-gradient(180deg, rgba(127, 194, 90, 0.75), rgba(95, 160, 65, 0.75)); }
+.tc-brake.down { border-color: #f07a6e; background: linear-gradient(180deg, rgba(224, 71, 58, 0.75), rgba(180, 50, 40, 0.75)); }
+.tc-boost, .tc-handbrake, .tc-camera { width: calc(var(--u) * 0.78); height: calc(var(--u) * 0.78); }
+.tc-grenade { width: calc(var(--u) * 0.88); height: calc(var(--u) * 0.88); }
+.tc-fire { width: calc(var(--u) * 1.05); height: calc(var(--u) * 1.05); border-color: rgba(255, 140, 110, 0.45); }
+.tc-fire.down { border-color: #f07a6e; background: linear-gradient(180deg, rgba(224, 71, 58, 0.8), rgba(180, 50, 40, 0.8)); }
+.rotate-hint { display: none; }
+/* Only phones need the landscape nudge; tablets are comfortable in portrait. */
+@media (orientation: portrait) and (max-width: 600px), (orientation: portrait) and (max-height: 600px) {
+    .rotate-hint { display: flex; position: absolute; inset: 0; align-items: center; justify-content: center; pointer-events: auto;
+        background: rgba(6, 8, 7, 0.82); font: 700 20px var(--ui-font); text-align: center; padding: 24px; }
+    .rotate-hint .icon { display: block; width: 48px; height: 48px; margin: 0 auto 14px; color: var(--ui-accent-hi); }
+}
+
+/* Compact HUD around the controls: speed at the bottom centre, no keyboard hints. */
+.touch .hud .speedo { right: auto; left: 50%; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%); text-align: center; }
+.touch .hud .speed { font-size: 34px; }
+.touch .hud .gear { margin-top: 2px; font-size: 13px; padding: 3px 7px; }
+.touch .hud .boost { display: none; }
+.touch .hud .help, .touch .hud kbd, .touch .hud .weapon kbd { display: none; }
+.touch .hud .vitals { left: max(14px, env(safe-area-inset-left)); top: 10px; gap: 6px; }
+.touch .hud .meter { grid-template-columns: 18px 110px auto; font-size: 13px; }
+.touch .hud .meter > .icon { width: 18px; height: 18px; }
+/* Carried items are buttons on touch: use one at any time, not only when a prompt appears. */
+.touch .hud .meter .items.tappable { pointer-events: auto; }
+.hud .meter .item-use { pointer-events: auto; cursor: pointer; font: 700 13px var(--ui-font); color: var(--ui-text);
+    background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 6px; padding: 3px 7px; }
+.hud .meter .item-use:active { background: rgba(255, 255, 255, 0.25); }
+.touch .hud .weapons { margin-left: 0; }
+.touch .hud .compass { width: 200px; top: 8px; height: 26px; }
+.touch .hud .marker { top: 10px; }
+.touch .hud .marker-label { top: 38px; }
+.touch .hud .toast { top: 60px; font-size: 14px; max-width: 60vw; white-space: normal; text-align: center; }
+.touch .hud .tally { right: max(14px, env(safe-area-inset-right)); top: 8px; gap: 6px; }
+.touch .hud .coins, .touch .hud .kills, .touch .hud .distance, .touch .hud .nights { font-size: 14px; padding: 4px 9px; }
+.touch .hud .distance, .touch .hud .nights { display: block; }
+.touch .hud .pause-btn { width: 40px; height: 40px; }
+.touch .hud .goal { top: 50px; right: max(14px, env(safe-area-inset-right)); font-size: 12px; max-width: 200px; padding: 5px 9px; }
+.touch .hud .prompts { bottom: auto; top: 42%; }
+.hud .prompt.tappable { pointer-events: auto; cursor: pointer; border-width: 2px; }
+.touch .hud .prompt { font-size: 14px; padding: 6px 12px; }
+.touch .flip-prompt { bottom: auto !important; top: 62%; }
+.touch .flip-prompt kbd { display: none; }
+@media (max-width: 760px) {
+    .touch .hud .coins { display: none; }
+    .touch .hud .meter { grid-template-columns: 18px 80px auto; }
+    .touch .hud .compass { width: 140px; }
+}

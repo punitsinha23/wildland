@@ -11,9 +11,9 @@ export const GameplayConfig = {
         itemChanceFar: 0.2,
         /**
          * Which item it is, as shares (they don't have to add up to 1). This sets the MIX:
-         * fuel and repair kits equally likely, weapons less so (~25% between them).
+         * fuel and repair kits equally likely, weapons less so (~30% between them).
          */
-        itemShares: { fuel: 0.375, repair: 0.375, gun: 0.15, grenade: 0.1 },
+        itemShares: { fuel: 0.375, repair: 0.375, gun: 0.22, grenade: 0.1 },
         /** Distance (m from spawn) over which the chance drops from near to far. */
         scarcityStart: 400,
         scarcityEnd: 5000,
@@ -150,6 +150,8 @@ export const GameplayConfig = {
 
     /** The roof gun and grenades. */
     weapons: {
+        /** Every run starts with the rifle and this many rounds (0 = no gun until you find one). */
+        startAmmo: 60,
         /** Rounds per rifle pickup, and the most you can carry. */
         ammoPerPickup: 60,
         maxAmmo: 300,

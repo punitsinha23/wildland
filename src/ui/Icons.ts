@@ -46,6 +46,16 @@ const PATHS = {
                <path d="M15.5 9.5l5 5M20.5 9.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
     flip: `<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
            <path d="M4 3.8v4.8h4.8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    // Boost: speed lines and a forward chevron.
+    boost: `<path d="M3 8h7M3 12h5M3 16h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="M12.5 6l7 6-7 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    // Handbrake lever.
+    handbrake: `<path d="M7 21v-9a5 5 0 0 1 10 0v9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+                <circle cx="12" cy="6" r="2.6" fill="currentColor"/>
+                <path d="M5 21h14" stroke="${SHADE}" stroke-width="2.4" stroke-linecap="round"/>`,
+    // Camera / view mode.
+    camera: `<path d="M3.5 7.5h4l1.6-2.2h5.8L16.5 7.5h4A1.5 1.5 0 0 1 22 9v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18V9a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/>
+             <circle cx="12" cy="13.2" r="4" fill="${SHADE}"/><circle cx="12" cy="13.2" r="2.3" fill="currentColor"/>`,
     // Zombie silhouettes for the guide. Runner: mid-sprint, arms reaching forward.
     runner: `<circle cx="15.2" cy="4" r="2.2" fill="currentColor"/>
              <path d="M13.6 6.6l-3.4 5.6 2.6 2.4-1.4 6.4h2.2l1.8-6.6-1.6-2.6 1.8-2.6 2.2 2.2 3.4-.6-.4-1.8-2.4.2z" fill="currentColor"/>

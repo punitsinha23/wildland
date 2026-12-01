@@ -4,7 +4,7 @@ import { Debug } from '@/core/Debug';
 import { Sky } from '@/environment/Sky';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { World } from '@/world/World';
-import { keyLabel, type InputManager } from '@/input/InputManager';
+import { isTouchDevice, keyLabel, type InputManager } from '@/input/InputManager';
 import { VehicleController } from '@/vehicle/VehicleController';
 import { Vehicle } from '@/vehicle/Vehicle';
 import { FollowCamera } from '@/camera/FollowCamera';
@@ -13,6 +13,7 @@ import { WorldConfig } from '@/config/WorldConfig';
 import type { AudioManager } from '@/audio/AudioManager';
 import { FlipPrompt } from '@/ui/FlipPrompt';
 import { HUD, type HudPrompt } from '@/ui/HUD';
+import { TouchControls } from '@/ui/TouchControls';
 import { DayNight } from '@/environment/DayNight';
 import { Vegetation } from '@/world/Vegetation';
 import { Grass } from '@/world/Grass';
@@ -85,6 +86,8 @@ export class Game {
     private followCam: FollowCamera;
     private audio?: AudioManager;
     private flipPrompt = new FlipPrompt(() => this.resetVehicle());
+    /** On-screen buttons, on phones and tablets only. */
+    private touch: TouchControls | null = null;
     private settings: PlayerSettings;
     private dayNight: DayNight;
     private vegetation?: Vegetation;
@@ -163,6 +166,8 @@ export class Game {
         this.settings = o.settings;
         this.seed = o.seed;
         this.input = o.input;
+        if (isTouchDevice()) this.touch = new TouchControls(this.input);
+        this.hud.onUse = (item) => { if (this.state === 'playing') this.useItem(item); };
         this.audio = o.audio;
         this.renderer.setPixelRatio(1);
         this.renderer.setSize(innerWidth, innerHeight);
@@ -250,6 +255,7 @@ export class Game {
         this.time.discard();     // no physics catch-up for time spent in menus
         this.audio?.setGameSounds(playing);
         this.hud.setVisible(playing || s === 'paused' || s === 'gameOver');
+        this.touch?.setVisible(playing);
         // Hidden behind a loading screen, terrain can take big bites per frame; behind the menu
         // the world is visible, so medium bites keep the showcase camera smooth.
         this.world.chunks.loadBudgetMs = s === 'loading' ? 40 : s === 'menu' ? 6 : null;
@@ -356,19 +362,21 @@ export class Game {
     private listen(): void {
         const litres = (f: number) => Math.round(f * VehicleConfig.fuel.capacity);
         this.events.on('pickup', (e) => {
+            const touch = !!this.touch;
             if (e.type === 'gun' || e.type === 'grenade') {
                 this.audio?.pickup('repair');
                 const key = keyLabel(this.input.bindings[e.type === 'gun' ? 'fire' : 'grenade'][0]);
                 this.hud.toast(e.type === 'gun'
-                    ? `Rifle: +${e.amount} rounds — hold ${key} to shoot`
-                    : `Grenade (${this.weapons.grenades}) — press ${key} to throw`, 2.6, e.type === 'gun' ? 'ammo' : 'grenade');
+                    ? `Rifle: +${e.amount} rounds — ${touch ? 'hold the Shoot button' : `hold ${key} to shoot`}`
+                    : `Grenade (${this.weapons.grenades}) — ${touch ? 'tap the Grenade button' : `press ${key} to throw`}`,
+                2.6, e.type === 'gun' ? 'ammo' : 'grenade');
                 return;
             }
             this.audio?.pickup(e.type);
             const name = e.type === 'fuel' ? 'Fuel can' : 'Repair kit';
             const sym = e.type === 'fuel' ? 'fuel' : 'health';
             const key = keyLabel(this.input.bindings[e.type === 'fuel' ? 'useFuel' : 'useRepair'][0]);
-            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type as Carried]}) — press ${key} to use`, 2.4, sym);
+            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type as Carried]}) — ${touch ? 'tap the × badge to use one' : `press ${key} to use`}`, 2.4, sym);
             else if (e.type === 'fuel') this.hud.toast(`+${litres(e.amount)} L fuel`, 1.6, 'fuel');
             else this.hud.toast(`Repaired +${Math.round(e.amount * 100)}%`, 1.6, 'health');
         });
@@ -604,7 +612,8 @@ export class Game {
     private updateWeapons(dt: number): void {
         const w = GameplayConfig.weapons;
         const car = this.vehicle.root.position;
-        const manual = this.settings.aimMode === 'manual';
+        // On a touch screen both thumbs are driving: the gun always aims itself.
+        const manual = this.settings.aimMode === 'manual' && !this.touch;
         this.aimHandle = -1;
         let aim: THREE.Vector3 | null = null;
         // No rounds left: nothing to aim at (no reticle either).
@@ -696,15 +705,17 @@ export class Game {
         const below = GameplayConfig.pickups.usePromptBelow;
         const inv = this.stats.inventory;
         const out: HudPrompt[] = [];
+        // Touch: no keys, so the prompt itself is the button.
+        const touch = !!this.touch;
         if (this.stats.fuel < below) {
-            out.push(inv.fuel > 0
-                ? { icon: 'fuel', before: 'Fuel low — press', key: keyLabel(this.input.bindings.useFuel[0]), after: 'to refuel your tank' }
-                : { icon: 'fuel', before: 'Fuel low — find a fuel can' });
+            out.push(inv.fuel === 0 ? { icon: 'fuel', before: 'Fuel low — find a fuel can' }
+                : touch ? { icon: 'fuel', before: 'Fuel low — tap here to refuel your tank', use: 'fuel' }
+                    : { icon: 'fuel', before: 'Fuel low — press', key: keyLabel(this.input.bindings.useFuel[0]), after: 'to refuel your tank' });
         }
         if (this.stats.health < below) {
-            out.push(inv.repair > 0
-                ? { icon: 'health', before: 'Truck badly damaged — press', key: keyLabel(this.input.bindings.useRepair[0]), after: 'to repair' }
-                : { icon: 'health', before: 'Truck badly damaged — find a repair kit' });
+            out.push(inv.repair === 0 ? { icon: 'health', before: 'Truck badly damaged — find a repair kit' }
+                : touch ? { icon: 'health', before: 'Truck badly damaged — tap here to repair', use: 'repair' }
+                    : { icon: 'health', before: 'Truck badly damaged — press', key: keyLabel(this.input.bindings.useRepair[0]), after: 'to repair' });
         }
         return out;
     }
@@ -919,6 +930,7 @@ export class Game {
         }
 
         const gear = v.drivetrain.gear < 0 ? 'R' : Math.abs(v.speed) < 0.3 && this.controller.state.throttle < 0.05 ? 'N' : String(v.drivetrain.gear);
+        this.touch?.setWeapons(this.weapons.hasGun ? this.weapons.ammo : 0, this.weapons.grenades);
         if (this.hud.el.hidden === false) {
             this.camera.getWorldDirection(this.bearingDir);
             this.hud.update({
@@ -937,12 +949,13 @@ export class Game {
                 fireKey: keyLabel(this.input.bindings.fire[0]),
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
                 reticle: playing ? this.reticle : null,
-                manualAim: this.settings.aimMode === 'manual',
+                manualAim: this.settings.aimMode === 'manual' && !this.touch,
                 prompts: this.lowPrompts(),
                 fuelCans: this.stats.inventory.fuel,
                 repairKits: this.stats.inventory.repair,
                 fuelKey: keyLabel(this.input.bindings.useFuel[0]),
                 repairKey: keyLabel(this.input.bindings.useRepair[0]),
+                touch: !!this.touch,
                 bearing: THREE.MathUtils.radToDeg(Math.atan2(this.bearingDir.x, this.bearingDir.z)),
                 target: this.guide && {
                     icon: 'fuel',

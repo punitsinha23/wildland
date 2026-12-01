@@ -62,6 +62,7 @@ export class Weapons {
         scene.add(this.tracers);
         // Thrown grenades are shown larger than life so you can follow them.
         this.grenadeGeo = grenade ? grenade.geometry.clone().scale(2.5, 2.5, 2.5) : new THREE.SphereGeometry(0.15, 8, 6);
+        this.reset();
     }
 
     /** Pick up a rifle (or more ammo if you already have one). Returns rounds added. */
@@ -156,10 +157,10 @@ export class Weapons {
         for (let i = 0; i < TRACERS; i++) { this.tracerPos[i * 6] -= dx; this.tracerPos[i * 6 + 2] -= dz; this.tracerPos[i * 6 + 3] -= dx; this.tracerPos[i * 6 + 5] -= dz; }
     }
 
-    /** New run: no gun, no ammo, no grenades. */
+    /** New run: the rifle with `startAmmo` rounds (no gun if that's 0), no grenades. */
     reset(): void {
-        this.hasGun = false;
-        this.ammo = 0;
+        this.hasGun = this.cfg.startAmmo > 0;
+        this.ammo = this.cfg.startAmmo;
         this.grenades = 0;
         for (const g of this.flying) this.scene.remove(g.mesh);
         this.flying = [];

@@ -24,6 +24,8 @@ export interface HudState {
     repairKits: number;
     fuelKey: string;
     repairKey: string;
+    /** Touch screens turn the carried-item badges and low-level prompts into buttons. */
+    touch: boolean;
     /** Compass bearing of the view in degrees: 0 = north (+Z), 90 = east (+X). */
     bearing: number;
     /** Something to steer towards (nearest fuel when low), shown on the compass; null hides it. */
@@ -40,7 +42,8 @@ export interface HudState {
     prompts: HudPrompt[];
 }
 
-export interface HudPrompt { icon: IconName; before: string; key?: string; after?: string }
+/** `use`: tapping the prompt uses that item (touch screens, where there's no key to press). */
+export interface HudPrompt { icon: IconName; before: string; key?: string; after?: string; use?: 'fuel' | 'repair' }
 
 const PX_PER_DEG = 2;
 const COMPASS_WIDTH = 320; // matches .compass width in ui.css (the strip is centred by measuring it)
@@ -69,6 +72,8 @@ export class HUD {
     private distance = h('div', { class: 'distance', title: 'Distance driven' }, icon('road'), this.distanceCount);
     private nights = h('div', { class: 'nights', title: 'Nights survived' }, icon('moon'), this.nightCount);
     private goal = h('div', { class: 'goal' });
+    /** Called when a prompt with `use` is tapped. */
+    onUse?: (item: 'fuel' | 'repair') => void;
     /** Called when the on-screen pause button is clicked. */
     onPause?: () => void;
     private pauseBtn = h('button', {
@@ -182,8 +187,8 @@ export class HUD {
             this.healthFill.style.width = `${(v as number) / 2}%`;
             this.healthMeter.classList.toggle('low', s.health < 0.25);
         });
-        this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}`, () => this.items(this.fuelItems, s.fuelCans, s.fuelKey));
-        this.set('repairItems', `${s.repairKits}|${s.repairKey}`, () => this.items(this.repairItems, s.repairKits, s.repairKey));
+        this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}|${s.touch}`, () => this.items(this.fuelItems, 'fuel', s.fuelCans, s.fuelKey, s.touch));
+        this.set('repairItems', `${s.repairKits}|${s.repairKey}|${s.touch}`, () => this.items(this.repairItems, 'repair', s.repairKits, s.repairKey, s.touch));
         this.set('coins', s.coins, (v) => { this.coinCount.textContent = String(v); });
         this.set('ammo', `${s.ammo}|${s.fireKey}`, () => {
             this.ammo.hidden = s.ammo === null;
@@ -201,10 +206,15 @@ export class HUD {
             this.goal.hidden = !v;
             this.goal.replaceChildren(h('span', { class: 'goal-label' }, 'Goal'), String(v));
         });
-        this.set('prompts', s.prompts.map((p) => `${p.icon}|${p.before}|${p.key}|${p.after}`).join('/'), () => {
+        this.set('prompts', s.prompts.map((p) => `${p.icon}|${p.before}|${p.key}|${p.after}|${p.use}`).join('/'), () => {
             this.prompts.hidden = s.prompts.length === 0;
-            this.prompts.replaceChildren(...s.prompts.map((p) => h('div', { class: `prompt ${p.icon}` },
-                icon(p.icon), p.before, ...(p.key ? [h('kbd', {}, p.key)] : []), p.after ?? '')));
+            this.prompts.replaceChildren(...s.prompts.map((p) => {
+                const el = h('div', { class: `prompt ${p.icon}${p.use ? ' tappable' : ''}` },
+                    icon(p.icon), p.before, ...(p.key ? [h('kbd', {}, p.key)] : []), p.after ?? '');
+                const use = p.use;
+                if (use) el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.onUse?.(use); });
+                return el;
+            }));
         });
         const dist = s.target ? (s.target.distance >= 1000 ? (s.target.distance / 1000).toFixed(1) + ' km' : Math.round(s.target.distance / 10) * 10 + ' m') : '';
         this.set('target', s.target ? `${s.target.icon}|${dist}` : '', () => {
@@ -212,10 +222,20 @@ export class HUD {
         });
     }
 
-    /** "×2 [1]" next to a meter: how many are carried and which key uses one. Hidden at 0. */
-    private items(el: HTMLElement, count: number, key: string): void {
+    /** "×2 [1]" next to a meter. On touch the badge itself is a button; hidden at 0. */
+    private items(el: HTMLElement, type: 'fuel' | 'repair', count: number, key: string, touch: boolean): void {
         el.hidden = count <= 0;
-        el.replaceChildren(`×${count}`, h('kbd', {}, key));
+        el.classList.toggle('tappable', touch);
+        if (!touch) {
+            el.replaceChildren(`×${count}`, h('kbd', {}, key));
+            return;
+        }
+        const use = h('button', {
+            class: 'item-use', 'aria-label': `Use one ${type === 'fuel' ? 'fuel can' : 'repair kit'}`,
+            title: `Use one ${type === 'fuel' ? 'fuel can' : 'repair kit'}`,
+        }, `×${count}`);
+        use.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.onUse?.(type); });
+        el.replaceChildren(use);
     }
 
     /** Red flash at the screen edges; `amount` is the health lost (0..1). */
