@@ -103,6 +103,11 @@ export class App {
             if (typing && e.code !== 'Escape') return;
             this.onPauseKey();
         });
+        // Menu buttons click (every menu, the rotate screen and the HUD's pause / full-screen buttons;
+        // not the touch driving controls). Disabled buttons don't fire clicks.
+        document.addEventListener('click', (e) => {
+            if ((e.target as Element | null)?.closest?.('.layer button, #rotate-cover button, .hud .pause-btn')) this.audio?.click();
+        }, true);
         // Turning the phone upright mid-run pauses (the rotate cover then blocks everything).
         onPortrait(() => this.pause());
         // Alt-tab / switching browser tabs pauses the game.

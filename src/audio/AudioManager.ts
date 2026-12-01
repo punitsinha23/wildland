@@ -49,6 +49,8 @@ const CRASH_URL = 'audio/fx/hit-tree.mp3';
 /** Rain (a long recording, streamed like the music) and thunder claps. */
 const RAIN_URL = 'audio/fx/rain.mp3';
 const THUNDER_URL = 'audio/fx/thunder.mp3';
+/** Menu button click. */
+const CLICK_URL = 'audio/fx/click.mp3';
 const GUNSHOT_URL = 'audio/fx/gunshot.mp3';
 /** gunshot.mp3 holds four different shots (seconds, each with its echo): one is picked per round. */
 const GUNSHOT_PARTS: [number, number][] = [[0.12, 0.86], [1.36, 1.88], [4.34, 5.1], [5.6, 6.1]];
@@ -102,6 +104,9 @@ export class AudioManager {
     private rainTrack: MusicTrack;
     private rainRecorded = true;
     private thunderSample?: AudioBuffer;
+    private clickSample?: AudioBuffer;
+    /** Menu sounds: straight to the master (the game-sound gate is closed in menus), at the Effects volume. */
+    private uiGain: GainNode;
     private lastCoin = 0;
     /** Zombie voices playing right now (capped, so a horde doesn't become a wall of noise). */
     private voicesPlaying = 0;
@@ -130,6 +135,8 @@ export class AudioManager {
         this.engineBus.connect(this.gameGate);
         this.fxBus = this.ctx.createGain();
         this.fxBus.connect(this.gameGate);
+        this.uiGain = this.ctx.createGain();
+        this.uiGain.connect(this.master);
 
         // Music streams from <audio> elements (a 4 MB track decoded up front would cost
         // ~100 MB of RAM and a long wait), routed through Web Audio for volume and crossfades.
@@ -263,7 +270,8 @@ export class AudioManager {
             return undefined;
         });
         const kinds = Object.keys(VOICES) as VoiceKind[];
-        const [death, flesh, crash, gun, thunder, ...voices] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, ...kinds.map((k) => VOICES[k].url)].map(optional));
+        const [death, flesh, crash, gun, thunder, click, ...voices] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, CLICK_URL, ...kinds.map((k) => VOICES[k].url)].map(optional));
+        this.clickSample = click;
         this.thunderSample = thunder;
         this.gunSample = gun;
         this.zombieSample = death;
@@ -769,6 +777,19 @@ export class AudioManager {
         this.master.gain.setTargetAtTime(this.muted ? 0 : master, t, 0.05);
         this.engineBus.gain.setTargetAtTime(engine, t, 0.05);
         this.fxBus.gain.setTargetAtTime(effects, t, 0.05);
+        this.uiGain.gain.setTargetAtTime(effects, t, 0.05);
+    }
+
+    /** A menu button was pressed. */
+    click(): void {
+        if (!this.clickSample) return;
+        void this.ctx.resume(); // the very first click may be what unlocks sound
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.clickSample;
+        const g = this.ctx.createGain();
+        g.gain.value = 0.6;
+        src.connect(g).connect(this.uiGain);
+        src.start();
     }
 
     setMuted(muted: boolean): void {

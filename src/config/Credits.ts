@@ -32,4 +32,5 @@ export const Credits: Credit[] = [
     { what: 'Gunshots', title: 'Gun Shot', author: 'u_f09vejvoga', url: null, licence: 'Pixabay Content License' },
     { what: 'Rain', title: 'Calming Rain', author: 'liecio', url: null, licence: 'Pixabay Content License' },
     { what: 'Thunder', title: 'Thunder Clap', author: 'u_q2hb2391vb', url: null, licence: 'Pixabay Content License' },
+    { what: 'Menu clicks', title: 'Click Button', author: 'Universfield', url: null, licence: 'Pixabay Content License' },
 ];
