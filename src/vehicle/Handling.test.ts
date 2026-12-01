@@ -205,8 +205,10 @@ describe('M2 handling checklist', () => {
         expect(car.physics.uprightness).toBeLessThan(0); // still on its roof: only the player flips it back
     });
 
+    // Grip and stability are tuned so a normal kerb strike tips the body but does not roll it.
+    // Extreme sideways loads (a zombie pile on one side, see Horde.test) can still flip it.
     for (const kmh of [55, 65]) {
-        it(`rolls over when sliding sideways into a kerb at ${kmh} km/h`, () => {
+        it(`stays upright when sliding sideways into a kerb at ${kmh} km/h`, () => {
             const w = world();
             w.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.3, 0.25, 40).setTranslation(6, 1.0, 0));
             const car = w.spawn(0);
@@ -215,7 +217,7 @@ describe('M2 handling checklist', () => {
             let minUp = 1;
             w.run(car, 3, input(), () => { minUp = Math.min(minUp, car.physics.uprightness); });
             console.log(`kerb trip at ${kmh} km/h: min uprightness ${minUp.toFixed(2)}`);
-            expect(minUp).toBeLessThan(0.2); // on its side or roof
+            expect(minUp).toBeGreaterThan(0.5); // tipped hard, but not on its side
         });
     }
 

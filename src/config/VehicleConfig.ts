@@ -18,10 +18,10 @@ export const VehicleConfig = {
     mass: 2600,                              // kg — heavy: carries momentum, ploughs through bodies
     /** Collision box (half extents) and where its centre sits in chassis space. */
     chassis: { halfWidth: 0.95, halfHeight: 0.95, halfLength: 2.4, offsetY: 0.52, offsetZ: -0.36 },
-    centerOfMassY: 0.4,                      // chassis space; ~1.25 m above the ground — top-heavy camper:
-                                             // full lock at 110 km/h, turning hard across a steep side
-                                             // slope, or sliding sideways into a bank can roll it
-    inertiaScale: 1.0,                       // >1 = more sluggish rotation, harder to flip
+    centerOfMassY: 0.32,                      // chassis space; ~1.15 m above the ground — planted in normal
+                                             // driving; an extreme kerb hit or a zombie pile on one side
+                                             // can still roll it
+    inertiaScale: 1.22,                       // >1 = more sluggish rotation, harder to flip
 
     wheel: {
         radiusFront: 0.425,
@@ -41,8 +41,8 @@ export const VehicleConfig = {
     },
 
     antiRoll: {
-        front: 28600,       // N per metre of left/right compression difference
-        rear: 20800,
+        front: 32500,       // N per metre of left/right compression difference
+        rear: 24000,
     },
 
     engine: {
@@ -71,11 +71,11 @@ export const VehicleConfig = {
     },
 
     tire: {
-        grip: 0.55,              // fraction of contact side-velocity removed per step (0..1)
-        friction: 0.95,          // μ on dirt: max tire force = μ · load (tan 45° = 1 → slides at 45°+)
+        grip: 0.72,              // fraction of contact side-velocity removed per step (0..1)
+        friction: 0.98,          // μ on dirt: max tire force = μ · load (tan 45° = 1 → slides at 45°+)
         handbrakeRearFriction: 0.35, // multiplier on rear μ while handbrake held and moving
         rollingResistance: 0.012, // coefficient × tire load, on top of the surface's own
-        forceLift: 0,            // m above contact point where tire forces act (>0 = less body roll, harder to flip)
+        forceLift: 0.11,         // m above contact point where tire forces act (>0 = less body roll, harder to flip)
     },
 
     steering: {
@@ -85,7 +85,7 @@ export const VehicleConfig = {
 
     air: {
         downforce: 1.2,          // N per (m/s)^2, only with wheels on the ground
-        groundAngularDamping: 0.4,
+        groundAngularDamping: 0.5,
         airAngularDamping: 0.8,  // calmer rotation in the air → controllable jumps
         pitchTorque: 6500,       // N·m from throttle/brake while airborne
         yawTorque: 4500,         // N·m from steering while airborne
