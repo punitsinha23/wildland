@@ -11,6 +11,7 @@ import { Vehicle } from '@/vehicle/Vehicle';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import type { ControlState } from '@/input/InputManager';
+import { GameplayConfig } from '@/config/GameplayConfig';
 
 const DT = 1 / 60;
 const input = (c: Partial<ControlState> = {}): ControlState =>
@@ -83,6 +84,19 @@ describe('the horde fights back', () => {
     it('eight rocking one side cannot roll it…', () => {
         const { crowd, run } = setup();
         expect(run(10, input(), () => crowd(8, 0))).toBeGreaterThan(0.6);
+    });
+
+    it('a full grip (maxGrabbers) split round the truck cannot roll it…', () => {
+        const { crowd, run } = setup();
+        const n = GameplayConfig.zombies.maxGrabbers;
+        expect(run(12, input(), () => crowd(Math.ceil(n * 2 / 3), Math.floor(n / 3)))).toBeGreaterThan(0.6);
+    });
+
+    it('…but all of them on one side roll a truck that sits still', () => {
+        const { crowd, run } = setup();
+        const minUp = run(12, input(), () => crowd(GameplayConfig.zombies.maxGrabbers, 0));
+        console.log(`maxGrabbers on one side: min uprightness ${minUp.toFixed(2)}`);
+        expect(minUp).toBeLessThan(0.2);
     });
 
     it('…but a big crowd on one side rolls it over', () => {

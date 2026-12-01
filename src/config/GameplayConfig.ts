@@ -36,12 +36,20 @@ export const GameplayConfig = {
     },
     zombies: {
         /** Most zombies alive at once (the pool size). Lower on slow machines. */
-        max: 100,
-        /** Target number around the car by day / by night, at the start of a run… */
-        dayCount: 12,
-        nightCount: 70,
-        /** …plus this many per minute survived (the horde grows), up to `max`. */
+        max: 60,
+        /**
+         * How many zombies within `nearRadius` of the truck: by day a few stragglers, at night a
+         * horde of `nightCount` that grows by `growthPerMinute` per minute survived, up to
+         * `nightMax`. Kept well under what it takes to pin the truck (see Horde.test: ~20 hanging
+         * on stall it or roll it), so a herd is dangerous but beatable if you keep moving.
+         */
+        dayCount: 4,
+        nightCount: 30,
         growthPerMinute: 2,
+        nightMax: 45,
+        nearRadius: 120,
+        /** Most zombies hanging on the truck at once; the rest crowd round and block. */
+        maxGrabbers: 12,
         /** New zombies appear in this ring around the car (m), behind the camera when possible. */
         spawnMin: 55,
         spawnMax: 120,
@@ -49,12 +57,19 @@ export const GameplayConfig = {
         despawnDistance: 190,
         /** Seconds between spawns while below the target (halved at night). */
         spawnInterval: 0.35,
-        /** Speeds (m/s): shambling around, chasing the truck. */
+        /** Speeds (m/s): shambling around; chasing by day (a jog) and by night (a sprint). */
         walkSpeed: 1.1,
-        runSpeed: 5.2,
-        /** They notice the truck within this distance (m); more at night (engine noise, headlights). */
-        noticeDay: 40,
-        noticeNight: 60,
+        dayChaseSpeed: 2.5,
+        runSpeed: 5.6,
+        /** They notice the truck within this distance (m): close by day, far at night. */
+        noticeDay: 14,
+        noticeNight: 85,
+        /** By day they lose interest after this many seconds of chasing (or once you're ~2× notice away)… */
+        dayPatience: 7,
+        /** …and then ignore the truck for this long. At night they never give up. */
+        dayCalm: 10,
+        /** At night, a zombie that starts chasing brings every zombie within this radius (m) with it: a herd. */
+        herdRadius: 45,
         /** Hitting one faster than this (m/s, ~16 km/h) kills it; slower just shoves it. */
         killSpeed: 4.5,
         /** A kill costs the truck a little health and speed. */
@@ -81,8 +96,11 @@ export const GameplayConfig = {
         grabDrag: 650,
         /** …pushes inward… */
         shove: 500,
-        /** …and heaves its side up (peak; half on average) in a rhythm at this rate. ~20 on one side can roll it. */
-        lift: 1250,
+        /**
+         * …and heaves its side up (peak; half on average) in a rhythm at this rate. Tuned with
+         * maxGrabbers: all 12 on one side roll a stopped truck; a crowd split round it (8/4) can't.
+         */
+        lift: 1900,
         rockHz: 0.8,
         /** Height above the truck's centre where they grab (higher = more leverage to tip it). */
         grabHeight: 0.6,

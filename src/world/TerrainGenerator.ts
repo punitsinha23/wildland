@@ -33,6 +33,13 @@ export interface TerrainSample {
  *   trails   = thin lines along another |noise| ≈ 0  flattened dirt paths between hills
  * Domain warping bends everything so nothing looks grid-aligned.
  */
+/** Trails: noise scale (m), flat half-width (m) and soft edge (m). 7 m wide: the truck (2.4 m track) always fits. */
+const TRAIL_SCALE = 700;
+const TRAIL_HALF_WIDTH = 3.5;
+const TRAIL_EDGE = 3;
+/** Width (m) beyond the flat track over which the ground's bumps fade back in. */
+const TRAIL_VERGE = 14;
+
 export class TerrainGenerator {
     private base: NoiseFunction2D;
     private warpX: NoiseFunction2D;
@@ -113,16 +120,28 @@ export class TerrainGenerator {
         // River valleys: a trench where a low-frequency noise crosses zero.
         const valley = 1 - smoothstep(0.0, 0.3, Math.abs(this.valleyN(wx / 3200, wz / 3200)));
 
-        // Trails: thin lines where another noise crosses zero; not up mountains or in rivers.
-        const trailLine = 1 - smoothstep(0.012, 0.03, Math.abs(this.trailN(wx / 700, wz / 700)));
-        const trail = trailLine * (1 - smoothstep(0.05, 0.25, mountain)) * (1 - smoothstep(0.5, 0.8, valley));
+        // Trails: lines where another noise crosses zero; not up mountains or in rivers.
+        // Thresholding the raw noise would make width depend on how steep the noise is there
+        // (some stretches came out narrower than the truck), so estimate the real distance in
+        // metres to the zero line — value / gradient — and give every trail the same width.
+        const tx = wx / TRAIL_SCALE, tz = wz / TRAIL_SCALE;
+        const tn = this.trailN(tx, tz);
+        const e = 0.002;
+        const gx = (this.trailN(tx + e, tz) - tn) / e, gz = (this.trailN(tx, tz + e) - tn) / e;
+        const metresToCentre = (Math.abs(tn) / Math.max(Math.hypot(gx, gz), 0.2)) * TRAIL_SCALE;
+        const trailLine = 1 - smoothstep(TRAIL_HALF_WIDTH, TRAIL_HALF_WIDTH + TRAIL_EDGE, metresToCentre);
+        const allowed = (1 - smoothstep(0.05, 0.25, mountain)) * (1 - smoothstep(0.5, 0.8, valley));
+        const trail = trailLine * allowed;
+        // The ground is cleared over a wider band than the visible track, so the bumps return
+        // gradually: gentle verges instead of steep banks the truck would roll off.
+        const cleared = (1 - smoothstep(TRAIL_HALF_WIDTH, TRAIL_HALF_WIDTH + TRAIL_VERGE, metresToCentre)) * allowed;
 
         const valleyDepth = 55 * (1 - maskT * 0.5);
         let h = base * 50 + mountain * 450 - valley * valleyDepth;
-        if (trail > 0) {
+        if (cleared > 0) {
             // Clear the bumps along the trail: blend towards the smooth hills.
             const hSmooth = baseSmooth * 50 + mountain * 450 - valley * valleyDepth;
-            h = lerp(h, hSmooth, trail * 0.85);
+            h = lerp(h, hSmooth, cleared * 0.85);
         }
 
         out.height = h;

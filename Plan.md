@@ -165,7 +165,7 @@ mask     = smoothstep(0.4, 0.7, fbm(x,z, freq 1/6000)) // where mountains appear
 valleys  = carve with a low-frequency |noise| → river-valley shapes
 height   = base*60 + mountain*mask*450 - valleys*80
 ```
-Use domain warping (offset x,z by another noise) for more natural shapes. Also output a **trail mask** (thin lines along a low-frequency noise contour, flattened and dirt-textured) so natural driving paths appear.
+Use domain warping (offset x,z by another noise) for more natural shapes. Also output a **trail mask** (constant ~7 m wide: width comes from the estimated distance to the noise's zero line, so it never gets narrower than the truck; the ground is cleared over a further 14 m verge so the sides are gentle slopes, not banks) (thin lines along a low-frequency noise contour, flattened and dirt-textured) so natural driving paths appear.
 
 **Chunks** (`ChunkManager.ts`):
 - Chunk size 128 m. Grid resolution by LOD: 64 / 32 / 16 / 8 segments.
@@ -239,7 +239,8 @@ Uses the rigged zombie pack (idle, walk, run, attack, two falls), baked for GPU 
 - [x] Rendering: one `InstancedMesh` for capsules now. When real models arrive: GPU-skinned instancing or a small number of `SkinnedMesh` close by + baked vertex-animation instancing far away (decide when the asset is ready)
 - [x] Hit splat + coin sounds (synthesised)
 - [x] Blood (`BloodFX.ts`, 3 draw calls): droplet spray + red mist + gore chunks on a kill, pools where it's hit and lands, smears where bodies slide, bloody tyre tracks for 30 m
-- [x] Night: twice the zombies (70) spawning twice as fast; pool of 100
+- [x] Day vs night: by day a few stragglers (4) that notice you only close up (14 m), jog after you and give up after ~7 s; at night the horde (30 within 120 m of the truck, +2 per minute survived, max 45) notices you from 85 m, sprints, never gives up, and one sighting pulls in every zombie within 45 m. Night zombies spawn twice as fast
+- [x] At most 12 zombies hang on at once (the rest crowd and block): all 12 on one side roll a truck that sits still; split round it they can't
 - [x] Horde physics (`HordePhysics.ts`): zombies hanging on drag the truck (≈20 stall it), shove it and rock their side up in rhythm (≈20 on one side roll it over); zombies in the way resist being pushed. They grab on below ~22 km/h and are shaken off above ~32 km/h. Tested in `Horde.test.ts`
 - [x] Music follows the light: `public/audio/music/day.mp3` by day, crossfading at dusk/dawn to `music/night.mp3` (thriller) by night
 - [x] Heavier truck: 2600 kg (was 2000) with suspension, anti-roll, brakes, boost and air control scaled to match; torque 600 N·m (slightly less power per kg, so it feels heavier)
