@@ -21,7 +21,7 @@ import { Dust } from '@/vehicle/Dust';
 import { PostProcessing } from '@/render/PostProcessing';
 import { Birds } from '@/environment/Birds';
 import type { VegetationAsset } from '@/world/VegetationAssets';
-import { CameraModes, saveSettings, type PlayerSettings } from '@/config/Settings';
+import { CameraModeNames, CameraModes, lowerQuality, saveSettings, type PlayerSettings } from '@/config/Settings';
 import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/PickupField';
@@ -86,6 +86,19 @@ export class Game {
     private followCam: FollowCamera;
     private audio?: AudioManager;
     private flipPrompt = new FlipPrompt(() => this.resetVehicle());
+    /** Frame-rate sampling for auto graphics (autoQuality). */
+    private perf = { last: performance.now(), frames: 0, time: 0, grace: 5 };
+    /**
+     * First-person dashboard. The truck model has no interior, so from the driver's seat you'd
+     * look down through the floor at the wheels; this panel closes the gap under the windscreen.
+     * Shown only in the first-person camera.
+     */
+    private dashboard = (() => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.3, 0.5), new THREE.MeshStandardMaterial({ color: 0x1d1f1e, roughness: 0.85 }));
+        m.position.set(0, 0.44, -0.1);
+        m.visible = false;
+        return m;
+    })();
     /** On-screen buttons, on phones and tablets only. */
     private touch: TouchControls | null = null;
     private settings: PlayerSettings;
@@ -201,6 +214,7 @@ export class Game {
         this.world.prepare(start.x, start.z);
         const spawn = new THREE.Vector3(start.x, this.world.heightAt(start.x, start.z) + 1.2, start.z);
         this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z), o.vehicleModel);
+        this.vehicle.root.add(this.dashboard);
         this.scene.add(this.vehicle.root);
         this.markPosition();
 
@@ -256,6 +270,7 @@ export class Game {
         this.audio?.setGameSounds(playing);
         this.hud.setVisible(playing || s === 'paused' || s === 'gameOver');
         this.touch?.setVisible(playing);
+        if (playing) this.perf.grace = 5; // let the world settle before judging the frame rate
         // Hidden behind a loading screen, terrain can take big bites per frame; behind the menu
         // the world is visible, so medium bites keep the showcase camera smooth.
         this.world.chunks.loadBudgetMs = s === 'loading' ? 40 : s === 'menu' ? 6 : null;
@@ -817,9 +832,37 @@ export class Game {
         }
     }
 
+    /**
+     * Auto graphics: if the game keeps running below ~28 FPS while playing, step quality down
+     * (see lowerQuality) so it stays smooth on this device. Only measured while playing, and not
+     * for a few seconds after starting or after a change, while the terrain is still building.
+     */
+    private autoQuality(): void {
+        const p = this.perf, s = this.settings;
+        const now = performance.now();
+        const dt = (now - p.last) / 1000;
+        p.last = now;
+        // Menus, pauses, hidden tabs and one-off hitches don't count.
+        if (!s.qualityAuto || this._state !== 'playing' || document.hidden || dt > 0.5) { p.frames = 0; p.time = 0; return; }
+        if (p.grace > 0) { p.grace -= dt; return; }
+        p.frames++;
+        p.time += dt;
+        if (p.time < 4) return;
+        const fps = p.frames / p.time;
+        p.frames = 0;
+        p.time = 0;
+        if (fps >= 28 || !lowerQuality(s)) return;
+        s.qualityAutoTuned = true;
+        p.grace = 6;
+        this.applySettings();
+        saveSettings(s);
+        this.hud.toast('Graphics lowered to keep the game smooth', 2.4);
+    }
+
     /** Runs once per rendered frame. */
     private frame(): void {
         this.debug.begin();
+        this.autoQuality();
         this.renderer.info.reset();
         const playing = this._state === 'playing';
 
@@ -871,6 +914,7 @@ export class Game {
         }
 
         this.vehicle.render(this.time.alpha);
+        this.dashboard.visible = this._state !== 'menu' && this.followCam.mode === 'cockpit';
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
@@ -1017,7 +1061,7 @@ export class Game {
             this.followCam.setMode(next);
             this.settings.cameraMode = next;
             saveSettings(this.settings);
-            this.hud.toast(`Camera: ${{ chase: 'Chase', far: 'Far chase', hood: 'Hood' }[next]}`);
+            this.hud.toast(`Camera: ${CameraModeNames[next]}`);
         }
         if (this.input.consumePressed('mute') && this.audio) {
             this.settings.muted = this.audio.toggleMute();

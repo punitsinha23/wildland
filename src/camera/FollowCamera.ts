@@ -5,11 +5,13 @@ import type { CameraMode } from '@/config/Settings';
 export interface ModeView { distance: number; height: number; lookAhead: number; speedFov: number; pitch: number }
 
 /**
- * Car camera with three modes (C cycles them):
+ * Car camera with four modes (C cycles them):
  * - chase / far: spring-damped follow behind the car, looking slightly ahead.
  *   If a hill gets between the car and the camera, the camera lifts to see over it.
  * - hood: fixed to the car above the bonnet, looking forward.
+ * - cockpit: first person, at the driver's head (left seat), looking out over the bonnet.
  *
+ * hood and cockpit are "mounted": they ride with the car, pitching and rolling with it.
  * Mouse: drag (left or right button) to look around in any mode, wheel to zoom (chase/far).
  * After you let go, the view swings back to straight ahead on its own.
  */
@@ -36,10 +38,16 @@ export class FollowCamera {
         hoodOffset: new THREE.Vector3(0, 1.5, 0.4),
         /** Hood camera tilt down (radians), so a strip of bonnet stays in view. */
         hoodPitch: 0.06,
+        /** First-person eye in car space: the driver's head, left seat, behind the windscreen. */
+        cockpitOffset: new THREE.Vector3(0.24, 0.97, -0.45),
+        /** First-person tilt down (radians): the bonnet fills the bottom of the view. */
+        cockpitPitch: 0.11,
+        /** Wider view from the seat, for a sense of speed and to see the road beside you. */
+        cockpitFov: 72,
     };
 
     /** Per-mode framing. Zooming with the wheel edits the active mode's entry. */
-    readonly views: Record<Exclude<CameraMode, 'hood'>, ModeView> = {
+    readonly views: Record<ChaseMode, ModeView> = {
         // No speed zoom: the view stays exactly as the player set it.
         chase: { distance: 8.5, height: 3.2, lookAhead: 4, speedFov: 0, pitch: 0 },
         far: { distance: 15, height: 5.5, lookAhead: 7, speedFov: 0, pitch: 0 },
@@ -76,15 +84,18 @@ export class FollowCamera {
 
     get mode(): CameraMode { return this._mode; }
 
+    /** Hood and first person ride with the car; chase and far follow it. */
+    get mounted(): boolean { return this._mode === 'hood' || this._mode === 'cockpit'; }
+
     /** Jolt the view (metres of random offset, fading fast): explosions nearby. */
     shake(amount: number): void {
         this.shakeAmount = Math.max(this.shakeAmount, amount);
     }
 
     setMode(mode: CameraMode): void {
-        if (this._mode !== 'hood') this.storeView(this._mode);
+        if (isChase(this._mode)) this.storeView(this._mode);
         this._mode = mode;
-        if (mode !== 'hood') {
+        if (isChase(mode)) {
             const v = this.views[mode];
             Object.assign(this.settings, { distance: v.distance, height: v.height, lookAhead: v.lookAhead, speedFov: v.speedFov });
             this.orbitPitch = v.pitch;
@@ -99,7 +110,7 @@ export class FollowCamera {
 
     /** The player's framing per mode (to save). */
     exportViews(): Record<'chase' | 'far', { distance: number; height: number; pitch: number }> {
-        if (this._mode !== 'hood') this.storeView(this._mode);
+        if (isChase(this._mode)) this.storeView(this._mode);
         const pick = (v: ModeView) => ({ distance: v.distance, height: v.height, pitch: v.pitch });
         return { chase: pick(this.views.chase), far: pick(this.views.far) };
     }
@@ -107,7 +118,7 @@ export class FollowCamera {
     /** Restore saved framing (before or after setMode). */
     importViews(saved: Partial<Record<'chase' | 'far', { distance: number; height: number; pitch: number }>>): void {
         for (const m of ['chase', 'far'] as const) if (saved[m]) Object.assign(this.views[m], saved[m]);
-        if (this._mode !== 'hood') {
+        if (isChase(this._mode)) {
             const v = this.views[this._mode];
             Object.assign(this.settings, { distance: v.distance, height: v.height });
             this.orbitPitch = v.pitch;
@@ -131,11 +142,12 @@ export class FollowCamera {
             if (s.recenterDelay > 0 && this.idleTime > s.recenterDelay) {
                 const k = 1 - Math.exp(-s.recenterSpeed * dt);
                 this.orbitYaw += (wrapAngle(0 - this.orbitYaw)) * k;
-                if (this._mode === 'hood') this.orbitPitch += (0 - this.orbitPitch) * k; // hood: look straight ahead again
+                if (this.mounted) this.orbitPitch += (0 - this.orbitPitch) * k; // mounted: look straight ahead again
             }
         }
 
-        if (this._mode === 'hood') this.updateHood(dt, target, targetQuat);
+        if (this._mode === 'hood') this.updateMounted(dt, target, targetQuat, this.settings.hoodOffset, this.settings.hoodPitch);
+        else if (this._mode === 'cockpit') this.updateMounted(dt, target, targetQuat, this.settings.cockpitOffset, this.settings.cockpitPitch);
         else this.updateChase(dt, target);
 
         // Shake (explosions): a random jolt that dies away quickly.
@@ -147,7 +159,8 @@ export class FollowCamera {
             this.shakeAmount *= Math.exp(-7 * dt);
         }
 
-        const fov = s.baseFov + (this._mode === 'hood' ? 6 : s.speedFov) * Math.min(1, Math.abs(speed) / 40);
+        const base = this._mode === 'cockpit' ? s.cockpitFov : s.baseFov;
+        const fov = base + (this.mounted ? 6 : s.speedFov) * Math.min(1, Math.abs(speed) / 40);
         if (Math.abs(this.camera.fov - fov) > 0.05) {
             this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, 1 - Math.exp(-3 * dt));
             this.camera.updateProjectionMatrix();
@@ -210,11 +223,11 @@ export class FollowCamera {
         this.camera.lookAt(this.look);
     }
 
-    private updateHood(dt: number, target: THREE.Vector3, targetQuat: THREE.Quaternion): void {
+    private updateMounted(dt: number, target: THREE.Vector3, targetQuat: THREE.Quaternion, offset: THREE.Vector3, tilt: number): void {
         // Fixed to the car, so it pitches and rolls with it; mouse turns the head.
-        this.camera.position.copy(this.settings.hoodOffset).applyQuaternion(targetQuat).add(target);
+        this.camera.position.copy(offset).applyQuaternion(targetQuat).add(target);
         _q.setFromAxisAngle(UP, Math.PI + this.orbitYaw);           // camera looks down −Z; the car faces +Z
-        _q2.setFromAxisAngle(RIGHT, -this.orbitPitch * 0.8 - this.settings.hoodPitch);
+        _q2.setFromAxisAngle(RIGHT, -this.orbitPitch * 0.8 - tilt);
         _q3.copy(targetQuat).multiply(_q).multiply(_q2);
         if (!this.initialised) { this.hoodQuat.copy(_q3); this.initialised = true; }
         // A little smoothing takes the edge off suspension jitter without feeling laggy.
@@ -243,7 +256,7 @@ export class FollowCamera {
         return need;
     }
 
-    private storeView(mode: Exclude<CameraMode, 'hood'>): void {
+    private storeView(mode: ChaseMode): void {
         const s = this.settings, v = this.views[mode];
         v.distance = s.distance;
         v.height = s.height;
@@ -272,7 +285,7 @@ export class FollowCamera {
             this.orbitYaw -= dx * k;
             this.orbitPitch += dy * k * (s.invertY ? -1 : 1);
             this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch, -0.4, 1.1);
-            if (this._mode === 'hood') this.orbitYaw = THREE.MathUtils.clamp(wrapAngle(this.orbitYaw), -2.4, 2.4);
+            if (this.mounted) this.orbitYaw = THREE.MathUtils.clamp(wrapAngle(this.orbitYaw), -2.4, 2.4);
             this.idleTime = 0;
         });
         const end = (e: PointerEvent) => {
@@ -281,14 +294,14 @@ export class FollowCamera {
             this.idleTime = 0;
             if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
             el.style.cursor = '';
-            if (this._mode !== 'hood') this.onViewChanged?.();
+            if (!this.mounted) this.onViewChanged?.();
         };
         el.addEventListener('pointerup', end);
         el.addEventListener('pointercancel', end);
         el.addEventListener('lostpointercapture', end); // capture lost without a pointerup: don't stay stuck dragging
         el.addEventListener('wheel', (e) => {
             e.preventDefault();
-            if (this._mode === 'hood') return;
+            if (this.mounted) return;
             const s = this.settings;
             const scale = Math.exp(e.deltaY * 0.001);
             s.distance = THREE.MathUtils.clamp(s.distance * scale, s.minDistance, s.maxDistance);
@@ -297,6 +310,9 @@ export class FollowCamera {
         }, { passive: false });
     }
 }
+
+type ChaseMode = 'chase' | 'far';
+const isChase = (m: CameraMode): m is ChaseMode => m === 'chase' || m === 'far';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const RIGHT = new THREE.Vector3(1, 0, 0);

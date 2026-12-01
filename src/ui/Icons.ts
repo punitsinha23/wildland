@@ -53,6 +53,12 @@ const PATHS = {
     handbrake: `<path d="M7 21v-9a5 5 0 0 1 10 0v9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
                 <circle cx="12" cy="6" r="2.6" fill="currentColor"/>
                 <path d="M5 21h14" stroke="${SHADE}" stroke-width="2.4" stroke-linecap="round"/>`,
+    // Full screen: corners pointing out / in.
+    expand: `<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    shrink: `<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    // Phone on its side (the "turn your phone" cover).
+    phone: `<rect x="2.5" y="6.5" width="19" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/>
+            <circle cx="18.6" cy="12" r="1.1" fill="currentColor"/>`,
     // Camera / view mode.
     camera: `<path d="M3.5 7.5h4l1.6-2.2h5.8L16.5 7.5h4A1.5 1.5 0 0 1 22 9v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18V9a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/>
              <circle cx="12" cy="13.2" r="4" fill="${SHADE}"/><circle cx="12" cy="13.2" r="2.3" fill="currentColor"/>`,

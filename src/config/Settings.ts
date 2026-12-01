@@ -32,11 +32,16 @@ export const QualityPresets: Record<QualityLevel, QualitySettings> = {
     high:   { resolutionScale: 1.0,  viewRadius: 9, shadowMapSize: 2048, grassRadius: 80, treeDensity: 1.0, vegetationShadows: true,  treeRadius: 5, dust: true, postEffects: true },
 };
 
-export type CameraMode = 'chase' | 'far' | 'hood';
-export const CameraModes: CameraMode[] = ['chase', 'far', 'hood'];
+export type CameraMode = 'chase' | 'far' | 'hood' | 'cockpit';
+export const CameraModes: CameraMode[] = ['chase', 'far', 'hood', 'cockpit'];
+export const CameraModeNames: Record<CameraMode, string> = { chase: 'Chase', far: 'Far chase', hood: 'Hood', cockpit: 'First person' };
 
 export interface PlayerSettings extends QualitySettings {
     quality: QualityLevel | 'custom';
+    /** Pick graphics for this device: low on phones and small screens, high on laptops/desktops. */
+    qualityAuto: boolean;
+    /** Auto mode already stepped quality down on this device because it ran slowly: keep that, don't re-detect. */
+    qualityAutoTuned: boolean;
     /** Hour of day the game starts at (0–24). */
     timeOfDay: number;
     /** Game minutes that pass per real second (1 → a full day in 24 minutes; 0 = frozen). */
@@ -72,17 +77,63 @@ const KEY = 'settings.v1';
 
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
-        quality: level, ...QualityPresets[level], timeOfDay: 15, timeScale: 1, glare: 1,
+        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, glare: 1,
         seed: WorldConfig.seed, cameraMode: 'chase', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,
     };
 }
 
+/**
+ * The graphics preset this device should start on: low on phones, tablets, small screens and
+ * software renderers; high on laptops and desktops. If high turns out too slow, the game's
+ * frame-rate guard steps it down while playing (see Game.autoQuality).
+ */
+export function detectQuality(): QualityLevel {
+    if (isTouchDevice()) return 'low';
+    if (typeof screen !== 'undefined' && Math.min(screen.width, screen.height) < 600) return 'low';
+    if (softwareRenderer()) return 'low';
+    return 'high';
+}
+
+/** A CPU-only WebGL renderer (no usable GPU): even the low preset will struggle. */
+function softwareRenderer(): boolean {
+    try {
+        const gl = document.createElement('canvas').getContext('webgl');
+        if (!gl) return true;
+        const info = gl.getExtension('WEBGL_debug_renderer_info');
+        const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /swiftshader|llvmpipe|softpipe|software/i.test(name);
+    } catch {
+        return false;
+    }
+}
+
+/** Switch to a preset (the quality slider and auto mode both use this). */
+export function applyPreset(s: PlayerSettings, level: QualityLevel): void {
+    s.quality = level;
+    Object.assign(s, QualityPresets[level]);
+}
+
+/**
+ * One step down for auto mode when the game runs slowly: high → medium → low, then lower
+ * render resolution down to half. Returns false when there's nothing left to lower.
+ */
+export function lowerQuality(s: PlayerSettings): boolean {
+    if (s.quality === 'high') applyPreset(s, 'medium');
+    else if (s.quality === 'medium' || s.quality === 'custom') applyPreset(s, 'low');
+    else if (s.resolutionScale > 0.5) s.resolutionScale = Math.max(0.5, Math.round((s.resolutionScale - 0.1) * 100) / 100);
+    else return false;
+    return true;
+}
+
 /** Load saved settings on top of the defaults (so new fields get their default value). */
 export function loadSettings(): PlayerSettings {
-    // Phones start on the low preset (they can raise it in Settings).
-    return { ...defaultSettings(isTouchDevice() ? 'low' : 'medium'), ...(saves.load<Partial<PlayerSettings>>(KEY) ?? {}) };
+    const s = { ...defaultSettings(), ...(saves.load<Partial<PlayerSettings>>(KEY) ?? {}) };
+    // Auto: start from this device's preset, unless it was already tuned down here for speed.
+    if (s.qualityAuto && !s.qualityAutoTuned) applyPreset(s, detectQuality());
+    return s;
 }
 
 export function saveSettings(s: PlayerSettings): void {

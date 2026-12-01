@@ -1,7 +1,7 @@
 import { h, Layer } from '@/ui/dom';
-import { QualityPresets, type PlayerSettings, type QualityLevel } from '@/config/Settings';
+import { applyPreset, detectQuality, type PlayerSettings, type QualityLevel } from '@/config/Settings';
 import { WorldConfig } from '@/config/WorldConfig';
-import { DefaultBindings, RebindableActions, keyLabel, resolveBindings, type Action, type InputManager } from '@/input/InputManager';
+import { DefaultBindings, RebindableActions, isTouchDevice, keyLabel, resolveBindings, type Action, type InputManager } from '@/input/InputManager';
 
 type Tab = 'graphics' | 'controls' | 'audio';
 
@@ -29,6 +29,8 @@ export class SettingsMenu extends Layer {
         this.pages.graphics = this.graphicsPage();
         this.pages.controls = this.controlsPage();
         this.pages.audio = this.audioPage();
+        // Only the page scrolls: title, tabs and Back stay put (matters on short phone screens).
+        for (const page of Object.values(this.pages)) page.classList.add('panel-scroll');
         const tabBar = h('div', { class: 'tabs', role: 'tablist' });
         for (const [t, label] of [['graphics', 'Graphics'], ['controls', 'Controls'], ['audio', 'Audio']] as [Tab, string][]) {
             this.tabs[t] = h('button', { class: 'tab', role: 'tab', onclick: () => this.select(t) }, label);
@@ -75,7 +77,8 @@ export class SettingsMenu extends Layer {
     }
 
     private changed(graphics = false): void {
-        if (graphics) this.s.quality = 'custom';
+        // Hand-tuning a graphics option means the player is choosing now, not the device.
+        if (graphics) { this.s.quality = 'custom'; this.s.qualityAuto = false; }
         this.onChange();
         this.refresh();
     }
@@ -86,12 +89,13 @@ export class SettingsMenu extends Layer {
         const s = this.s;
         const page = h('div');
         page.append(
-            this.select_('Quality preset', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['custom', 'Custom']],
-                () => s.quality, (v) => {
-                    s.quality = v as QualityLevel | 'custom';
-                    if (v !== 'custom') Object.assign(s, QualityPresets[v as QualityLevel]);
-                    this.changed();
-                }),
+            this.check('Automatic (best for this device)', () => s.qualityAuto, (v) => {
+                s.qualityAuto = v;
+                s.qualityAutoTuned = false;
+                if (v) applyPreset(s, detectQuality());
+                this.changed();
+            }),
+            this.qualitySlider(),
             this.range('Render distance', 2, 12, 1, () => s.viewRadius, (v) => { s.viewRadius = v; },
                 (v) => `${Math.round(v * WorldConfig.chunkSize / 10) * 10} m`),
             this.select_('Shadows', [['0', 'Off'], ['512', 'Low'], ['1024', 'Medium'], ['2048', 'High']],
@@ -110,11 +114,16 @@ export class SettingsMenu extends Layer {
 
     private controlsPage(): HTMLElement {
         const s = this.s;
+        const lookSpeed = this.range(isTouchDevice() ? 'Look speed' : 'Mouse look speed', 0.3, 2.5, 0.1,
+            () => s.mouseSensitivity, (v) => { s.mouseSensitivity = v; }, (v) => `${v.toFixed(1)}×`, false);
+        const invert = this.check('Invert camera up/down', () => s.invertCameraY, (v) => { s.invertCameraY = v; this.changed(); });
+        // Touch: no keys to rebind, and the gun always aims itself (both thumbs are driving).
+        if (isTouchDevice()) return h('div', {}, invert, lookSpeed);
         return h('div', {},
-            this.check('Invert camera up/down', () => s.invertCameraY, (v) => { s.invertCameraY = v; this.changed(); }),
+            invert,
             this.select_('Gun aiming', [['auto', 'Automatic (nearest zombie ahead)'], ['manual', 'Manual (where the camera looks)']],
                 () => s.aimMode, (v) => { s.aimMode = v as 'auto' | 'manual'; this.changed(); }),
-            this.range('Mouse look speed', 0.3, 2.5, 0.1, () => s.mouseSensitivity, (v) => { s.mouseSensitivity = v; }, (v) => `${v.toFixed(1)}×`, false),
+            lookSpeed,
             h('div', { class: 'label' }, 'Keys'),
             h('div', { class: 'hint' }, 'Click a key, then press the new one. Esc cancels, Backspace clears.'),
             this.keyRows,
@@ -209,6 +218,27 @@ export class SettingsMenu extends Layer {
         input.addEventListener('change', () => this.changed(graphics));
         this.refreshers.push(show);
         return this.row(label, input, out);
+    }
+
+    /** Low / Medium / High in one slider. Moving it takes over from automatic. */
+    private qualitySlider(): HTMLElement {
+        const levels: QualityLevel[] = ['low', 'medium', 'high'];
+        const names = { low: 'Low', medium: 'Medium', high: 'High', custom: 'Custom' };
+        const input = h('input', { type: 'range', min: 0, max: 2, step: 1, 'aria-label': 'Graphics quality' });
+        const out = h('output', { class: 'quality-out' });
+        const show = () => {
+            const q = this.s.quality;
+            input.value = String(q === 'custom' ? 1 : levels.indexOf(q));
+            out.textContent = names[q];
+        };
+        input.addEventListener('input', () => { out.textContent = names[levels[Number(input.value)]]; });
+        input.addEventListener('change', () => {
+            this.s.qualityAuto = false;
+            applyPreset(this.s, levels[Number(input.value)]);
+            this.changed();
+        });
+        this.refreshers.push(show);
+        return this.row('Graphics quality', input, out);
     }
 
     private check(label: string, get: () => boolean, set: (v: boolean) => void): HTMLElement {

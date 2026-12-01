@@ -20,7 +20,8 @@ interface Btn { el: HTMLButtonElement; action: Action; zone: Zone }
  * only thrown on purpose. Shoot and grenade only show while there's something to use.
  *
  * Flipping the truck back over uses the existing "Flip upright" button, which appears
- * by itself when the truck is stuck on its side or roof.
+ * by itself when the truck is stuck on its side or roof. Holding the phone upright is
+ * handled by the rotate cover (ui/Screen.ts).
  */
 export class TouchControls {
     readonly el: HTMLDivElement;
@@ -49,7 +50,6 @@ export class TouchControls {
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
             this.zone('tc-actions', camera.el, this.grenade.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
-            h('div', { class: 'rotate-hint' }, h('div', {}, icon('flip'), 'Turn your phone sideways to play')),
         );
         this.el.hidden = true;
         this.setWeapons(0, 0);

@@ -1,6 +1,7 @@
 import { h, Layer } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
 import { controlsCard } from '@/ui/ControlsCard';
+import { fullscreenButton } from '@/ui/Screen';
 import type { Bindings } from '@/input/InputManager';
 
 /**
@@ -22,22 +23,25 @@ export class MainMenu extends Layer {
         const dice = h('button', { class: 'btn small', title: 'Random world', 'aria-label': 'Random world', onclick: () => { this.seed.value = randomSeed(); } }, icon('dice'));
 
         this.el.append(h('div', { class: 'menu-wrap' },
-            h('div', { class: 'panel' },
-                h('h1', { class: 'title' }, 'WILD', h('span', {}, 'LANDS')),
-                h('p', { class: 'tagline' }, 'Drive the wilderness. Scavenge fuel. Survive the dead.'),
-                h('div', { class: 'stack' },
-                    h('button', { class: 'btn primary wide', onclick: () => this.play() }, icon('play'), 'Play'),
+            // Head (title + Play) and body (seed + other buttons): stacked normally, side by
+            // side on a landscape phone so everything fits without scrolling.
+            h('div', { class: 'panel menu-panel' },
+                h('div', { class: 'menu-head' },
+                    h('h1', { class: 'title' }, 'WILD', h('span', {}, 'LANDS')),
+                    h('p', { class: 'tagline' }, 'Drive the wilderness. Scavenge fuel. Survive the dead.'),
+                    h('button', { class: 'btn primary wide', onclick: () => this.play() }, icon('play'), 'Play')),
+                h('div', { class: 'stack menu-body' },
                     h('div', { class: 'label' }, 'World seed'),
                     h('div', { class: 'seed-row' }, this.seed, dice),
                     h('div', { class: 'hint' }, 'Same seed, same world. Share it with friends.'),
-                    h('div', { style: 'height:8px' }),
+                    h('div', { class: 'menu-gap' }),
                     h('button', { class: 'btn wide', onclick: onSettings }, icon('gear'), 'Settings'),
                     h('button', { class: 'btn wide', onclick: onGuide }, icon('skull'), 'How to survive'),
                     h('button', { class: 'btn wide small', onclick: onCredits }, 'Credits'),
                     this.status,
                 ),
             ),
-        ), this.side);
+        ), this.side, fullscreenButton('menu-fullscreen') ?? '');
     }
 
     /** Show with an up-to-date controls card. */

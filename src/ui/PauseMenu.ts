@@ -11,7 +11,7 @@ export interface PauseActions {
 
 /** Esc menu. The game behind it is frozen (physics, clock and sound). */
 export class PauseMenu extends Layer {
-    private side = h('div');
+    private side = h('div', { class: 'pause-side' });
 
     constructor(a: PauseActions) {
         super('pause dim');

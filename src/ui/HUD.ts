@@ -1,4 +1,5 @@
 import { h } from '@/ui/dom';
+import { fullscreenButton } from '@/ui/Screen';
 import { icon, type IconName } from '@/ui/Icons';
 import { formatDistance } from '@/gameplay/RunStats';
 
@@ -114,7 +115,7 @@ export class HUD {
             this.compass,
             this.marker,
             this.markerLabel,
-            h('div', { class: 'tally' }, this.distance, this.nights, this.kills, this.coins, this.pauseBtn),
+            h('div', { class: 'tally' }, this.distance, this.nights, this.kills, this.coins, fullscreenButton('pause-btn'), this.pauseBtn),
             this.goal,
             this.toastEl,
             this.bannerEl,

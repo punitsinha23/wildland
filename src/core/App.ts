@@ -1,3 +1,4 @@
+import { installRotateCover, isPortraitPhone, onPortrait } from '@/ui/Screen';
 import type * as THREE from 'three';
 import { Game } from '@/core/Game';
 import { InputManager, resolveBindings } from '@/input/InputManager';
@@ -81,6 +82,10 @@ export class App {
             if (typing && e.code !== 'Escape') return;
             this.onPauseKey();
         });
+        // Phones play in landscape only: a cover blocks everything while upright, and turning
+        // the phone upright mid-run pauses.
+        installRotateCover();
+        onPortrait(() => this.pause());
         // Alt-tab / switching browser tabs pauses the game.
         document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
         addEventListener('blur', () => this.pause());
@@ -165,6 +170,7 @@ export class App {
 
     /** From the menu into the game (only waits if terrain is still building). */
     private enter(): void {
+        if (isPortraitPhone()) return; // the rotate cover is up; Play can be pressed again once it's sideways
         this.mainMenu.hide();
         this.waitForWorld();
     }
