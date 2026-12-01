@@ -1,4 +1,5 @@
 import { h, Layer } from '@/ui/dom';
+import { icon } from '@/ui/Icons';
 import { controlsCard } from '@/ui/ControlsCard';
 import type { Bindings } from '@/input/InputManager';
 
@@ -13,24 +14,26 @@ export class MainMenu extends Layer {
     private fadeTimer = 0;
     private onPlay: (seed: string) => void;
 
-    constructor(initialSeed: string, onPlay: (seed: string) => void, onSettings: () => void) {
+    constructor(initialSeed: string, onPlay: (seed: string) => void, onSettings: () => void, onCredits: () => void, onGuide: () => void) {
         super('main-menu');
         this.onPlay = onPlay;
         this.seed = h('input', { type: 'text', value: initialSeed, maxlength: 32, spellcheck: false, 'aria-label': 'World seed' });
         this.seed.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.play(); });
-        const dice = h('button', { class: 'btn small', title: 'Random world', onclick: () => { this.seed.value = randomSeed(); } }, '🎲');
+        const dice = h('button', { class: 'btn small', title: 'Random world', 'aria-label': 'Random world', onclick: () => { this.seed.value = randomSeed(); } }, icon('dice'));
 
         this.el.append(h('div', { class: 'menu-wrap' },
             h('div', { class: 'panel' },
                 h('h1', { class: 'title' }, 'WILD', h('span', {}, 'LANDS')),
                 h('p', { class: 'tagline' }, 'Drive the wilderness. Scavenge fuel. Survive the dead.'),
                 h('div', { class: 'stack' },
-                    h('button', { class: 'btn primary wide', onclick: () => this.play() }, '▶  Play'),
+                    h('button', { class: 'btn primary wide', onclick: () => this.play() }, icon('play'), 'Play'),
                     h('div', { class: 'label' }, 'World seed'),
                     h('div', { class: 'seed-row' }, this.seed, dice),
                     h('div', { class: 'hint' }, 'Same seed, same world. Share it with friends.'),
                     h('div', { style: 'height:8px' }),
-                    h('button', { class: 'btn wide', onclick: onSettings }, '⚙  Settings'),
+                    h('button', { class: 'btn wide', onclick: onSettings }, icon('gear'), 'Settings'),
+                    h('button', { class: 'btn wide', onclick: onGuide }, icon('skull'), 'How to survive'),
+                    h('button', { class: 'btn wide small', onclick: onCredits }, 'Credits'),
                     this.status,
                 ),
             ),

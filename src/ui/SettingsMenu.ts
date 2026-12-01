@@ -112,6 +112,8 @@ export class SettingsMenu extends Layer {
         const s = this.s;
         return h('div', {},
             this.check('Invert camera up/down', () => s.invertCameraY, (v) => { s.invertCameraY = v; this.changed(); }),
+            this.select_('Gun aiming', [['auto', 'Automatic (nearest zombie ahead)'], ['manual', 'Manual (where the camera looks)']],
+                () => s.aimMode, (v) => { s.aimMode = v as 'auto' | 'manual'; this.changed(); }),
             this.range('Mouse look speed', 0.3, 2.5, 0.1, () => s.mouseSensitivity, (v) => { s.mouseSensitivity = v; }, (v) => `${v.toFixed(1)}×`, false),
             h('div', { class: 'label' }, 'Keys'),
             h('div', { class: 'hint' }, 'Click a key, then press the new one. Esc cancels, Backspace clears.'),

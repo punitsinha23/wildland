@@ -1,0 +1,69 @@
+/**
+ * The game's icons: small inline SVGs drawn in the current text colour (so CSS sets their
+ * colour), crisp at any size, no image files. Use `icon('fuel')` wherever a symbol is needed.
+ */
+const SHADE = 'rgba(0,0,0,0.32)';
+
+const PATHS = {
+    // Jerry can with an X-ridge and a spout.
+    fuel: `<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3h7A1.5 1.5 0 0 1 14 4.5V20h1v1.5H3V20h1z" fill="currentColor"/>
+           <rect x="6" y="5.5" width="6" height="4.5" rx="0.8" fill="${SHADE}"/>
+           <path d="M14 8h2.2a1.3 1.3 0 0 1 1.3 1.3v7.2a1.25 1.25 0 0 0 2.5 0V8.2L17.6 5.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
+    // Wrench.
+    health: `<path d="M20.6 6.8a5.2 5.2 0 0 1-6.9 5L6.9 18.6a2.1 2.1 0 1 1-3-3l6.8-6.8a5.2 5.2 0 0 1 6-6.9l-3.2 3.2.9 2.6 2.6.9z" fill="currentColor"/>`,
+    // Skull (zombies killed).
+    skull: `<path d="M12 2.5c-5 0-8.5 3.5-8.5 8 0 2.6 1.2 4.5 3 5.7V19a1 1 0 0 0 1 1h1.6v-2.2h1.5V20h2.8v-2.2h1.5V20h1.6a1 1 0 0 0 1-1v-2.8c1.8-1.2 3-3.1 3-5.7 0-4.5-3.5-8-8.5-8z" fill="currentColor"/>
+            <circle cx="8.7" cy="10.8" r="2.1" fill="${SHADE}"/><circle cx="15.3" cy="10.8" r="2.1" fill="${SHADE}"/>
+            <path d="M12 13.3l-1.1 2h2.2z" fill="${SHADE}"/>`,
+    // Coin.
+    coin: `<circle cx="12" cy="12" r="9" fill="currentColor"/>
+           <circle cx="12" cy="12" r="6.3" fill="none" stroke="${SHADE}" stroke-width="1.4"/>
+           <path d="M12 8.3v7.4" stroke="${SHADE}" stroke-width="2" stroke-linecap="round"/>`,
+    // Three rifle rounds (ammo).
+    ammo: `<path d="M4 9.5c0-3.4 1.4-5.6 2.5-7 1.1 1.4 2.5 3.6 2.5 7V21H4zM9.75 9.5c0-3.4 1.4-5.6 2.25-7 .85 1.4 2.25 3.6 2.25 7V21h-4.5zM15 9.5c0-3.4 1.4-5.6 2.5-7 1.1 1.4 2.5 3.6 2.5 7V21h-5z" fill="currentColor"/>
+           <path d="M4 12h5M9.75 12h4.5M15 12h5" stroke="${SHADE}" stroke-width="1.6"/>`,
+    // Hand grenade.
+    grenade: `<ellipse cx="11" cy="14.5" rx="6.6" ry="7.2" fill="currentColor"/>
+              <rect x="8.3" y="4.6" width="5.4" height="3.4" rx="0.9" fill="currentColor"/>
+              <path d="M13.2 5.2l4.6-1.8 1.2 2.6-4.4 1.8" fill="currentColor"/>
+              <circle cx="19.5" cy="3.6" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M4.6 12.5h12.8M4.6 16.5h12.8M11 7.5v14" stroke="${SHADE}" stroke-width="1.3"/>`,
+    dice: `<rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="currentColor"/>
+           <circle cx="8.3" cy="8.3" r="1.6" fill="${SHADE}"/><circle cx="12" cy="12" r="1.6" fill="${SHADE}"/><circle cx="15.7" cy="15.7" r="1.6" fill="${SHADE}"/>
+           <circle cx="15.7" cy="8.3" r="1.6" fill="${SHADE}"/><circle cx="8.3" cy="15.7" r="1.6" fill="${SHADE}"/>`,
+    play: `<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>`,
+    gear: `<circle cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" stroke-width="3.6" stroke-dasharray="3.1 2.08"/>
+           <circle cx="12" cy="12" r="4.8" fill="none" stroke="currentColor" stroke-width="2.2"/>`,
+    soundOn: `<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/>
+              <path d="M15 9a4.2 4.2 0 0 1 0 6M17.4 6.6a7.6 7.6 0 0 1 0 10.8" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/>`,
+    soundOff: `<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/>
+               <path d="M15.5 9.5l5 5M20.5 9.5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+    flip: `<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+           <path d="M4 3.8v4.8h4.8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    // Zombie silhouettes for the guide. Runner: mid-sprint, arms reaching forward.
+    runner: `<circle cx="15.2" cy="4" r="2.2" fill="currentColor"/>
+             <path d="M13.6 6.6l-3.4 5.6 2.6 2.4-1.4 6.4h2.2l1.8-6.6-1.6-2.6 1.8-2.6 2.2 2.2 3.4-.6-.4-1.8-2.4.2z" fill="currentColor"/>
+             <path d="M10.6 11.8l-3.6 3.4-3.4-.8-.4 1.8 4.6 1.4 3.8-3z" fill="currentColor"/>
+             <path d="M13 7.2l-4.6.8-2.6 2.4 1.2 1.2 2.6-1.6 2.6-.2z" fill="currentColor"/>`,
+    // Walker: upright and stiff, both arms straight out, dragging a foot.
+    walker: `<circle cx="10" cy="4" r="2.2" fill="currentColor"/>
+             <path d="M8.2 7h3.8l.6 6.4-1 .8.8 7.8H10.2l-.7-6.2-.9 6.2H6.4l1-8.2-.6-.8z" fill="currentColor"/>
+             <path d="M11.4 7.4h9v1.8h-8.4zM11.2 10h8.2v1.7h-7.8z" fill="currentColor"/>`,
+    // Crawler: flat on the ground, pulling itself forward, with a spark (it explodes).
+    crawler: `<circle cx="17.6" cy="14.4" r="2.1" fill="currentColor"/>
+              <path d="M3 17.6c2.4-.7 6-1.3 9.4-1.5l3.6-.6.4 2.1-3 .9 3.6 1.8-1 1.4-4.8-1.5-8 .5z" fill="currentColor"/>
+              <path d="M15.6 15.6l3.4 2.2 2.4-.4.2 1.6-3.2.7-3.6-2z" fill="currentColor"/>
+              <path d="M8 6.5l1 2.4 2.6.3-2 1.6.6 2.5L8 12l-2.2 1.3.6-2.5-2-1.6 2.6-.3z" fill="currentColor"/>`,
+    warning: `<path d="M12 3.2L22 20H2z" fill="currentColor"/><path d="M12 9.5v5" stroke="${SHADE}" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="${SHADE}"/>`,
+};
+
+export type IconName = keyof typeof PATHS;
+
+/** An inline icon element (inherits colour and font size). */
+export function icon(name: IconName, className = ''): HTMLSpanElement {
+    const el = document.createElement('span');
+    el.className = `icon icon-${name}${className ? ' ' + className : ''}`;
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">${PATHS[name]}</svg>`;
+    return el;
+}

@@ -14,6 +14,10 @@ export const GameplayConfig = {
         /** How strongly a spot on a trail beats a flat spot off it. */
         trailPreference: 2,
         repairChance: 0.05,
+        /** Rifles (ammo) and grenades: rarer than fuel; a little more common near the start. */
+        gunChanceNear: 0.08,
+        gunChanceFar: 0.025,
+        grenadeChance: 0.05,
         /** Never on slopes steeper than this (degrees): you'd never reach them. */
         maxSlope: 24,
         /** Fraction of the tank one can refills / of health one kit repairs. */
@@ -57,15 +61,7 @@ export const GameplayConfig = {
         despawnDistance: 190,
         /** Seconds between spawns while below the target (halved at night). */
         spawnInterval: 0.35,
-        /** Speeds (m/s): shambling around; chasing by day (a jog) and by night (a sprint). */
-        walkSpeed: 1.1,
-        dayChaseSpeed: 2.5,
-        runSpeed: 5.6,
-        /** They notice the truck within this distance (m): close by day, far at night. */
-        noticeDay: 14,
-        noticeNight: 85,
-        /** By day they lose interest after this many seconds of chasing (or once you're ~2× notice away)… */
-        dayPatience: 7,
+        /** (Speeds, notice distances and patience are per kind: see zombieTypes.) By day a zombie that gives up… */
         /** …and then ignore the truck for this long. At night they never give up. */
         dayCalm: 10,
         /** At night, a zombie that starts chasing brings every zombie within this radius (m) with it: a herd. */
@@ -82,13 +78,94 @@ export const GameplayConfig = {
         /** …and are shaken off above this (~32 km/h). */
         shakeOffSpeed: 9,
         attackRange: 1.1,
-        coinsPerKill: 5,
-        /** Chance a kill also drops a fuel can. */
-        fuelDropChance: 0.08,
-        /** Model + textures in public/. */
-        model: 'models/zombie',
-        texture: 'textures/zombie.png',
-        emissive: 'textures/zombie_emission.png',
+        /**
+         * Drops are rare: about 1 kill in 10 leaves a pile of coins, 1 in 20 a weapon (a rifle or
+         * a grenade, half and half), 1 in 25 a fuel can. They lie where the zombie fell.
+         */
+        coinDropChance: 0.1,
+        coinsPerDrop: 10,
+        weaponDropChance: 0.05,
+        fuelDropChance: 0.04,
+        /** Bullets it takes to kill a runner or walker (picked per zombie), and a crawler. */
+        bulletsMin: 2,
+        bulletsMax: 3,
+        crawlerBullets: 2,
+        /**
+         * Which kinds spawn, by share of new zombies: by day only runners (a few, they chase you
+         * until you get away); at night mostly runners with walkers and a few crawlers.
+         * `maxCrawlers` caps crawlers alive at once.
+         */
+        mixDay: { runner: 1, walker: 0, crawler: 0 },
+        mixNight: { runner: 0.62, walker: 0.25, crawler: 0.13 },
+        maxCrawlers: 4,
+    },
+
+    /**
+     * The three kinds of zombie. Speeds in m/s, distances in m. Every kind can be run over;
+     * `runner` and `walker` grab and claw at a slow truck, a `crawler` blows up next to it.
+     */
+    zombieTypes: {
+        runner: {
+            model: 'models/zombie', texture: 'textures/zombie.png', emissive: 'textures/zombie_emission.png' as string | null, gltfUVs: false,
+            // By day: notice you within 25 m and sprint after you, but give up once you're ~45 m
+            // away (1.8 × notice) — get away and they stop. At night: relentless herd.
+            walkSpeed: 1.1, chaseSpeedDay: 4.5, chaseSpeedNight: 5.6,
+            noticeDay: 25, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
+            radius: 0.35, clawMultiplier: 1,
+        },
+        walker: {
+            // Slow and dogged: walks after you day and night, never runs, rarely gives up.
+            model: 'models/walker', texture: 'textures/walker.jpg', emissive: null as string | null, gltfUVs: true,
+            walkSpeed: 0.8, chaseSpeedDay: 1.2, chaseSpeedNight: 1.5,
+            noticeDay: 22, noticeNight: 60, dayPatience: 25, herds: false, grabs: true, explodes: false,
+            radius: 0.35, clawMultiplier: 0.5,
+        },
+        crawler: {
+            // Crawls at the truck and blows up next to it — taking any zombies nearby with it.
+            model: 'models/crawler', texture: 'textures/crawler.jpg', emissive: null as string | null, gltfUVs: true,
+            walkSpeed: 0.5, chaseSpeedDay: 1.0, chaseSpeedNight: 1.4,
+            noticeDay: 30, noticeNight: 70, dayPatience: 40, herds: false, grabs: false, explodes: true,
+            radius: 0.5, clawMultiplier: 0,
+        },
+    },
+
+    /** The roof gun and grenades. */
+    weapons: {
+        /** Rounds per rifle pickup, and the most you can carry. */
+        ammoPerPickup: 60,
+        maxAmmo: 300,
+        maxGrenades: 5,
+        /** Shots per second while F is held. */
+        fireRate: 6,
+        /** Automatic aim: targets within this range (m) and this half-angle (rad) of straight ahead. */
+        autoRange: 45,
+        autoCone: 1.05,
+        /** Manual aim: targets this close to where the camera looks (rad), within range. */
+        manualCone: 0.09,
+        manualRange: 70,
+        /** Grenades: seconds on the ground before going off; how far you can throw (m). */
+        grenadeFuse: 0.55,
+        throwRange: 22,
+        /** With this many zombies within 6 m of the truck, the grenade goes down right beside you. */
+        surroundedCount: 3,
+        /** Shots leave from the front side windows (truck space, m): half-width, height, forward. */
+        windowSide: 1.02,
+        windowHeight: 1.05,
+        windowForward: 0.35,
+    },
+
+    /** Crawler blasts and grenades. */
+    explosions: {
+        /** A crawler starts its fuse this close to the truck (m)… */
+        crawlerTrigger: 2.2,
+        /** …and goes off this many seconds later (or at once if run over or shot). */
+        crawlerFuse: 0.7,
+        /** Zombies within this radius of any blast die (m). */
+        radius: 7,
+        /** A crawler blast right next to the truck costs this much health (less further away; grenades never). */
+        crawlerDamage: 0.06,
+        /** …and shoves it (N·s at the centre). */
+        crawlerShove: 9000,
     },
     /** What a crowd does to the truck (forces in newtons, per zombie). See HordePhysics.ts. */
     horde: {

@@ -6,6 +6,8 @@ import { loadVehicleModel } from "@/vehicle/VehicleModel";
 import { AudioManager } from "@/audio/AudioManager";
 import { loadVegetationAssets } from "@/world/VegetationAssets";
 import { loadZombieAsset } from "@/gameplay/zombies/ZombieAsset";
+import { ZOMBIE_TYPES } from "@/gameplay/zombies/ZombieManager";
+import { loadProps } from "@/gameplay/Props";
 import { GameplayConfig } from "@/config/GameplayConfig";
 
 /**
@@ -25,15 +27,23 @@ function boot() {
             console.warn("Trees and rocks failed to load, continuing without them:", err);
             return undefined;
         }),
-        loadZombieAsset(GameplayConfig.zombies.model, GameplayConfig.zombies.texture, GameplayConfig.zombies.emissive).catch((err) => {
-            console.warn("Zombies failed to load, continuing without them:", err);
+        // Each kind of zombie loads on its own: if one fails, the others still come.
+        Promise.all(ZOMBIE_TYPES.map((t) => {
+            const c = GameplayConfig.zombieTypes[t];
+            return loadZombieAsset(c.model, c.texture, c.emissive, !c.gltfUVs)
+                .then((a) => [t, a] as const)
+                .catch((err) => { console.warn(`Zombie "${t}" failed to load, continuing without it:`, err); return [t, undefined] as const; });
+        })).then((list) => Object.fromEntries(list.filter(([, a]) => a)) as Assets["zombieAssets"]),
+        loadProps().catch((err) => {
+            console.warn("Houses, rifle and grenade models failed to load, continuing without them:", err);
             return undefined;
         }),
-    ]).then(([, vehicleModel, , vegetationAssets, zombieAsset]) => ({ vehicleModel, vegetationAssets, zombieAsset }));
+    ]).then(([, vehicleModel, , vegetationAssets, zombieAssets, props]) => ({ vehicleModel, vegetationAssets, zombieAssets, props }));
 
     const app = new App(assets, audio);
     // Dev only: poke at the game from the browser console (window.app).
     if (import.meta.env.DEV) (window as unknown as { app: App }).app = app;
+    if (import.meta.env.DEV) import("@/world/HousePlacement").then((m) => { (window as unknown as { __houses: unknown }).__houses = m.housesInCell; });
 }
 
 boot();

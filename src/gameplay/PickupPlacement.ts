@@ -1,7 +1,8 @@
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import { GameplayConfig } from '@/config/GameplayConfig';
 
-export type PickupType = 'fuel' | 'repair';
+/** Seeded pickups. Fuel and repair can be carried in the inventory; rifles and grenades arm the truck. */
+export type PickupType = 'fuel' | 'repair' | 'gun' | 'grenade';
 
 /** One pickup spot in WORLD coordinates. `id` is stable: same seed + same cell → same id. */
 export interface PickupSpot {
@@ -51,6 +52,8 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
 
     tryPlace('fuel', 11, cfg.fuelChanceNear + (cfg.fuelChanceFar - cfg.fuelChanceNear) * far);
     tryPlace('repair', 101, cfg.repairChance);
+    tryPlace('gun', 211, cfg.gunChanceNear + (cfg.gunChanceFar - cfg.gunChanceNear) * far);
+    tryPlace('grenade', 307, cfg.grenadeChance);
     return out;
 }
 

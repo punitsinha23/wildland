@@ -33,10 +33,12 @@ interface Drop {
 
 const MAX_PER_KIND = 128;
 const MAX_COINS = 96;
-const COIN_MAGNET = 16;   // m: coins closer than this fly to the truck
-const COIN_SPEED = 22;    // m/s
+/** Coins stay where they fell for this long (s): drive over them to pick them up. */
+const COIN_LIFETIME = 120;
 const BEAM_HEIGHT = 16;
-const TYPES: PickupType[] = ['fuel', 'repair'];
+const TYPES: PickupType[] = ['fuel', 'repair', 'gun', 'grenade'];
+/** Beam colour per pickup: orange fuel, green repair, blue rifle, red grenade. */
+const BEAM_COLOUR: Record<PickupType, number> = { fuel: 0xffa040, repair: 0x6cff8a, gun: 0x60b0ff, grenade: 0xff5050 };
 
 /**
  * The pickups around the car: which ones exist (from the seeded placement), drawing them
@@ -69,17 +71,17 @@ export class PickupField {
         this.spawnZ = spawnWZ;
         const beamGeo = new THREE.CylinderGeometry(0.25, 0.35, 1, 12, 1, true).translate(0, 0.5, 0);
         for (const type of TYPES) {
-            const beam = new THREE.InstancedMesh(beamGeo, beamMaterial(type === 'fuel' ? 0xffa040 : 0x6cff8a), MAX_PER_KIND);
+            const beam = new THREE.InstancedMesh(beamGeo, beamMaterial(BEAM_COLOUR[type]), MAX_PER_KIND);
             beam.frustumCulled = false; // instances spread over ~1 km; one big bound isn't worth computing
             beam.count = 0;
             beam.renderOrder = 2;
             this.group.add(beam);
             this.kinds[type] = { parts: [], beam, active: [] };
-            this.setModel(type, type === 'fuel' ? placeholderFuelCan() : placeholderRepairKit());
+            this.setModel(type, type === 'repair' ? placeholderRepairKit() : placeholderFuelCan()); // gun/grenade get real models via setModel
         }
-        const coin = new THREE.CylinderGeometry(0.32, 0.32, 0.07, 18).rotateX(Math.PI / 2);
+        const coin = new THREE.CylinderGeometry(0.2, 0.2, 0.05, 16).rotateX(Math.PI / 2);
         this.coins = new THREE.InstancedMesh(coin, new THREE.MeshStandardMaterial({
-            color: 0xffc83d, metalness: 0.9, roughness: 0.25, emissive: 0x553300,
+            color: 0xffc83d, metalness: 0.9, roughness: 0.25, emissive: 0x7a4a00,
         }), MAX_COINS);
         this.coins.frustumCulled = false;
         this.coins.castShadow = true;
@@ -94,7 +96,7 @@ export class PickupField {
         const a = Math.random() * Math.PI * 2;
         this.drops.push({
             id: `drop:${this.nextDrop++}`, type, value, x: worldX, y: y + 0.6, z: worldZ,
-            vx: Math.sin(a) * 1.5, vy: 5, vz: Math.cos(a) * 1.5, ttl: type === 'coin' ? 45 : 120,
+            vx: Math.sin(a) * 1.5, vy: 5, vz: Math.cos(a) * 1.5, ttl: type === 'coin' ? COIN_LIFETIME : 120,
         });
     }
 
@@ -140,7 +142,7 @@ export class PickupField {
         }
 
         const taken: Collected[] = [];
-        this.updateDrops(dt, carWX, carRender.y, carWZ, collect, accept, taken);
+        this.updateDrops(dt, carWX, carWZ, collect, accept, taken);
         if (collect) {
             const r2 = this.cfg.pickupRadius ** 2;
             for (const type of TYPES) {
@@ -185,7 +187,7 @@ export class PickupField {
     }
 
     get activeCount(): number {
-        return this.kinds.fuel.active.length + this.kinds.repair.active.length;
+        return TYPES.reduce((n, t) => n + this.kinds[t].active.length, 0);
     }
 
     // --- internals -------------------------------------------------------------
@@ -215,30 +217,21 @@ export class PickupField {
         }
     }
 
-    /** Dropped items: fall, land, expire; coins home in on the truck; collect what touches it. */
-    private updateDrops(dt: number, carX: number, carY: number, carZ: number, collect: boolean,
+    /** Dropped items: fall, land, wait to be driven over (or expire); collect what the truck touches. */
+    private updateDrops(dt: number, carX: number, carZ: number, collect: boolean,
         accept: (type: PickupType) => boolean, taken: Collected[]): void {
         const r2 = this.cfg.pickupRadius ** 2;
         this.drops = this.drops.filter((d) => {
             d.ttl -= dt;
             if (d.ttl <= 0) return false;
-            const dx = carX - d.x, dz = carZ - d.z, dy = carY + 0.8 - d.y;
-            const dist = Math.hypot(dx, dy, dz);
-            if (d.type === 'coin' && collect && dist < COIN_MAGNET) {
-                // Fly to the truck, faster as it gets close.
-                const step = Math.min(dist, COIN_SPEED * dt * (1.5 - dist / COIN_MAGNET));
-                d.x += (dx / dist) * step; d.y += (dy / dist) * step; d.z += (dz / dist) * step;
-                d.vx = d.vz = d.vy = 0;
-                if (dist < 1.6) { taken.push({ id: d.id, type: 'coin', value: d.value }); return false; }
-                return true;
-            }
+            const dx = carX - d.x, dz = carZ - d.z;
             // Ballistic pop, then rest on the ground.
             const ground = this.gen.height(d.x, d.z);
             d.vy -= 18 * dt;
             d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
             if (d.y < ground + 0.05) { d.y = ground + 0.05; d.vx = d.vz = d.vy = 0; }
-            if (collect && d.type !== 'coin' && dx * dx + dz * dz < r2 && accept(d.type)) {
-                taken.push({ id: d.id, type: d.type, value: 1 });
+            if (collect && dx * dx + dz * dz < r2 && (d.type === 'coin' || accept(d.type))) {
+                taken.push({ id: d.id, type: d.type, value: d.type === 'coin' ? d.value : 1 });
                 return false;
             }
             return true;
@@ -249,7 +242,7 @@ export class PickupField {
         let coins = 0;
         for (const d of this.drops) {
             if (d.type !== 'coin') continue;
-            _pos.set(this.origin.toRenderX(d.x), d.y + 0.35, this.origin.toRenderZ(d.z));
+            _pos.set(this.origin.toRenderX(d.x), d.y + 0.25, this.origin.toRenderZ(d.z));
             _quat.setFromAxisAngle(UP, this.time * 4 + coins);
             _mat.compose(_pos, _quat, ONE);
             this.coins.setMatrixAt(coins++, _mat);

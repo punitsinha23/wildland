@@ -1,0 +1,248 @@
+{
+ "house1": {
+  "triangles": 4334,
+  "size": [
+   7.334,
+   7,
+   10.856
+  ],
+  "collider": {
+   "min": [
+    -3.679,
+    0,
+    -5.43
+   ],
+   "max": [
+    3.673,
+    7.017,
+    5.438
+   ],
+   "fromColliderMesh": true
+  },
+  "position": {
+   "offset": 0,
+   "length": 17448,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 69792,
+   "length": 17448,
+   "type": "Float32Array"
+  },
+  "color": {
+   "offset": 139584,
+   "length": 17448,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 209376,
+   "length": 13002,
+   "type": "Uint16Array"
+  }
+ },
+ "house4": {
+  "triangles": 4189,
+  "size": [
+   6.391,
+   7.5,
+   10.843
+  ],
+  "collider": {
+   "min": [
+    -3.195,
+    0,
+    -5.422
+   ],
+   "max": [
+    3.195,
+    7.505,
+    5.422
+   ],
+   "fromColliderMesh": true
+  },
+  "position": {
+   "offset": 235380,
+   "length": 18459,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 309216,
+   "length": 18459,
+   "type": "Float32Array"
+  },
+  "color": {
+   "offset": 383052,
+   "length": 18459,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 456888,
+   "length": 12567,
+   "type": "Uint16Array"
+  }
+ },
+ "house5": {
+  "triangles": 4432,
+  "size": [
+   7.595,
+   7,
+   7.617
+  ],
+  "collider": {
+   "min": [
+    -3.814,
+    0,
+    -3.83
+   ],
+   "max": [
+    3.801,
+    7.007,
+    3.83
+   ],
+   "fromColliderMesh": true
+  },
+  "position": {
+   "offset": 482024,
+   "length": 17256,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 551048,
+   "length": 17256,
+   "type": "Float32Array"
+  },
+  "color": {
+   "offset": 620072,
+   "length": 17256,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 689096,
+   "length": 13296,
+   "type": "Uint16Array"
+  }
+ },
+ "cottage": {
+  "triangles": 1296,
+  "size": [
+   8.862,
+   6.5,
+   9.732
+  ],
+  "collider": {
+   "min": [
+    -4.431,
+    0,
+    -4.866
+   ],
+   "max": [
+    4.431,
+    6.5,
+    4.866
+   ],
+   "fromColliderMesh": false
+  },
+  "position": {
+   "offset": 715688,
+   "length": 4296,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 732872,
+   "length": 4296,
+   "type": "Float32Array"
+  },
+  "color": {
+   "offset": 750056,
+   "length": 4296,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 767240,
+   "length": 3888,
+   "type": "Uint16Array"
+  }
+ },
+ "grenade": {
+  "triangles": 730,
+  "size": [
+   0.101,
+   0.14,
+   0.112
+  ],
+  "collider": {
+   "min": [
+    -0.051,
+    0,
+    -0.056
+   ],
+   "max": [
+    0.051,
+    0.14,
+    0.056
+   ],
+   "fromColliderMesh": false
+  },
+  "position": {
+   "offset": 775016,
+   "length": 4176,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 791720,
+   "length": 4176,
+   "type": "Float32Array"
+  },
+  "color": {
+   "offset": 808424,
+   "length": 4176,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 825128,
+   "length": 2190,
+   "type": "Uint16Array"
+  }
+ },
+ "rifle": {
+  "triangles": 6109,
+  "size": [
+   0.95,
+   0.311,
+   0.089
+  ],
+  "collider": {
+   "min": [
+    -0.475,
+    0,
+    -0.045
+   ],
+   "max": [
+    0.475,
+    0.311,
+    0.045
+   ],
+   "fromColliderMesh": false
+  },
+  "position": {
+   "offset": 829508,
+   "length": 28287,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 942656,
+   "length": 28287,
+   "type": "Float32Array"
+  },
+  "color": {
+   "offset": 1055804,
+   "length": 28287,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 1168952,
+   "length": 18327,
+   "type": "Uint16Array"
+  }
+ }
+}

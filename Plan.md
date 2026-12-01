@@ -254,6 +254,23 @@ Asset pipeline: `node scripts/build-zombie.mjs <unzipped zombie pack>` bakes the
 
 **Done when:** at night a horde chases you, you plough through it, and coins and fuel spill out, at 30+ FPS on the target laptop.
 
+### Milestone 7.5 — More zombies, weapons and houses
+- [x] Asset pipeline: `scripts/build-zombie.mjs <runner|walker|crawler> <source>` (FBX or glTF; crawler simplified 30.6k → 6k triangles) and `scripts/build-props.mjs` (houses, grenade, rifle → one vertex-coloured file; the house palette texture is baked into vertex colours)
+- [x] Three kinds of zombie (one instanced draw call each): runners (the night herd), walkers (slow, dogged, claw if you stop), crawlers (crawl at you and blow up next to the truck: a little damage, a shove, and every zombie within 7 m dies — chain reactions included). Day: only runners (notice within 25 m, sprint after you, give up once you're ~45 m away); night: mostly runners, some walkers, ≤4 crawlers
+- [x] Rifle: pick up a rifle (blue beam) for 60 rounds; hold **F** to shoot from the front side window facing the target (no gun model on the truck). Automatic aim (nearest zombie ahead, crawlers first) or manual (where the camera looks) in Settings → Controls. Reticle on the target
+- [x] Grenades (red beam, max 5): **G** throws one at the biggest group, or right beside you when surrounded; kills everything within 7 m, never hurts the truck
+- [x] Explosions: fireball, smoke, shock ring, light flash, sound, camera shake, gore
+- [x] Sounds: each kind of zombie has its own voice (`audio/zombies/walker.mp3`, `crawler.mp3`; runners keep `zombie-groan.mp3`), a flesh impact whenever a zombie is hit, and a crunch when the truck crashes into something solid (`audio/fx/`); gunshots from `audio/fx/gunshot.mp3` (four recorded shots, one picked per round)
+- [x] Houses: 4 types, a few groups beside the roads (~20 per 64 km²), seeded; solid colliders near the truck; trees kept out; zombies walk around them. Four draw calls
+- [x] Zombies take 2–3 bullets (crawlers 2); wounded ones reel and bleed
+- [x] Rare drops: ~1 kill in 10 drops a pile of 10 coins, 1 in 20 a rifle or grenade, 1 in 25 fuel
+- [x] Coins stay where the zombie fell (2 minutes): drive over them to collect (small coins)
+- [x] No emojis: HUD, toasts, menu and flip button use the game's own SVG icons (`src/ui/Icons.ts`)
+- [x] Camera keeps the height/zoom/tilt you set (saved), follows the truck without dropping back at speed, no speed zoom
+- [x] "How to survive" guide (the three kinds of zombie, the goal, pickups, keys): opens by itself before the first game, and from the main menu any time
+- [x] Banners: "Gather while it's light" when a run starts, "Night is falling" at dusk, "Dawn" in the morning
+- [x] Credits screen (CC-BY assets credited; some authors still to fill in, see `src/config/Credits.ts`)
+
 ### Milestone 8 — Progression & Upgrades (1 week)
 - [ ] Coins persist between runs (`SaveService`)
 - [ ] Garage screen between runs: upgrades bought with coins: fuel tank, armour (max health), ram bumper (lower kill speed threshold, less damage), engine, tyres

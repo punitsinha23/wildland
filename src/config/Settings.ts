@@ -45,7 +45,11 @@ export interface PlayerSettings extends QualitySettings {
     /** World seed: same seed → same world. */
     seed: string;
     cameraMode: CameraMode;
+    /** The player's camera framing per mode (height, zoom, tilt), kept until they change it. */
+    cameraViews?: Partial<Record<'chase' | 'far', { distance: number; height: number; pitch: number }>>;
     invertCameraY: boolean;
+    /** Gun aiming: 'auto' picks the nearest zombie ahead; 'manual' shoots where the camera looks. */
+    aimMode: 'auto' | 'manual';
     /** Mouse-drag look speed multiplier (1 = default). */
     mouseSensitivity: number;
     /** Volumes 0..1. "engine" = engine + road rumble; "effects" = skids, landings, wind. */
@@ -59,6 +63,8 @@ export interface PlayerSettings extends QualitySettings {
     keyBindings: Partial<Record<string, string[]>>;
     /** FPS meter, tuning panel and debug readout (toggle with F3). */
     showDebug: boolean;
+    /** The "How to survive" guide has been shown (it opens by itself before the first game). */
+    seenGuide: boolean;
 }
 
 const KEY = 'settings.v1';
@@ -66,9 +72,9 @@ const KEY = 'settings.v1';
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
         quality: level, ...QualityPresets[level], timeOfDay: 15, timeScale: 1, glare: 1,
-        seed: WorldConfig.seed, cameraMode: 'chase', invertCameraY: false, mouseSensitivity: 1,
+        seed: WorldConfig.seed, cameraMode: 'chase', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
-        keyBindings: {}, showDebug: false,
+        keyBindings: {}, showDebug: false, seenGuide: false,
     };
 }
 

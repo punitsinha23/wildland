@@ -13,17 +13,20 @@ export class ZombieRenderer {
     readonly mesh: THREE.InstancedMesh;
     private frames: THREE.InstancedBufferAttribute;
     private asset: ZombieAsset;
+    /** How many zombies this renderer can draw. */
+    readonly capacity: number;
 
     constructor(scene: THREE.Scene, asset: ZombieAsset, max: number) {
         this.asset = asset;
+        this.capacity = max;
         const geometry = asset.geometry.clone();
         this.frames = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3);
         this.frames.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aFrames', this.frames);
 
         const material = new THREE.MeshStandardMaterial({
-            map: asset.map, emissiveMap: asset.emissiveMap, emissive: 0xffb060, emissiveIntensity: 2.5,
-            roughness: 0.85, metalness: 0,
+            map: asset.map, roughness: 0.85, metalness: 0,
+            ...(asset.emissiveMap ? { emissiveMap: asset.emissiveMap, emissive: 0xffb060, emissiveIntensity: 2.5 } : {}),
         });
         material.color.setScalar(1.35); // the texture is dark and muddy; lift it so they read against the dirt
         skinWithTexture(material, asset.animTexture, true);

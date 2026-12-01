@@ -1,10 +1,12 @@
+import { icon } from '@/ui/Icons';
 /** "Flip upright" button shown when the vehicle is stuck on its side or roof. */
 export class FlipPrompt {
     private el = document.createElement('button');
     private visible = false;
 
     constructor(onFlip: () => void) {
-        this.el.innerHTML = '⟲ Flip upright <kbd>R</kbd>';
+        this.el.append(icon('flip'), 'Flip upright');
+        this.el.insertAdjacentHTML('beforeend', '<kbd>R</kbd>');
         Object.assign(this.el.style, {
             position: 'fixed', left: '50%', bottom: '18%', transform: 'translateX(-50%)',
             padding: '12px 22px', font: '600 18px/1 system-ui, sans-serif', color: '#fff',

@@ -4,18 +4,23 @@ import { InputManager, resolveBindings } from '@/input/InputManager';
 import type { AudioManager } from '@/audio/AudioManager';
 import type { VegetationAsset } from '@/world/VegetationAssets';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
+import type { ZombieType } from '@/gameplay/zombies/ZombieManager';
+import type { Props } from '@/gameplay/Props';
 import { loadSettings, saveSettings, type PlayerSettings } from '@/config/Settings';
 import { MainMenu } from '@/ui/MainMenu';
 import { LoadingScreen } from '@/ui/LoadingScreen';
 import { PauseMenu } from '@/ui/PauseMenu';
 import { SettingsMenu } from '@/ui/SettingsMenu';
 import { GameOverScreen } from '@/ui/GameOver';
+import { CreditsScreen } from '@/ui/CreditsScreen';
+import { GuideScreen } from '@/ui/GuideScreen';
 import { keyLabel } from '@/input/InputManager';
 
 export interface Assets {
     vehicleModel?: THREE.Group;
     vegetationAssets?: VegetationAsset[];
-    zombieAsset?: ZombieAsset;
+    zombieAssets?: Partial<Record<ZombieType, ZombieAsset>>;
+    props?: Props;
 }
 
 /** Longest we wait for terrain before letting the player in anyway (slow machines). */
@@ -51,11 +56,14 @@ export class App {
     private pauseMenu: PauseMenu;
     private settingsMenu: SettingsMenu;
     private gameOver: GameOverScreen;
+    private credits = new CreditsScreen();
+    private guide = new GuideScreen();
 
     constructor(assets: Promise<Assets>, audio?: AudioManager) {
         this.assets = assets;
         this.audio = audio;
-        this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.openSettings());
+        this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.openSettings(), () => this.credits.open(() => {}),
+            () => this.guide.open(this.input.bindings, false, () => {}));
         this.pauseMenu = new PauseMenu({
             resume: () => this.resume(),
             settings: () => this.openSettings(),
@@ -126,6 +134,15 @@ export class App {
     }
 
     private play(seed: string): void {
+        // First game ever: the guide comes first ("Start" then carries on with Play).
+        if (!this.settings.seenGuide) {
+            this.guide.open(this.input.bindings, true, () => {
+                this.settings.seenGuide = true;
+                saveSettings(this.settings);
+                this.play(seed);
+            });
+            return;
+        }
         if (seed !== (this.game?.seed ?? this.settings.seed)) {
             // New world: save the seed and start fresh (see the class comment).
             this.settings.seed = seed;
@@ -180,6 +197,8 @@ export class App {
 
     private onPauseKey(): void {
         if (this.settingsMenu.visible) { this.settingsMenu.close(); return; }
+        if (this.credits.visible) { this.credits.close(); return; }
+        if (this.guide.visible) { this.guide.hide(); return; } // Esc: back without starting
         const state = this.game?.state;
         if (state === 'playing') this.pause();
         else if (state === 'paused') this.resume();

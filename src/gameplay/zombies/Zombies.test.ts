@@ -1,0 +1,94 @@
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import { ZombieManager, emptyReport, type ZombieContext, type ZombieType } from '@/gameplay/zombies/ZombieManager';
+import { GameplayConfig } from '@/config/GameplayConfig';
+
+/** A manager on flat ground with no models (nothing is drawn), spawning off; zombies placed by hand. */
+function setup() {
+    const zm = new ZombieManager(new THREE.Scene(), {}, { height: () => 0, slope: () => 0 }, 1);
+    zm.spawning = false;
+    const pool = (zm as unknown as { pool: Record<string, unknown>[] }).pool;
+    const put = (type: ZombieType, x: number, z: number, state = 'idle') => {
+        const o = pool.find((p) => !p.alive)!;
+        Object.assign(o, { alive: true, type, state, x, z, y: 0, yaw: 0, speed: 0, thinkTimer: 99, calm: 99, voiceTimer: 99, fuse: 0 });
+        return pool.indexOf(o);
+    };
+    const ctx = (vx = 0, vz = 0): ZombieContext => ({
+        car: new THREE.Vector3(0, 0, 0), carYaw: 0, carVX: vx, carVZ: vz, viewYaw: 0, night: 0, runTime: 0,
+        toWorldX: (x) => x, toWorldZ: (z) => z,
+    });
+    return { zm, pool, put, ctx };
+}
+
+describe('zombie kinds, guns and blasts', () => {
+    it('automatic aim picks the nearest zombie ahead, preferring crawlers, ignoring ones behind', () => {
+        const { zm, put } = setup();
+        const behind = put('runner', 0, -5);
+        const near = put('runner', 1, 10);
+        const crawler = put('crawler', -2, 16);
+        const w = GameplayConfig.weapons;
+        const target = zm.findTarget(0, 0, 0, 1, w.autoCone, w.autoRange);
+        expect(target).not.toBe(behind);
+        expect(target).toBe(crawler); // 16 m away but counts as 8: stop it first
+        expect([near, crawler]).toContain(target);
+    });
+
+    it('a zombie takes 2–3 bullets: it reels and bleeds until the last one kills it; a crawler takes 2', () => {
+        const { zm, pool, put, ctx } = setup();
+        const c = GameplayConfig.zombies;
+        for (let n = 0; n < 20; n++) {
+            const i = put('runner', 0, 10);
+            pool[i].hp = c.bulletsMin + (n % (c.bulletsMax - c.bulletsMin + 1)); // as spawning would
+            const need = pool[i].hp as number;
+            let shots = 0, report = emptyReport();
+            while (pool[i].state !== 'dying' && shots < 10) {
+                report = emptyReport();
+                zm.shoot(i, 0, 0, ctx(), report);
+                shots++;
+                if (pool[i].state !== 'dying') { expect(report.wounds.length).toBe(1); expect(pool[i].stagger).toBeGreaterThan(0); }
+            }
+            expect(shots).toBe(need);
+            expect(shots).toBeGreaterThanOrEqual(c.bulletsMin);
+            expect(shots).toBeLessThanOrEqual(c.bulletsMax);
+            expect(report.kills.length).toBe(1);
+            pool[i].alive = false;
+        }
+        const cr = put('crawler', 0, 10);
+        pool[cr].hp = c.crawlerBullets;
+        const first = emptyReport(); zm.shoot(cr, 0, 0, ctx(), first);
+        expect(first.explosions.length).toBe(0);
+        const second = emptyReport(); zm.shoot(cr, 0, 0, ctx(), second);
+        expect(second.explosions.length).toBe(1);
+    });
+
+    it('a blast kills every zombie in range, spares those outside it, and sets crawlers off in a chain', () => {
+        const { zm, pool, put, ctx } = setup();
+        const r = GameplayConfig.explosions.radius;
+        put('runner', 2, 0); put('walker', 0, r - 1);
+        const far = put('runner', r + 5, 0);
+        const crawler = put('crawler', -3, 0);
+        const report = emptyReport();
+        zm.blast(0, 0, r, ctx(), report);
+        expect(report.kills.length).toBe(2);
+        expect(pool[far].state).toBe('idle');
+        // The crawler goes off a moment later, on its own.
+        const later = zm.update(0.5, ctx());
+        expect(later.explosions.length).toBe(1);
+        expect(pool[crawler].alive).toBe(false);
+    });
+
+    it('a crawler lights its fuse next to a slow truck, and goes off at once if run over', () => {
+        const { zm, pool, put, ctx } = setup();
+        const c = put('crawler', 0, 3.4, 'chase'); // just ahead of the bumper
+        let report = zm.update(1 / 60, ctx());
+        expect(pool[c].state).toBe('fuse');
+        let boom = 0;
+        for (let i = 0; i < 90 && !boom; i++) { report = zm.update(1 / 60, ctx()); boom = report.explosions.length; }
+        expect(boom).toBe(1);
+
+        const run = put('crawler', 0, 2.6, 'chase');
+        report = zm.update(1 / 60, ctx(0, 15)); // truck at 54 km/h into it
+        expect(report.explosions.length).toBe(1);
+        expect(pool[run].alive).toBe(false);
+    });
+});

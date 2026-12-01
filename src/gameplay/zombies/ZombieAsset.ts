@@ -18,7 +18,7 @@ export interface ZombieAsset {
     animTexture: THREE.DataTexture;
     clips: Record<ClipName, ZombieClip>;
     map: THREE.Texture;
-    emissiveMap: THREE.Texture;
+    emissiveMap: THREE.Texture | null;
     height: number;
 }
 
@@ -30,17 +30,19 @@ interface Meta {
     layout: Record<'position' | 'normal' | 'uv' | 'skinIndex' | 'skinWeight' | 'index' | 'anim', Entry & { type: string }>;
 }
 
-/** Load public/<base>.json + .bin and the textures. */
-export async function loadZombieAsset(base: string, texture: string, emissive: string): Promise<ZombieAsset> {
+/** Load public/<base>.json + .bin and the textures (emissive optional: glowing eyes). */
+/** `flipY`: false for models that came from glTF (their UVs expect the image top row at v = 0). */
+export async function loadZombieAsset(base: string, texture: string, emissive: string | null, flipY = true): Promise<ZombieAsset> {
     const root = import.meta.env.BASE_URL;
     const [meta, bin] = await Promise.all([
         fetch(root + base + '.json').then((r) => { if (!r.ok) throw new Error(`${base}.json: HTTP ${r.status}`); return r.json() as Promise<Meta>; }),
         fetch(root + base + '.bin').then((r) => { if (!r.ok) throw new Error(`${base}.bin: HTTP ${r.status}`); return r.arrayBuffer(); }),
     ]);
     const tl = new THREE.TextureLoader();
-    const [map, emissiveMap] = await Promise.all([tl.loadAsync(root + texture), tl.loadAsync(root + emissive)]);
+    const [map, emissiveMap] = await Promise.all([tl.loadAsync(root + texture), emissive ? tl.loadAsync(root + emissive) : null]);
     map.colorSpace = THREE.SRGBColorSpace;
-    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    map.flipY = flipY;
+    if (emissiveMap) emissiveMap.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
 
     const L = meta.layout;

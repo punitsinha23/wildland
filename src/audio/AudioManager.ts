@@ -33,6 +33,22 @@ const ZOMBIE_URL = 'audio/zombie-death.mp3';
 const GROAN_URL = 'audio/zombie-groan.mp3';
 /** The groan recording holds three separate groans (seconds): one is picked at random each time. */
 const GROAN_PARTS: [number, number][] = [[0.3, 2.65], [2.85, 5.3], [5.55, 7.8]];
+/** Per kind of zombie: its voice recording and the separate vocalisations in it (seconds). */
+type VoiceKind = 'runner' | 'walker' | 'crawler';
+const VOICES: Record<VoiceKind, { url: string; parts: [number, number][] | 'window'; pitch: [number, number] }> = {
+    runner: { url: GROAN_URL, parts: GROAN_PARTS, pitch: [0.88, 1.08] },
+    // One long groan: each time play a random 1.8 s stretch of it.
+    walker: { url: 'audio/zombies/walker.mp3', parts: 'window', pitch: [0.85, 1.0] },
+    // Five separate gurgles with silence between them.
+    crawler: { url: 'audio/zombies/crawler.mp3', parts: [[0.1, 1.05], [1.5, 2.7], [3.0, 3.9], [4.3, 6.3], [6.9, 7.95]], pitch: [0.95, 1.1] },
+};
+const WALKER_WINDOW = 1.8;
+const WALKER_LENGTH = 3.4; // the audible part of walker.mp3
+const FLESH_URL = 'audio/fx/flesh-impact.mp3';
+const CRASH_URL = 'audio/fx/hit-tree.mp3';
+const GUNSHOT_URL = 'audio/fx/gunshot.mp3';
+/** gunshot.mp3 holds four different shots (seconds, each with its echo): one is picked per round. */
+const GUNSHOT_PARTS: [number, number][] = [[0.12, 0.86], [1.36, 1.88], [4.34, 5.1], [5.6, 6.1]];
 const ROAD_URL = 'audio/road.mp3';
 const STARTER = { start: 0, end: 2.4 };     // seconds in engine.mp3
 const ENGINE_LOOP = { start: 3.0, end: 9.8 };
@@ -82,8 +98,13 @@ export class AudioManager {
     private voicesPlaying = 0;
     /** Recorded zombie grunt: death sound as-is, groans/snarls pitched down/up. Synth fallback without it. */
     private zombieSample?: AudioBuffer;
-    /** Recorded groans (GROAN_PARTS). Without it, groans/snarls are made from the death grunt. */
-    private groanSample?: AudioBuffer;
+    /** Recorded voices per kind of zombie. Without one, that kind's groans fall back to the death grunt / synthesis. */
+    private voiceSamples: Partial<Record<VoiceKind, AudioBuffer>> = {};
+    /** A zombie being hit (flesh impact) and the truck crashing into something solid. */
+    private fleshSample?: AudioBuffer;
+    private crashSample?: AudioBuffer;
+    private gunSample?: AudioBuffer;
+    private lastFlesh = 0;
     private grit?: Float32Array<ArrayBuffer>;
     private muted = false;
     private volume = 0.8;
@@ -180,11 +201,17 @@ export class AudioManager {
         this.engineLoop = this.makeLoop(engine, ENGINE_LOOP.start, ENGINE_LOOP.end);
         this.roadLoop = this.makeLoop(road, 1, road.duration - 1);
         // Optional: the game works (with synthesised voices) if this one is missing.
-        [this.zombieSample, this.groanSample] = await Promise.all([ZOMBIE_URL, GROAN_URL].map((url) =>
-            this.decode(base + url).catch((err) => {
-                console.warn(`${url} failed to load, falling back to other zombie sounds:`, err);
-                return undefined;
-            })));
+        const optional = (url: string) => this.decode(base + url).catch((err) => {
+            console.warn(`${url} failed to load, carrying on without it:`, err);
+            return undefined;
+        });
+        const kinds = Object.keys(VOICES) as VoiceKind[];
+        const [death, flesh, crash, gun, ...voices] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, ...kinds.map((k) => VOICES[k].url)].map(optional));
+        this.gunSample = gun;
+        this.zombieSample = death;
+        this.fleshSample = flesh;
+        this.crashSample = crash;
+        kinds.forEach((k, i) => { if (voices[i]) this.voiceSamples[k] = voices[i]; });
         if (this.wantStart) this.start();
     }
 
@@ -315,6 +342,124 @@ export class AudioManager {
         }
     }
 
+    /**
+     * Gunshot: one of the four recorded shots at random, slightly re-pitched so automatic fire
+     * doesn't sound like a loop. Falls back to a synthesised crack if the file didn't load.
+     */
+    gunshot(): void {
+        if (this.ctx.state !== 'running') return;
+        if (this.gunSample) {
+            const t = this.ctx.currentTime;
+            const [from, to] = GUNSHOT_PARTS[Math.floor(Math.random() * GUNSHOT_PARTS.length)];
+            const src = this.ctx.createBufferSource();
+            src.buffer = this.gunSample;
+            src.playbackRate.value = 0.94 + Math.random() * 0.12;
+            const len = (to - from) / src.playbackRate.value;
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.9, t);
+            g.gain.setValueAtTime(0.9, t + len - 0.08);
+            g.gain.linearRampToValueAtTime(0, t + len); // fade the echo out: no click at the cut
+            src.connect(g).connect(this.fxBus);
+            src.start(t, from, to - from);
+            return;
+        }
+        const ctx = this.ctx, t = ctx.currentTime;
+        const n = ctx.createBufferSource();
+        n.buffer = this.noise;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 900;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.55, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+        n.connect(hp).connect(g).connect(this.fxBus);
+        n.start(t, Math.random() * 1.5);
+        n.stop(t + 0.12);
+        this.blip(140, t, 0.08, 0.35, 'sine');
+    }
+
+    /**
+     * Explosion at a position (same coordinates as setListener): a deep boom (falling sine),
+     * a roar of low-passed noise sweeping down, and crackle on top. `size` ~1.
+     */
+    explosion(x: number, y: number, z: number, size = 1): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime;
+        const pan = this.panner(x, y, z, 12);
+        const boom = ctx.createOscillator();
+        boom.type = 'sine';
+        boom.frequency.setValueAtTime(90, t);
+        boom.frequency.exponentialRampToValueAtTime(28, t + 0.8);
+        const bg = ctx.createGain();
+        bg.gain.setValueAtTime(0.0001, t);
+        bg.gain.exponentialRampToValueAtTime(1.6 * size, t + 0.015);
+        bg.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+        boom.connect(bg).connect(pan);
+        boom.start(t);
+        boom.stop(t + 1.2);
+        const roar = ctx.createBufferSource();
+        roar.buffer = this.noise;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(3500, t);
+        lp.frequency.exponentialRampToValueAtTime(180, t + 1.4);
+        const rg = ctx.createGain();
+        rg.gain.setValueAtTime(1.3 * size, t);
+        rg.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+        roar.connect(lp).connect(rg).connect(pan);
+        roar.start(t, Math.random());
+        roar.stop(t + 1.7);
+        // Crackle: a few bright pops in the first half second (debris).
+        for (let i = 0; i < 6; i++) {
+            const at = t + 0.05 + Math.random() * 0.5;
+            const c = ctx.createBufferSource();
+            c.buffer = this.noise;
+            const hp = ctx.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.value = 2500;
+            const cg = ctx.createGain();
+            cg.gain.setValueAtTime(0.4 * size, at);
+            cg.gain.exponentialRampToValueAtTime(0.0001, at + 0.03);
+            c.connect(hp).connect(cg).connect(pan);
+            c.start(at, Math.random() * 1.5);
+            c.stop(at + 0.05);
+        }
+        roar.onended = () => pan.disconnect();
+    }
+
+    /**
+     * A zombie being hit — run over, shot or caught in a blast — at a position (same
+     * coordinates as setListener). `strength` 0..1 sets the volume. A few at once at most,
+     * so a blast that kills ten doesn't stack ten copies.
+     */
+    hitZombie(x: number, y: number, z: number, strength = 1): void {
+        if (this.ctx.state !== 'running' || !this.fleshSample) return;
+        const t = this.ctx.currentTime;
+        if (t - this.lastFlesh < 0.05) return;
+        this.lastFlesh = t;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.fleshSample;
+        src.playbackRate.value = 0.9 + Math.random() * 0.25;
+        const g = this.ctx.createGain();
+        g.gain.value = 0.5 + 0.7 * Math.min(1, strength);
+        const pan = this.panner(x, y, z, 6);
+        src.connect(g).connect(pan);
+        src.start(t);
+        src.onended = () => pan.disconnect();
+    }
+
+    /** The truck crashing into something solid (tree, rock, house). `strength` 0..1. */
+    crash(strength: number): void {
+        if (this.ctx.state !== 'running' || !this.crashSample || strength <= 0.05) return;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.crashSample;
+        src.playbackRate.value = 1.05 - 0.2 * Math.min(1, strength) + Math.random() * 0.1; // harder hits sound deeper
+        const g = this.ctx.createGain();
+        g.gain.value = 0.35 + 0.9 * Math.min(1, strength);
+        src.connect(g).connect(this.fxBus);
+        src.start();
+    }
+
     /** Coin collected: a short bright ding (rate-limited so a shower of coins doesn't clip). */
     coin(): void {
         if (this.ctx.state !== 'running') return;
@@ -347,10 +492,10 @@ export class AudioManager {
      *   snarl  — harsher, growling, shorter (chasing / clawing)
      *   scream — high, rising then choking off (run over)
      */
-    zombieVoice(kind: 'groan' | 'snarl' | 'scream', x: number, y: number, z: number): void {
+    zombieVoice(kind: 'groan' | 'snarl' | 'scream', x: number, y: number, z: number, type: VoiceKind = 'runner'): void {
         if (this.ctx.state !== 'running') return;
         if (kind !== 'scream' && this.voicesPlaying >= 4) return; // groans are long: keep a horde audible, not a wall
-        if (kind !== 'scream' && this.groanSample) { this.recordedGroan(kind, x, y, z); return; }
+        if (kind !== 'scream' && (this.voiceSamples[type] || this.voiceSamples.runner)) { this.recordedGroan(kind, x, y, z, type); return; }
         if (this.zombieSample) { this.sampledVoice(kind, x, y, z); return; }
         const ctx = this.ctx, t = ctx.currentTime + 0.01, r = Math.random;
         const v = {
@@ -476,13 +621,19 @@ export class AudioManager {
      * little random pitch so a horde doesn't sound like copies. Snarls are played faster,
      * brighter and with some grit. Short fades at both ends avoid clicks at the cut points.
      */
-    private recordedGroan(kind: 'groan' | 'snarl', x: number, y: number, z: number): void {
+    private recordedGroan(kind: 'groan' | 'snarl', x: number, y: number, z: number, type: VoiceKind): void {
         const ctx = this.ctx, t = ctx.currentTime + 0.01, r = Math.random;
-        const [from, to] = GROAN_PARTS[Math.floor(r() * GROAN_PARTS.length)];
-        const rate = kind === 'groan' ? 0.88 + r() * 0.2 : 1.1 + r() * 0.15;
+        // This kind's own recording (or the runner's if it failed to load), and which bit of it.
+        const own = this.voiceSamples[type] ? type : 'runner';
+        const voice = VOICES[own];
+        let from: number, to: number;
+        if (voice.parts === 'window') { from = r() * (WALKER_LENGTH - WALKER_WINDOW); to = from + WALKER_WINDOW; }
+        else [from, to] = voice.parts[Math.floor(r() * voice.parts.length)];
+        const [lo, hi] = voice.pitch;
+        const rate = (lo + r() * (hi - lo)) * (kind === 'snarl' ? 1.2 : 1); // snarls: faster, higher
         const length = (to - from) / rate;
         const src = ctx.createBufferSource();
-        src.buffer = this.groanSample!;
+        src.buffer = this.voiceSamples[own]!;
         src.playbackRate.value = rate;
         const vol = kind === 'groan' ? 0.8 : 1;
         const env = ctx.createGain();

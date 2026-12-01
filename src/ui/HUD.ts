@@ -1,4 +1,5 @@
 import { h } from '@/ui/dom';
+import { icon, type IconName } from '@/ui/Icons';
 
 export interface HudState {
     speedKmh: number;
@@ -20,7 +21,15 @@ export interface HudState {
     /** Compass bearing of the view in degrees: 0 = north (+Z), 90 = east (+X). */
     bearing: number;
     /** Something to steer towards (nearest fuel when low), shown on the compass; null hides it. */
-    target: { bearing: number; distance: number; icon: string } | null;
+    target: { bearing: number; distance: number; icon: IconName } | null;
+    /** Weapons: shown once you have them. `ammo` null = no gun yet. */
+    ammo: number | null;
+    grenades: number;
+    fireKey: string;
+    grenadeKey: string;
+    /** Where the gun is aimed, in screen pixels (null hides the reticle); `manual` shows a centre crosshair. */
+    reticle: { x: number; y: number } | null;
+    manualAim: boolean;
 }
 
 const PX_PER_DEG = 2;
@@ -41,15 +50,23 @@ export class HUD {
     private healthFill = h('div', { class: 'fill' });
     private fuelItems = h('span', { class: 'items' });
     private repairItems = h('span', { class: 'items' });
-    private coins = h('div', { class: 'coins' }, '🪙 0');
-    private kills = h('div', { class: 'kills', title: 'Zombies run over' }, '🧟 0');
+    private coinCount = h('span', {}, '0');
+    private killCount = h('span', {}, '0');
+    private coins = h('div', { class: 'coins', title: 'Coins' }, icon('coin'), this.coinCount);
+    private kills = h('div', { class: 'kills', title: 'Zombies killed' }, icon('skull'), this.killCount);
     private compass = h('div', { class: 'compass' });
     private strip = h('div', { class: 'strip' });
     private toastEl = h('div', { class: 'toast' });
+    private bannerEl = h('div', { class: 'banner' });
+    private bannerTimer = 0;
     private help = h('div', { class: 'help' });
     private marker = h('div', { class: 'marker' });
     private markerLabel = h('div', { class: 'marker-label' });
     private hurt = h('div', { class: 'hurt' });
+    private ammo = h('div', { class: 'weapon' });
+    private grenades = h('div', { class: 'weapon' });
+    private reticle = h('div', { class: 'reticle' });
+    private crosshair = h('div', { class: 'crosshair' });
     private hurtLevel = 0;
     private last: Record<string, string | number> = {};
     private sinceText = 1;
@@ -57,8 +74,8 @@ export class HUD {
     private helpTimer = 0;
 
     constructor() {
-        this.fuelMeter.append(h('span', {}, '⛽'), h('div', { class: 'track' }, this.fuelFill), this.fuelItems);
-        this.healthMeter.append(h('span', {}, '🔧'), h('div', { class: 'track' }, this.healthFill), this.repairItems);
+        this.fuelMeter.append(icon('fuel'), h('div', { class: 'track' }, this.fuelFill), this.fuelItems);
+        this.healthMeter.append(icon('health'), h('div', { class: 'track' }, this.healthFill), this.repairItems);
         this.fuelMeter.title = 'Fuel';
         this.healthMeter.title = 'Vehicle health';
         this.compass.append(this.strip);
@@ -71,7 +88,10 @@ export class HUD {
             this.markerLabel,
             h('div', { class: 'tally' }, this.kills, this.coins),
             this.toastEl,
-            h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter),
+            this.bannerEl,
+            h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter, h('div', { class: 'weapons' }, this.ammo, this.grenades)),
+            this.reticle,
+            this.crosshair,
             h('div', { class: 'speedo' },
                 h('div', {}, this.speed, h('span', { class: 'unit' }, 'km/h')),
                 this.gear,
@@ -96,7 +116,7 @@ export class HUD {
             const px = Math.max(-COMPASS_WIDTH / 2 + 10, Math.min(COMPASS_WIDTH / 2 - 10, off * PX_PER_DEG));
             this.marker.style.transform = `translateX(${px}px)`;
             this.marker.classList.toggle('edge', Math.abs(off * PX_PER_DEG) > COMPASS_WIDTH / 2 - 10);
-            this.marker.textContent = s.target.icon;
+            if (this.marker.dataset.icon !== s.target.icon) { this.marker.replaceChildren(icon(s.target.icon)); this.marker.dataset.icon = s.target.icon; }
         }
         this.marker.hidden = this.markerLabel.hidden = !s.target;
 
@@ -105,6 +125,10 @@ export class HUD {
             this.hurt.style.opacity = String(this.hurtLevel);
         }
 
+        if (this.bannerTimer > 0) {
+            this.bannerTimer -= dt;
+            if (this.bannerTimer <= 0) this.bannerEl.classList.remove('show');
+        }
         if (this.toastTimer > 0) {
             this.toastTimer -= dt;
             if (this.toastTimer <= 0) this.toastEl.classList.remove('show');
@@ -113,6 +137,11 @@ export class HUD {
             this.helpTimer -= dt;
             if (this.helpTimer <= 0) this.help.style.opacity = '0';
         }
+
+        // Reticle follows the target every frame (a transform, cheap).
+        this.reticle.hidden = !s.reticle;
+        if (s.reticle) this.reticle.style.transform = `translate(${s.reticle.x}px, ${s.reticle.y}px)`;
+        this.crosshair.hidden = !(s.manualAim && s.ammo !== null);
 
         this.sinceText += dt;
         if (this.sinceText < 0.1) return;
@@ -130,10 +159,21 @@ export class HUD {
         });
         this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}`, () => this.items(this.fuelItems, s.fuelCans, s.fuelKey));
         this.set('repairItems', `${s.repairKits}|${s.repairKey}`, () => this.items(this.repairItems, s.repairKits, s.repairKey));
-        this.set('coins', s.coins, (v) => { this.coins.textContent = `🪙 ${v}`; });
-        this.set('kills', s.kills, (v) => { this.kills.textContent = `🧟 ${v}`; });
-        const label = s.target ? `${s.target.icon} ${s.target.distance >= 1000 ? (s.target.distance / 1000).toFixed(1) + ' km' : Math.round(s.target.distance / 10) * 10 + ' m'}` : '';
-        this.set('target', label, (v) => { this.markerLabel.textContent = String(v); });
+        this.set('coins', s.coins, (v) => { this.coinCount.textContent = String(v); });
+        this.set('ammo', `${s.ammo}|${s.fireKey}`, () => {
+            this.ammo.hidden = s.ammo === null;
+            this.ammo.classList.toggle('empty', s.ammo === 0);
+            this.ammo.replaceChildren(icon('ammo'), String(s.ammo ?? 0), h('kbd', {}, s.fireKey));
+        });
+        this.set('grenades', `${s.grenades}|${s.grenadeKey}`, () => {
+            this.grenades.hidden = s.grenades <= 0;
+            this.grenades.replaceChildren(icon('grenade'), String(s.grenades), h('kbd', {}, s.grenadeKey));
+        });
+        this.set('kills', s.kills, (v) => { this.killCount.textContent = String(v); });
+        const dist = s.target ? (s.target.distance >= 1000 ? (s.target.distance / 1000).toFixed(1) + ' km' : Math.round(s.target.distance / 10) * 10 + ' m') : '';
+        this.set('target', s.target ? `${s.target.icon}|${dist}` : '', () => {
+            this.markerLabel.replaceChildren(...(s.target ? [icon(s.target.icon), dist] : []));
+        });
     }
 
     /** "×2 [1]" next to a meter: how many are carried and which key uses one. Hidden at 0. */
@@ -147,9 +187,18 @@ export class HUD {
         this.hurtLevel = Math.min(1, this.hurtLevel + 0.35 + amount * 2);
     }
 
+    /** Big message across the middle of the screen (start of a run, nightfall). */
+    banner(title: string, subtitle: string, seconds = 5, symbol?: IconName): void {
+        this.bannerEl.replaceChildren(
+            h('div', { class: 'banner-title' }, ...(symbol ? [icon(symbol)] : []), title),
+            h('div', { class: 'banner-sub' }, subtitle));
+        this.bannerEl.classList.add('show');
+        this.bannerTimer = seconds;
+    }
+
     /** Short message at the top of the screen. */
-    toast(text: string, seconds = 1.6): void {
-        this.toastEl.textContent = text;
+    toast(text: string, seconds = 1.6, symbol?: IconName): void {
+        this.toastEl.replaceChildren(...(symbol ? [icon(symbol)] : []), text);
         this.toastEl.classList.add('show');
         this.toastTimer = seconds;
     }

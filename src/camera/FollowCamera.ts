@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { CameraMode } from '@/config/Settings';
 
-interface ModeView { distance: number; height: number; lookAhead: number; speedFov: number }
+/** A camera mode's framing. `pitch` is the player's own tilt on top of the default angle (mouse drag). */
+export interface ModeView { distance: number; height: number; lookAhead: number; speedFov: number; pitch: number }
 
 /**
  * Car camera with three modes (C cycles them):
@@ -20,7 +21,7 @@ export class FollowCamera {
         positionLag: 6,   // higher = stiffer follow
         headingLag: 3.5,  // how fast the camera swings round behind the car
         baseFov: 62,
-        speedFov: 12,     // extra FOV at top speed
+        speedFov: 0,      // extra FOV at top speed (0: the view doesn't change with speed)
         mouseSensitivity: 0.005, // radians per pixel dragged
         sensitivityScale: 1,     // player setting on top of mouseSensitivity
         invertY: false,
@@ -39,11 +40,13 @@ export class FollowCamera {
 
     /** Per-mode framing. Zooming with the wheel edits the active mode's entry. */
     readonly views: Record<Exclude<CameraMode, 'hood'>, ModeView> = {
-        chase: { distance: 8.5, height: 3.2, lookAhead: 4, speedFov: 12 },
-        far: { distance: 15, height: 5.5, lookAhead: 7, speedFov: 8 },
+        // No speed zoom: the view stays exactly as the player set it.
+        chase: { distance: 8.5, height: 3.2, lookAhead: 4, speedFov: 0, pitch: 0 },
+        far: { distance: 15, height: 5.5, lookAhead: 7, speedFov: 0, pitch: 0 },
     };
 
     private _mode: CameraMode = 'chase';
+    private shakeAmount = 0;
     private camera: THREE.PerspectiveCamera;
     private groundHeight: (x: number, z: number) => number;
     private heading = new THREE.Vector3(0, 0, 1);
@@ -73,14 +76,42 @@ export class FollowCamera {
 
     get mode(): CameraMode { return this._mode; }
 
+    /** Jolt the view (metres of random offset, fading fast): explosions nearby. */
+    shake(amount: number): void {
+        this.shakeAmount = Math.max(this.shakeAmount, amount);
+    }
+
     setMode(mode: CameraMode): void {
         if (this._mode !== 'hood') this.storeView(this._mode);
         this._mode = mode;
         if (mode !== 'hood') {
             const v = this.views[mode];
             Object.assign(this.settings, { distance: v.distance, height: v.height, lookAhead: v.lookAhead, speedFov: v.speedFov });
+            this.orbitPitch = v.pitch;
+        } else {
+            this.orbitPitch = 0;
         }
         this.snap();
+    }
+
+    /** Called when the player has changed the framing (drag released, wheel): save it. */
+    onViewChanged?: () => void;
+
+    /** The player's framing per mode (to save). */
+    exportViews(): Record<'chase' | 'far', { distance: number; height: number; pitch: number }> {
+        if (this._mode !== 'hood') this.storeView(this._mode);
+        const pick = (v: ModeView) => ({ distance: v.distance, height: v.height, pitch: v.pitch });
+        return { chase: pick(this.views.chase), far: pick(this.views.far) };
+    }
+
+    /** Restore saved framing (before or after setMode). */
+    importViews(saved: Partial<Record<'chase' | 'far', { distance: number; height: number; pitch: number }>>): void {
+        for (const m of ['chase', 'far'] as const) if (saved[m]) Object.assign(this.views[m], saved[m]);
+        if (this._mode !== 'hood') {
+            const v = this.views[this._mode];
+            Object.assign(this.settings, { distance: v.distance, height: v.height });
+            this.orbitPitch = v.pitch;
+        }
     }
 
     update(dt: number, target: THREE.Vector3, targetQuat: THREE.Quaternion, speed: number): void {
@@ -93,18 +124,28 @@ export class FollowCamera {
             this.heading.lerp(this.carFwd, 1 - Math.exp(-s.headingLag * dt)).normalize();
         }
 
-        // Swing back to straight ahead a moment after the player lets go of the mouse.
+        // Swing back behind the car a moment after the player lets go of the mouse. Only the
+        // direction: the height/tilt the player chose stays until they change it.
         if (!this.dragging) {
             this.idleTime += dt;
             if (s.recenterDelay > 0 && this.idleTime > s.recenterDelay) {
                 const k = 1 - Math.exp(-s.recenterSpeed * dt);
                 this.orbitYaw += (wrapAngle(0 - this.orbitYaw)) * k;
-                this.orbitPitch += (0 - this.orbitPitch) * k;
+                if (this._mode === 'hood') this.orbitPitch += (0 - this.orbitPitch) * k; // hood: look straight ahead again
             }
         }
 
         if (this._mode === 'hood') this.updateHood(dt, target, targetQuat);
         else this.updateChase(dt, target);
+
+        // Shake (explosions): a random jolt that dies away quickly.
+        if (this.shakeAmount > 0.001) {
+            const a = this.shakeAmount;
+            this.camera.position.x += (Math.random() - 0.5) * a;
+            this.camera.position.y += (Math.random() - 0.5) * a;
+            this.camera.position.z += (Math.random() - 0.5) * a;
+            this.shakeAmount *= Math.exp(-7 * dt);
+        }
 
         const fov = s.baseFov + (this._mode === 'hood' ? 6 : s.speedFov) * Math.min(1, Math.abs(speed) / 40);
         if (Math.abs(this.camera.fov - fov) > 0.05) {
@@ -118,11 +159,10 @@ export class FollowCamera {
         for (const v of [this.position, this.desired, this.final, this.camera.position]) { v.x -= dx; v.z -= dz; }
     }
 
-    /** Jump straight behind the car (after a reset). */
+    /** Jump straight behind the car (after a reset). Keeps the player's height/tilt. */
     snap(): void {
         this.initialised = false;
         this.orbitYaw = 0;
-        this.orbitPitch = 0;
         this.lift = 0;
     }
 
@@ -142,9 +182,12 @@ export class FollowCamera {
             this.position.copy(this.desired);
             this.initialised = true;
         } else {
-            // Follow the mouse tightly while orbiting, smoothly otherwise.
+            // Locked to the car (so it never drops back or lower as you speed up): only the
+            // height is smoothed, to soak up bumps. The heading above already swings smoothly.
+            this.position.x = this.desired.x;
+            this.position.z = this.desired.z;
             const lag = this.dragging ? 25 : s.positionLag;
-            this.position.lerp(this.desired, 1 - Math.exp(-lag * dt));
+            this.position.y += (this.desired.y - this.position.y) * (1 - Math.exp(-lag * dt));
         }
 
         // See over hills: rise quickly when the view gets blocked, settle back slowly.
@@ -204,6 +247,7 @@ export class FollowCamera {
         const s = this.settings, v = this.views[mode];
         v.distance = s.distance;
         v.height = s.height;
+        v.pitch = this.orbitPitch;
     }
 
     private bindMouse(el: HTMLElement): void {
@@ -230,6 +274,7 @@ export class FollowCamera {
             this.idleTime = 0;
             if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
             el.style.cursor = '';
+            if (this._mode !== 'hood') this.onViewChanged?.();
         };
         el.addEventListener('pointerup', end);
         el.addEventListener('pointercancel', end);
@@ -240,6 +285,7 @@ export class FollowCamera {
             const scale = Math.exp(e.deltaY * 0.001);
             s.distance = THREE.MathUtils.clamp(s.distance * scale, s.minDistance, s.maxDistance);
             s.height = THREE.MathUtils.clamp(s.height * scale, 0.8, 10);
+            this.onViewChanged?.();
         }, { passive: false });
     }
 }

@@ -22,6 +22,8 @@ canvas { display: block; }
 .layer { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; }
 .layer[hidden] { display: none; }
 .layer.dim { background: rgba(6, 8, 7, 0.55); backdrop-filter: blur(3px); }
+/* Overlays opened from a menu (settings, credits, guide) always sit above it, whatever order they were created in. */
+.layer.settings, .layer.credits, .layer.guide { z-index: 30; }
 
 /* ---------- panels & buttons ---------- */
 .panel {
@@ -160,6 +162,18 @@ kbd {
 .hud .marker.edge { animation: blink 0.9s steps(2) infinite; }
 .hud .marker[hidden], .hud .marker-label[hidden] { display: none; }
 .hud .marker-label { position: absolute; left: 50%; top: 48px; transform: translateX(-50%); font: 600 13px var(--ui-font); color: #ffc890; }
+.hud .weapons { display: flex; gap: 10px; margin-left: 30px; }
+.hud .weapon { font: 700 15px var(--ui-font); background: rgba(0, 0, 0, 0.35); border-radius: 14px; padding: 4px 10px; white-space: nowrap; }
+.hud .weapon[hidden] { display: none; }
+.hud .weapon.empty { color: var(--ui-bad); }
+.hud .weapon kbd { margin-left: 6px; font-size: 11px; padding: 2px 5px; }
+/* Target reticle: positioned at the target with a transform; the box is centred on its origin. */
+.hud .reticle { position: absolute; left: -16px; top: -16px; width: 28px; height: 28px; border: 2px solid rgba(255, 80, 60, 0.9); border-radius: 50%;
+    box-shadow: 0 0 6px rgba(255, 60, 40, 0.8); will-change: transform; }
+.hud .reticle::after { content: ''; position: absolute; left: 12px; top: 12px; width: 4px; height: 4px; background: rgba(255, 80, 60, 0.9); border-radius: 50%; }
+.hud .reticle[hidden], .hud .crosshair[hidden] { display: none; }
+.hud .crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+    background: linear-gradient(#fff, #fff) center / 2px 100% no-repeat, linear-gradient(#fff, #fff) center / 100% 2px no-repeat; opacity: 0.75; }
 .hud .hurt { position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 120px 30px rgba(200, 20, 10, 0.75); }
 
 @keyframes blink { 50% { opacity: 0.35; } }
@@ -172,3 +186,61 @@ kbd {
     .panel { padding: 22px 18px; }
 }
 .controls { text-align: left; }
+
+/* ---------- credits ---------- */
+.credits .panel { width: 640px; }
+.credits-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
+.credits-table td { padding: 7px 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); vertical-align: top; }
+.credits-table td.what { color: var(--ui-dim); white-space: nowrap; padding-right: 14px; }
+.credits-table a { color: var(--ui-accent-hi); }
+
+/* ---------- icons (inline SVG, coloured by `color`) ---------- */
+.icon { display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -0.2em; flex: none; }
+.icon svg { width: 100%; height: 100%; display: block; }
+.btn .icon { margin-right: 0.45em; }
+.btn.small .icon { margin-right: 0; }
+.hud .meter > .icon { width: 22px; height: 22px; }
+.hud .meter.fuel > .icon { color: #f0c040; }
+.hud .meter.health > .icon { color: #8fd16a; }
+.hud .coins .icon { color: #ffc83d; margin-right: 6px; }
+.hud .kills .icon { color: #e8e4da; margin-right: 6px; }
+.hud .weapon .icon { margin-right: 6px; width: 19px; height: 19px; }
+.hud .weapon:first-child .icon { color: #f0d090; }
+.hud .weapon:last-child .icon { color: #a9c46e; }
+.hud .toast .icon { margin-right: 8px; color: #ffd27a; }
+.hud .marker .icon { color: #ffb050; width: 20px; height: 20px; }
+.hud .marker-label .icon { width: 14px; height: 14px; margin-right: 4px; color: #ffb050; }
+
+/* ---------- "How to survive" guide ---------- */
+.guide .guide-panel { width: 660px; }
+.guide-goal { font: 600 18px var(--ui-font); color: #ffd27a; margin: -6px 0 18px; }
+.guide-kinds { display: flex; flex-direction: column; gap: 12px; }
+.guide-kind { display: grid; grid-template-columns: 76px 1fr; gap: 14px; align-items: center; background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--ui-line); border-left: 4px solid; border-radius: 10px; padding: 12px 14px; }
+.guide-kind.high { border-left-color: var(--ui-bad); }
+.guide-kind.low { border-left-color: var(--ui-warn); }
+.guide-kind.boom { border-left-color: #ff8a3d; }
+.guide-portrait { width: 76px; height: 76px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; }
+.guide-portrait .icon { width: 58px; height: 58px; }
+.guide-kind.high .guide-portrait { color: #e86a5c; }
+.guide-kind.low .guide-portrait { color: #d8c38a; }
+.guide-kind.boom .guide-portrait { color: #ff9a4d; }
+.guide-kind h3 { margin: 0 0 4px; font-size: 17px; display: flex; align-items: center; gap: 10px; }
+.guide-kind p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ui-dim); }
+.guide-tag { font: 700 11px var(--ui-font); text-transform: uppercase; letter-spacing: 0.08em; padding: 3px 7px; border-radius: 5px; background: rgba(255, 255, 255, 0.08); }
+.guide-kind.high .guide-tag { color: #ff8a7c; }
+.guide-kind.low .guide-tag { color: #e8d08a; }
+.guide-kind.boom .guide-tag { color: #ffb070; }
+.guide-tips { display: grid; gap: 6px; margin: 16px 0 6px; font-size: 14px; }
+.guide-tips .icon { margin-right: 8px; color: #ffd27a; }
+.guide-keys { font-size: 13px; color: var(--ui-dim); margin: 10px 0 0; }
+.guide-keys kbd { margin: 0 1px; }
+
+/* ---------- big banner (run start, nightfall) ---------- */
+.hud .banner { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%) scale(0.96); text-align: center; opacity: 0;
+    transition: opacity 0.6s, transform 0.6s; pointer-events: none; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85); }
+.hud .banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.hud .banner-title { font: 800 clamp(26px, 4vw, 42px) var(--ui-font); letter-spacing: 0.04em; }
+.hud .banner-title .icon { margin-right: 12px; }
+.hud .banner-sub { font: 600 clamp(15px, 2vw, 20px) var(--ui-font); color: #ffd27a; margin-top: 6px; }
+@media (max-width: 700px) { .guide-kind { grid-template-columns: 56px 1fr; } .guide-portrait { width: 56px; height: 56px; } .guide-portrait .icon { width: 42px; height: 42px; } }

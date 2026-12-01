@@ -28,7 +28,11 @@ import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival'
 import { EventBus, type GameEvents } from '@/gameplay/Events';
 import type { PickupType } from '@/gameplay/PickupPlacement';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
-import { ZombieManager } from '@/gameplay/zombies/ZombieManager';
+import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type ZombieType } from '@/gameplay/zombies/ZombieManager';
+import { Explosions } from '@/gameplay/Explosions';
+import { Weapons } from '@/gameplay/Weapons';
+import { propMaterial, type Props } from '@/gameplay/Props';
+import { Houses } from '@/world/Houses';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 
@@ -46,6 +50,7 @@ const DRIVING_DV = 2;
 const HIT_TRIGGER = 2.5;
 /** How far the tyres keep printing blood after a kill. */
 const BLOODY_TIRE_METRES = 30;
+const _screen = new THREE.Vector3();
 
 export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'gameOver';
 
@@ -56,8 +61,12 @@ export interface GameOptions {
     audio?: AudioManager;
     vehicleModel?: THREE.Group;
     vegetationAssets?: VegetationAsset[];
-    zombieAsset?: ZombieAsset;
+    zombieAssets?: Partial<Record<ZombieType, ZombieAsset>>;
+    props?: Props;
 }
+
+/** Items that go in the inventory (keys 1 / 2). */
+type Carried = 'fuel' | 'repair';
 
 /** Owns the world, the car and every per-frame system, and runs the main loop. */
 export class Game {
@@ -92,6 +101,14 @@ export class Game {
     private pickups: PickupField;
     private zombies?: ZombieManager;
     private blood: BloodFX;
+    private explosions: Explosions;
+    private houses?: Houses;
+    private weapons: Weapons;
+    /** What the zombies need to know this frame (rebuilt every frame, reused for shots and blasts). */
+    private zctx!: ZombieContext;
+    private aimTarget = new THREE.Vector3();
+    private aimHandle = -1;
+    private reticle: { x: number; y: number } | null = null;
     /** Zombie claw damage builds up here and flashes the screen in bigger steps. */
     private clawDamage = 0;
     /** Metres of bloody tyre tracks left after running something over, and distance since the last mark. */
@@ -99,6 +116,10 @@ export class Game {
     /** Zombies touching the truck (from the last zombie update), pushed on it every physics step. */
     private horde: HordeContact[] = [];
     private hordeWarned = 0;
+    /** The next time play starts is a new run (show the opening banner). */
+    private freshRun = true;
+    /** Daylight last frame, to notice dusk and dawn. */
+    private lastDaylight = 1;
     private tireMark = 0;
     /** Developer cheats (debug panel). */
     private cheats = { infiniteFuel: false, invincible: false };
@@ -179,15 +200,31 @@ export class Game {
         this.pickups = new PickupField(this.scene, this.world.generator, this.world.origin, this.spawnWX, this.spawnWZ);
         void this.pickups.loadModels();
         this.blood = new BloodFX(this.scene, (x, z) => this.world.heightAt(x, z));
-        if (o.zombieAsset) {
+        if (o.zombieAssets && Object.keys(o.zombieAssets).length) {
             const gen = this.world.generator;
-            this.zombies = new ZombieManager(this.scene, o.zombieAsset,
+            this.zombies = new ZombieManager(this.scene, o.zombieAssets,
                 { height: (x, z) => gen.height(x, z), slope: (x, z) => gen.slope(x, z) }, gen.seedHash);
+        }
+        this.explosions = new Explosions(this.scene);
+        this.weapons = new Weapons(this.scene, this.vehicle.root, o.props?.grenade);
+        // Rifle and grenade pickups use the real models (shown bigger than life so they're easy to spot).
+        if (o.props) {
+            this.houses = new Houses(this.scene, this.physics, this.world.generator, this.world.origin, o.props);
+            this.houses.update(this.spawnWX, this.spawnWZ);
+            this.pickups.setModel('gun', [{ geometry: o.props.rifle.geometry.clone().scale(1.4, 1.4, 1.4), material: propMaterial }]);
+            this.pickups.setModel('grenade', [{ geometry: o.props.grenade.geometry.clone().scale(4, 4, 4), material: propMaterial }]);
         }
         this.listen();
 
         this.followCam = new FollowCamera(this.camera, (x, z) => this.world.heightAt(x, z), this.renderer.domElement);
+        if (this.settings.cameraViews) this.followCam.importViews(this.settings.cameraViews);
         this.followCam.setMode(this.settings.cameraMode);
+        // Remember where the player put the camera (drag / wheel) across runs.
+        let saveTimer = 0;
+        this.followCam.onViewChanged = () => {
+            clearTimeout(saveTimer);
+            saveTimer = window.setTimeout(() => { this.settings.cameraViews = this.followCam.exportViews(); saveSettings(this.settings); }, 400);
+        };
         this.debug.addVehicle(VehicleConfig);
         this.debug.addCamera(this.followCam);
         this.buildDebugPanel();
@@ -216,6 +253,12 @@ export class Game {
         this.world.chunks.loadBudgetMs = s === 'loading' ? 40 : s === 'menu' ? 6 : null;
         if (!playing) this.flipPrompt.setVisible(false);
         if (playing) this.followCam.snap(); // from the showcase orbit straight to behind the car
+        if (playing && this.freshRun) {
+            this.freshRun = false;
+            const night = this.dayNight.state.daylight < 0.45;
+            this.hud.banner(night ? 'Survive the night' : 'Gather while it\'s light',
+                night ? 'They hunt in the dark. Keep moving.' : 'Find fuel and weapons. The night is coming.', 5.5);
+        }
     }
 
     /** Loading progress (0..1) of the terrain around the car; `done` when it's all built. */
@@ -244,6 +287,7 @@ export class Game {
         this.post.setSize(innerWidth, innerHeight, s.resolutionScale);
         this.world.chunks.setViewRadius(s.viewRadius);
         this.sky.setViewDistance(s.viewRadius * WorldConfig.chunkSize);
+        this.houses?.setRange(s.viewRadius * WorldConfig.chunkSize);
         this.sky.setShadowMapSize(s.shadowMapSize);
         this.vegetation?.setOptions({ treeRadius: s.treeRadius, treeDensity: s.treeDensity, castShadows: s.vegetationShadows });
         this.grass?.setRadius(s.grassRadius);
@@ -276,11 +320,13 @@ export class Game {
         z.add(zc, 'nightCount', 0, 60, 1).name('count by night (start)');
         z.add(zc, 'nightMax', 0, 60, 1).name('count by night (max)');
         z.add(zc, 'maxGrabbers', 0, 40, 1).name('max hanging on');
-        z.add(zc, 'runSpeed', 1, 10, 0.1).name('night run speed (m/s)');
-        z.add(zc, 'dayChaseSpeed', 0.5, 6, 0.1).name('day chase speed (m/s)');
-        z.add(zc, 'noticeDay', 5, 120, 1).name('notice distance (day)');
-        z.add(zc, 'noticeNight', 5, 200, 1).name('notice distance (night)');
-        z.add(zc, 'dayPatience', 1, 30, 1).name('day: give up after (s)');
+        const zt = GameplayConfig.zombieTypes;
+        z.add(zt.runner, 'chaseSpeedNight', 1, 10, 0.1).name('runner: night speed (m/s)');
+        z.add(zt.runner, 'noticeNight', 5, 200, 1).name('runner: night notice (m)');
+        z.add(zt.walker, 'chaseSpeedNight', 0.3, 5, 0.1).name('walker: speed (m/s)');
+        z.add(zt.crawler, 'chaseSpeedNight', 0.3, 5, 0.1).name('crawler: speed (m/s)');
+        z.add(zc.mixNight, 'crawler', 0, 1, 0.01).name('night share: crawlers');
+        z.add(zc, 'maxCrawlers', 0, 10, 1).name('max crawlers');
         z.add(zc, 'herdRadius', 0, 120, 1).name('night: herd radius (m)');
         z.add(zc, 'killSpeed', 1, 15, 0.5).name('kill speed (m/s)');
         z.add(zc, 'attackDamagePerSecond', 0, 0.2, 0.005).name('claw damage /s');
@@ -291,29 +337,46 @@ export class Game {
         z.add(hc, 'block', 0, 5000, 100).name('blocking (N each)');
         z.add({ clear: () => this.zombies?.clear() }, 'clear').name('remove all');
         z.close();
+        const w = this.debug.gui.addFolder('Weapons');
+        w.add({ gun: () => this.weapons.addGun() }, 'gun').name('give rifle + ammo');
+        w.add({ grenades: () => this.weapons.addGrenades(5) }, 'grenades').name('give 5 grenades');
+        w.add(this.weapons, 'ammo', 0, 300, 1).listen();
+        w.add(GameplayConfig.weapons, 'fireRate', 1, 20, 1).name('shots per second');
+        w.add(GameplayConfig.explosions, 'radius', 2, 20, 0.5).name('blast radius (m)');
+        w.add(GameplayConfig.explosions, 'crawlerDamage', 0, 0.3, 0.01).name('crawler blast damage');
+        w.close();
     }
 
     /** Game events → HUD and sound. */
     private listen(): void {
         const litres = (f: number) => Math.round(f * VehicleConfig.fuel.capacity);
         this.events.on('pickup', (e) => {
+            if (e.type === 'gun' || e.type === 'grenade') {
+                this.audio?.pickup('repair');
+                const key = keyLabel(this.input.bindings[e.type === 'gun' ? 'fire' : 'grenade'][0]);
+                this.hud.toast(e.type === 'gun'
+                    ? `Rifle: +${e.amount} rounds — hold ${key} to shoot`
+                    : `Grenade (${this.weapons.grenades}) — press ${key} to throw`, 2.6, e.type === 'gun' ? 'ammo' : 'grenade');
+                return;
+            }
             this.audio?.pickup(e.type);
-            const name = e.type === 'fuel' ? '⛽ Fuel can' : '🔧 Repair kit';
+            const name = e.type === 'fuel' ? 'Fuel can' : 'Repair kit';
+            const sym = e.type === 'fuel' ? 'fuel' : 'health';
             const key = keyLabel(this.input.bindings[e.type === 'fuel' ? 'useFuel' : 'useRepair'][0]);
-            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type]}) — press ${key} to use`, 2.4);
-            else if (e.type === 'fuel') this.hud.toast(`⛽ +${litres(e.amount)} L fuel`);
-            else this.hud.toast(`🔧 Repaired +${Math.round(e.amount * 100)}%`);
+            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type as Carried]}) — press ${key} to use`, 2.4, sym);
+            else if (e.type === 'fuel') this.hud.toast(`+${litres(e.amount)} L fuel`, 1.6, 'fuel');
+            else this.hud.toast(`Repaired +${Math.round(e.amount * 100)}%`, 1.6, 'health');
         });
         this.events.on('used', (e) => {
-            this.audio?.pickup(e.type);
-            if (e.type === 'fuel') this.hud.toast(e.auto ? `⛽ Fuel low — refilled from a spare can (+${litres(e.amount)} L)` : `⛽ Used a fuel can: +${litres(e.amount)} L`, 2.4);
-            else this.hud.toast(e.auto ? '🔧 Emergency repair kit used!' : `🔧 Used a repair kit: +${Math.round(e.amount * 100)}%`, 2.4);
+            this.audio?.pickup(e.type === 'fuel' ? 'fuel' : 'repair');
+            if (e.type === 'fuel') this.hud.toast(e.auto ? `Fuel low — refilled from a spare can (+${litres(e.amount)} L)` : `Used a fuel can: +${litres(e.amount)} L`, 2.4, 'fuel');
+            else this.hud.toast(e.auto ? 'Emergency repair kit used!' : `Used a repair kit: +${Math.round(e.amount * 100)}%`, 2.4, 'health');
         });
         this.events.on('damage', (e) => this.hud.flashDamage(e.amount));
         this.events.on('zombieKilled', () => this.audio?.squish());
         this.events.on('coins', () => this.audio?.coin());
         this.events.on('fuelEmpty', () => {
-            this.hud.toast('⛽ Out of fuel!', 3);
+            this.hud.toast('Out of fuel!', 3, 'fuel');
             this.audio?.warning();
         });
     }
@@ -326,10 +389,13 @@ export class Game {
     restart(next: 'loading' | 'menu' = 'loading'): void {
         const inv = this.stats.inventory; // keep the same object (the debug panel is bound to it)
         Object.assign(this.stats, newRunStats());
+        this.freshRun = true;
         this.stats.inventory = Object.assign(inv, { fuel: 0, repair: 0 });
         this.pickups.reset();
         this.zombies?.clear();
         this.blood.clear();
+        this.explosions.clear();
+        this.weapons.reset();
         this.bloodyTires = 0;
         this.horde = [];
         this.clawDamage = 0;
@@ -417,6 +483,8 @@ export class Game {
         if (hit.timer > 0) return;
         hit.open = false;
         hit.cooldown = 0.25; // the 0.2 s history still remembers this crash; don't count it twice
+        // Solid crashes (not landings) get the crunch sound, louder the harder they were.
+        if (hit.crash > d.safeCrashSpeed) this.audio?.crash(Math.min(1, (hit.crash - d.safeCrashSpeed) / 15));
         const damage = this.cheats.invincible ? 0 : crashDamage(hit.crash, hit.landing, d);
         this.lastHit = { crash: hit.crash, landing: hit.landing, damage };
         if (damage > 0) {
@@ -431,36 +499,54 @@ export class Game {
         const body = this.vehicle.body.linvel();
         const o = this.world.origin;
         this.camera.getWorldDirection(this.bearingDir);
-        const r = this.zombies.update(dt, {
+        this.zctx = {
             car: this.vehicle.root.position, carYaw: this.vehicle.yaw, carVX: body.x, carVZ: body.z,
             viewYaw: Math.atan2(this.bearingDir.x, this.bearingDir.z),
             night: 1 - this.dayNight.state.daylight, runTime: this.stats.time,
             toWorldX: (x) => o.toWorldX(x), toWorldZ: (z) => o.toWorldZ(z),
-        });
+        };
+        const r = this.zombies.update(dt, this.zctx);
         this.horde = dt > 0 ? r.contacts : [];
         // A crowd hanging on: tell the player what's happening (and what to do), now and then.
         this.hordeWarned -= dt;
         const grabbing = r.contacts.filter((c) => c.grab).length;
         if (grabbing >= 6 && this.hordeWarned <= 0) {
             this.hordeWarned = 12;
-            this.hud.toast(`🧟 ${grabbing} zombies are hanging on — floor it, boost!`, 2.5);
-        }
-        for (const h of r.hits) this.blood.hit(h.x, h.y, h.z, h.vx, h.vz);
-        for (const l of r.landings) this.blood.pool(l.x, l.z);
-        for (const m of r.smears) this.blood.smear(m.x, m.z, m.yaw, 1.4, 0.7);
-        if (r.kills.length) this.bloodyTires = BLOODY_TIRE_METRES;
-        for (const v of r.voices) this.audio?.zombieVoice(v.kind === 'scream' ? 'scream' : v.kind, v.x, v.y, v.z);
-        const zc = GameplayConfig.zombies;
-        for (const k of r.kills) {
-            this.stats.kills++;
-            this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerKill);
-            if (Math.random() < zc.fuelDropChance) this.pickups.drop('fuel', k.x, k.z, k.y);
-            this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
+            this.hud.toast(`${grabbing} zombies are hanging on — floor it, boost${this.weapons.grenades ? ', or throw a grenade' : ''}!`, 2.5, 'warning');
         }
         if (r.slowdown > 0) {
             const k = Math.max(0.5, 1 - r.slowdown);
             this.vehicle.body.setLinvel({ x: body.x * k, y: body.y, z: body.z * k }, true);
         }
+        this.handleZombieReport(r);
+    }
+
+    /**
+     * Turn what zombies did (to the truck, or to bullets and blasts) into gore, sound,
+     * coins, drops and damage. The same for every cause of death.
+     */
+    private handleZombieReport(r: ZombieReport): void {
+        for (const h of r.hits) this.blood.hit(h.x, h.y, h.z, h.vx, h.vz);
+        for (const w of r.wounds) {
+            this.blood.wound(w.x, w.y, w.z, w.dx, w.dz);
+            this.audio?.hitZombie(w.x, w.y, w.z, 0.4);
+        }
+        for (const l of r.landings) this.blood.pool(l.x, l.z);
+        for (const m of r.smears) this.blood.smear(m.x, m.z, m.yaw, 1.4, 0.7);
+        if (r.kills.length && r.hits.length) this.bloodyTires = BLOODY_TIRE_METRES;
+        for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
+        // The flesh-impact sound for each zombie hit (the audio side caps how many stack up).
+        for (const h of r.hits) this.audio?.hitZombie(h.x, h.y + 1, h.z, Math.min(1, Math.hypot(h.vx, h.vz) / 15 + 0.3));
+        const zc = GameplayConfig.zombies;
+        for (const k of r.kills) {
+            this.stats.kills++;
+            // Drops are rare (see GameplayConfig.zombies): most zombies leave nothing.
+            if (Math.random() < zc.coinDropChance) this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerDrop);
+            if (Math.random() < zc.weaponDropChance) this.pickups.drop(Math.random() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y);
+            if (Math.random() < zc.fuelDropChance) this.pickups.drop('fuel', k.x, k.z, k.y);
+            this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
+        }
+        for (const e of r.explosions) this.detonate(e.x, e.y, e.z, 'crawler');
         if (r.damage > 0 && !this.cheats.invincible) {
             const lost = applyDamage(this.stats, r.damage);
             // Claws tick every frame; flash the screen in visible steps, not 60 tiny ones.
@@ -470,6 +556,97 @@ export class Game {
                 this.clawDamage = 0;
             }
         }
+    }
+
+    /**
+     * A blast at (x, y, z) RENDER space: fire, smoke, sound, shake, gore, and every zombie
+     * within the blast radius dies (crawlers caught in it go off too). A crawler going off
+     * also hurts and shoves the truck if it's close; a grenade never does.
+     */
+    private detonate(x: number, y: number, z: number, kind: 'crawler' | 'grenade'): void {
+        const ex = GameplayConfig.explosions;
+        this.explosions.spawn(x, y, z, 1);
+        this.audio?.explosion(x, y, z, 1);
+        this.blood.hit(x, y - 0.5, z, 0, 0);
+        this.blood.pool(x, z, 3);
+        const car = this.vehicle.root.position;
+        const d = Math.hypot(car.x - x, car.z - z);
+        this.followCam.shake(Math.max(0, 0.9 * (1 - d / 40)));
+        if (this.zombies && this.zctx) {
+            const r = emptyReport();
+            this.zombies.blast(x, z, ex.radius, this.zctx, r);
+            this.handleZombieReport(r);
+        }
+        if (kind === 'crawler' && d < ex.radius) {
+            const k = 1 - d / ex.radius;
+            if (!this.cheats.invincible) {
+                const lost = applyDamage(this.stats, ex.crawlerDamage * k);
+                if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
+            }
+            // Shove: away from the blast and a little up, at a point offset towards the blast (it rocks the truck).
+            const nx = d > 0.1 ? (car.x - x) / d : 0, nz = d > 0.1 ? (car.z - z) / d : 0;
+            const imp = ex.crawlerShove * k;
+            this.vehicle.body.applyImpulseAtPoint({ x: nx * imp, y: imp * 0.6, z: nz * imp }, { x: car.x - nx * 0.8, y: car.y + 0.3, z: car.z - nz * 0.8 }, true);
+        }
+    }
+
+    /** Aim (auto or manual), fire while F is held, throw grenades with G, fly grenades. */
+    private updateWeapons(dt: number): void {
+        const w = GameplayConfig.weapons;
+        const car = this.vehicle.root.position;
+        const manual = this.settings.aimMode === 'manual';
+        this.aimHandle = -1;
+        let aim: THREE.Vector3 | null = null;
+        if (this.weapons.hasGun && this.zombies) {
+            let dx: number, dz: number;
+            if (manual) {
+                this.camera.getWorldDirection(this.bearingDir);
+                dx = this.bearingDir.x; dz = this.bearingDir.z;
+            } else {
+                dx = Math.sin(this.vehicle.yaw); dz = Math.cos(this.vehicle.yaw);
+            }
+            this.aimHandle = this.zombies.findTarget(car.x, car.z, dx, dz, manual ? w.manualCone : w.autoCone, manual ? w.manualRange : w.autoRange);
+            aim = this.aimHandle >= 0 ? this.zombies.targetPoint(this.aimHandle, this.aimTarget) : null;
+            // Manual with nothing in the crosshair: shoot where the camera looks anyway.
+            if (!aim && manual) aim = this.aimTarget.copy(this.camera.position).addScaledVector(this.bearingDir, 50);
+        }
+        const pressed = this.input.consumePressed('fire');
+        if (pressed && !this.weapons.hasGun) this.hud.toast('No gun yet — look for a rifle (blue beam)', 2, 'ammo');
+        else if (pressed && this.weapons.ammo <= 0) this.hud.toast('Out of ammo — find another rifle', 2, 'ammo');
+        // Automatic aim only pulls the trigger when it has a target (no wasted rounds).
+        const trigger = this.input.isDown('fire') && (manual || this.aimHandle >= 0);
+        if (this.weapons.update(dt, aim, trigger)) {
+            this.audio?.gunshot();
+            if (this.aimHandle >= 0 && this.zombies && this.zctx) {
+                const r = emptyReport();
+                this.zombies.shoot(this.aimHandle, car.x, car.z, this.zctx, r);
+                this.handleZombieReport(r);
+            }
+        }
+        // Reticle over the target (screen pixels).
+        this.reticle = null;
+        if (this.aimHandle >= 0) {
+            const p = _screen.copy(this.aimTarget).project(this.camera);
+            if (p.z < 1) this.reticle = { x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight };
+        }
+
+        if (this.input.consumePressed('grenade')) {
+            if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for red beams', 2, 'grenade');
+            else this.weapons.throw(this.grenadeTarget());
+        }
+        for (const p of this.weapons.updateGrenades(dt, (x, z) => this.world.heightAt(x, z))) this.detonate(p.x, p.y, p.z, 'grenade');
+    }
+
+    /** Where a grenade goes: right beside you when surrounded, else the biggest group nearby, else ahead. */
+    private grenadeTarget(): THREE.Vector3 {
+        const w = GameplayConfig.weapons;
+        const car = this.vehicle.root.position;
+        const out = new THREE.Vector3();
+        const near = this.zombies?.densestGroup(car.x, car.z, 6);
+        if (near && near.count >= w.surroundedCount) return out.set(car.x + Math.sin(this.vehicle.yaw) * 1.5, car.y, car.z + Math.cos(this.vehicle.yaw) * 1.5);
+        const group = this.zombies?.densestGroup(car.x, car.z, w.throwRange);
+        if (group) return out.set(group.x, car.y, group.z);
+        return out.set(car.x + Math.sin(this.vehicle.yaw) * 10, car.y, car.z + Math.cos(this.vehicle.yaw) * 10);
     }
 
     /**
@@ -492,12 +669,12 @@ export class Game {
     }
 
     /** Tank or health level (0..1) for a pickup type. */
-    private meter(t: PickupType): number {
+    private meter(t: Carried): number {
         return t === 'fuel' ? this.stats.fuel : this.stats.health;
     }
 
     /** Pour a can into the tank / apply a repair kit. Returns what was actually added. */
-    private applyItem(t: PickupType): number {
+    private applyItem(t: Carried): number {
         const p = GameplayConfig.pickups;
         if (t === 'fuel') {
             const added = refill(this.stats.fuel, p.fuelAmount);
@@ -511,7 +688,7 @@ export class Game {
     }
 
     /** Use one carried item (keys 1 / 2, or automatically). */
-    private useItem(t: PickupType, auto = false): void {
+    private useItem(t: Carried, auto = false): void {
         const inv = this.stats.inventory;
         if (inv[t] <= 0) {
             this.hud.toast(t === 'fuel' ? 'No fuel cans carried' : 'No repair kits carried');
@@ -530,14 +707,18 @@ export class Game {
         const cfg = GameplayConfig;
         // Pickups: use them now if they're needed, otherwise keep them for later.
         const inv = this.stats.inventory;
-        const full = (t: PickupType) => this.meter(t) >= cfg.pickups.storeAbove;
-        const accept = (t: PickupType) => !full(t) || inv[t] < cfg.pickups.maxCarried;
+        const full = (t: Carried) => this.meter(t) >= cfg.pickups.storeAbove;
+        const accept = (t: PickupType) => t === 'gun' ? this.weapons.canTakeGun
+            : t === 'grenade' ? this.weapons.canTakeGrenade
+                : !full(t) || inv[t] < cfg.pickups.maxCarried;
         for (const p of this.pickups.update(dt, this.vehicle.root.position, true, accept)) {
             if (p.type === 'coin') {
                 this.stats.coins += p.value;
                 this.events.emit('coins', { amount: p.value, total: this.stats.coins });
                 continue;
             }
+            if (p.type === 'gun') { this.events.emit('pickup', { type: 'gun', id: p.id, amount: this.weapons.addGun(), stored: false }); continue; }
+            if (p.type === 'grenade') { this.events.emit('pickup', { type: 'grenade', id: p.id, amount: this.weapons.addGrenades(1), stored: false }); continue; }
             if (full(p.type)) {
                 inv[p.type]++;
                 this.events.emit('pickup', { type: p.type, id: p.id, amount: 0, stored: true });
@@ -555,7 +736,7 @@ export class Game {
         const fuel = this.stats.fuel;
         this.warnTimer -= dt;
         if (fuel > 0 && fuel < cfg.run.lowFuel && this.warnTimer <= 0) {
-            if (!this.lowWarned) this.hud.toast('⛽ Low fuel — follow the compass', 3);
+            if (!this.lowWarned) this.hud.toast('Low fuel — follow the compass', 3, 'fuel');
             this.lowWarned = true;
             this.warnTimer = 8;
             this.audio?.warning();
@@ -571,6 +752,7 @@ export class Game {
         }
 
         this.updateZombies(dt);
+        this.updateWeapons(dt);
 
         // How a run ends.
         if (this.stats.health <= 0) { this.endRun('Your truck is wrecked'); return; }
@@ -619,6 +801,9 @@ export class Game {
             this.birds.shift(shift.dx, shift.dz);
             this.zombies?.shift(shift.dx, shift.dz);
             this.blood.shift(shift.dx, shift.dz);
+            this.houses?.shift();
+            this.explosions.shift(shift.dx, shift.dz);
+            this.weapons.shift(shift.dx, shift.dz);
         }
 
         const p = this.vehicle.position;
@@ -637,16 +822,26 @@ export class Game {
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
+        if (this.houses) {
+            this.houses.update(carWX, carWZ);
+            if (this.zombies) this.zombies.obstacles = this.houses.obstacles;
+        }
         if (playing) this.survival(simDt, carWX, carWZ);
         else this.pickups.update(dt, this.vehicle.root.position, false);
         if (!playing && this.zombies) this.updateZombies(0); // paused / game over: frozen in place
         if (playing) this.tireTracks(simDt);
         this.blood.update(simDt);
+        this.explosions.update(simDt);
         this.vegetation?.update(dt, carWX, carWZ);
         this.grass?.update(dt, carWX, carWZ);
         this.dust.update(dt, this.vehicle.physics, this.controller.state.throttle,
             this.dayNight.state.daylight, this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))));
         this.dayNight.update(playing ? dt : 0);
+        // Dusk and dawn: tell the player the rules are changing.
+        const light = this.dayNight.state.daylight;
+        if (playing && this.lastDaylight >= 0.45 && light < 0.45) this.hud.banner('Night is falling', 'The horde is coming. Keep moving.', 5, 'warning');
+        if (playing && this.lastDaylight <= 0.55 && light > 0.55) this.hud.banner('Dawn', 'You made it through the night.', 4);
+        this.lastDaylight = light;
         // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk.
         this.audio?.setMusicDaylight(this.dayNight.state.daylight);
         this.sky.apply(this.dayNight, this.time.elapsedReal);
@@ -685,13 +880,19 @@ export class Game {
                 health: this.stats.health,
                 coins: this.stats.coins,
                 kills: this.stats.kills,
+                ammo: this.weapons.hasGun ? this.weapons.ammo : null,
+                grenades: this.weapons.grenades,
+                fireKey: keyLabel(this.input.bindings.fire[0]),
+                grenadeKey: keyLabel(this.input.bindings.grenade[0]),
+                reticle: playing ? this.reticle : null,
+                manualAim: this.settings.aimMode === 'manual',
                 fuelCans: this.stats.inventory.fuel,
                 repairKits: this.stats.inventory.repair,
                 fuelKey: keyLabel(this.input.bindings.useFuel[0]),
                 repairKey: keyLabel(this.input.bindings.useRepair[0]),
                 bearing: THREE.MathUtils.radToDeg(Math.atan2(this.bearingDir.x, this.bearingDir.z)),
                 target: this.guide && {
-                    icon: '⛽',
+                    icon: 'fuel',
                     bearing: THREE.MathUtils.radToDeg(Math.atan2(this.guide.x - carWX, this.guide.z - carWZ)),
                     distance: Math.hypot(this.guide.x - carWX, this.guide.z - carWZ),
                 },
@@ -706,7 +907,7 @@ export class Game {
                 `world ${Math.round(carWX)}, ${Math.round(carWZ)}   ` +
                 `chunks ${cs.meshes}/${cs.chunks} (${cs.colliders} colliders, ${cs.queued + cs.inFlight} building)   ` +
                 `${Math.round(cs.triangles / 1000)}k terrain tris   origin shifts ${this.world.origin.shifts}\n` +
-                `fuel ${(this.stats.fuel * VehicleConfig.fuel.capacity).toFixed(1)} L   health ${Math.round(this.stats.health * 100)}%   pickups ${this.pickups.activeCount}   zombies ${this.zombies?.active ?? 0}   ` +
+                `houses ${this.houses?.count ?? 0}   fuel ${(this.stats.fuel * VehicleConfig.fuel.capacity).toFixed(1)} L   health ${Math.round(this.stats.health * 100)}%   pickups ${this.pickups.activeCount}   zombies ${this.zombies ? Object.entries(this.zombies.census).map(([k, v]) => `${k} ${v}`).join(' / ') : 0}   ` +
                 `last crash ${Math.round(this.lastHit.crash * 3.6)} km/h → −${Math.round(this.lastHit.damage * 100)}%\n` +
                 `time ${this.dayNight.clock}   trees+rocks ${this.vegetation?.instances ?? 0}   grass ${this.grass?.count ?? 0}   ` +
                 `draw calls ${this.renderer.info.render.calls}   ${Math.round(this.renderer.info.render.triangles / 1000)}k tris drawn   F3 hides this`,
@@ -755,7 +956,7 @@ export class Game {
         if (this.input.consumePressed('mute') && this.audio) {
             this.settings.muted = this.audio.toggleMute();
             saveSettings(this.settings);
-            this.hud.toast(this.settings.muted ? '🔇 Sound off' : '🔊 Sound on');
+            this.hud.toast(this.settings.muted ? 'Sound off' : 'Sound on', 1.6, this.settings.muted ? 'soundOff' : 'soundOn');
         }
     }
 

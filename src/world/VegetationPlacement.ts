@@ -1,3 +1,4 @@
+import { housesNear } from '@/world/HousePlacement';
 import type { TerrainGenerator, TerrainSample } from '@/world/TerrainGenerator';
 
 /** What kind of thing grows at a spot. The renderer picks a concrete model per category. */
@@ -29,6 +30,9 @@ const smooth = (e0: number, e1: number, x: number) => {
  * cell owned by exactly one chunk (by the cell's corner), so neighbouring chunks never place
  * the same thing twice and the result doesn't depend on chunk LOD or loading order.
  */
+/** No vegetation within this distance (m) of a house's centre (houses are up to ~11 m long). */
+const HOUSE_CLEARANCE = 10;
+
 export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, size: number): Float32Array {
     const out: number[] = [];
     const x0 = cx * size, z0 = cz * size;
@@ -36,12 +40,17 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
     const n = { x: 0, y: 1, z: 0 };
     const w = { grass: 0, dirt: 0, rock: 0, mud: 0 };
     const seed = gen.seedHash;
+    // Houses near this chunk: no trees, rocks or logs inside or right against them.
+    const houses = housesNear(gen, x0 + size / 2, z0 + size / 2, size * 0.75);
+    const clearOfHouses = (wx: number, wz: number) => houses.every((h) => Math.hypot(wx - h.x, wz - h.z) > HOUSE_CLEARANCE);
 
     const grid = (cell: number, salt: number, fn: (wx: number, wz: number, r: (k: number) => number) => void) => {
         for (let ix = Math.ceil(x0 / cell); ix * cell < x0 + size; ix++) {
             for (let iz = Math.ceil(z0 / cell); iz * cell < z0 + size; iz++) {
                 const r = (k: number) => hash01(ix, iz, salt * 16 + k, seed);
-                fn(ix * cell + r(0) * cell, iz * cell + r(1) * cell, r);
+                const wx = ix * cell + r(0) * cell, wz = iz * cell + r(1) * cell;
+                if (houses.length && !clearOfHouses(wx, wz)) continue;
+                fn(wx, wz, r);
             }
         }
     };

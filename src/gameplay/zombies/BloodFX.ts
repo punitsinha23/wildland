@@ -92,6 +92,18 @@ export class BloodFX {
         this.smear(x + fx * 1.5, z + fz * 1.5, Math.atan2(fx, fz), 3 + r() * 1.5, 0.9);
     }
 
+    /** A bullet that didn't kill: a short spurt out of the far side, a few drops on the ground. */
+    wound(x: number, y: number, z: number, dx: number, dz: number): void {
+        const r = Math.random;
+        for (let i = 0; i < 16; i++) {
+            if (this.drops.length >= MAX_DROPS) this.drops.shift();
+            const push = 1.5 + r() * 3, side = (r() - 0.5) * 1.6;
+            this.drops.push({ x, y, z, vx: dx * push + dz * side, vy: 0.5 + r() * 2.5, vz: dz * push - dx * side,
+                life: 1.5, maxLife: 1.5, size: 0.025 + r() * 0.035, shrink: false });
+        }
+        this.add(x + dx * 0.8, z + dz * 0.8, 0.5 + r() * 0.4, 1, 1, r() * Math.PI * 2);
+    }
+
     /** A round pool of blood on the ground (a body landed here). */
     pool(x: number, z: number, size = 2.2 + Math.random() * 1): void {
         this.add(x, z, size, 1, 1, Math.random() * Math.PI * 2);
