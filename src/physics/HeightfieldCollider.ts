@@ -22,11 +22,14 @@ export function createHeightfieldBody(physics: PhysicsWorld, heights: Float32Arr
  * tree trunks (cylinders), big rocks (balls — the wheels ride over them) and logs (boxes).
  * Small rocks and saplings are left out so the car isn't stopped by every pebble.
  */
-export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.RigidBody, vegetation: Float32Array, size: number): number {
+export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.RigidBody, vegetation: Float32Array, size: number,
+    treeDensity = 1): number {
     let added = 0;
     const half = size / 2;
     for (let i = 0; i < vegetation.length; i += VEG_STRIDE) {
         const cat = vegetation[i];
+        // Same filter as Vegetation.rebuild: a tree the density setting hides must not be solid.
+        if (cat <= VegCategory.Bare && vegetation[i + 7] > treeDensity) continue;
         const x = vegetation[i + 2] - half, y = vegetation[i + 3], z = vegetation[i + 4] - half;
         const rot = vegetation[i + 5], sz = vegetation[i + 6];
         let desc: RAPIER.ColliderDesc | null = null;

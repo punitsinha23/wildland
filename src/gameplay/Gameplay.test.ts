@@ -40,25 +40,37 @@ describe('pickup placement', () => {
 
     it('gets rarer far from spawn', () => {
         const gen = new TerrainGenerator('alpha');
-        const near = cells(gen, -6, 6).filter((p) => p.type === 'fuel').length;
+        const near = cells(gen, -6, 6).length;
         let far = 0;
-        for (let cz = 200; cz < 212; cz++) for (let cx = 200; cx < 212; cx++) {
-            far += pickupsInCell(gen, cx, cz, 0, 0).filter((p) => p.type === 'fuel').length;
-        }
+        for (let cz = 200; cz < 212; cz++) for (let cx = 200; cx < 212; cx++) far += pickupsInCell(gen, cx, cz, 0, 0).length;
         expect(far).toBeLessThan(near);
+    });
+
+    it('puts at most one pickup in a cell, fuel and repair kits about equally often, weapons less', () => {
+        const gen = new TerrainGenerator('alpha');
+        const n: Record<string, number> = { fuel: 0, repair: 0, gun: 0, grenade: 0 };
+        for (let cz = -20; cz < 20; cz++) for (let cx = -20; cx < 20; cx++) {
+            const ps = pickupsInCell(gen, cx, cz, 0, 0);
+            expect(ps.length).toBeLessThanOrEqual(1);
+            for (const p of ps) n[p.type]++;
+        }
+        expect(Math.abs(n.fuel - n.repair)).toBeLessThan(0.3 * (n.fuel + n.repair) / 2);
+        expect(n.gun + n.grenade).toBeLessThan(n.fuel);
     });
 });
 
 describe('survival rules', () => {
-    it('a full tank lasts 6–7 minutes at full throttle, and much less boosting', () => {
-        const time = (boost: boolean) => {
+    it('a full tank lasts ~3.5 minutes flat out, ~5 driving normally, and much less boosting', () => {
+        const time = (boost: boolean, pedal = 1) => {
             const s = newRunStats();
             let t = 0;
-            while (s.fuel > 0 && t < 3600) { burnFuel(s, VehicleConfig.fuel, 1, boost, 0.1); t += 0.1; }
+            while (s.fuel > 0 && t < 3600) { burnFuel(s, VehicleConfig.fuel, pedal, boost, 0.1); t += 0.1; }
             return t;
         };
-        expect(time(false)).toBeGreaterThan(360);
-        expect(time(false)).toBeLessThan(420);
+        expect(time(false)).toBeGreaterThan(190);
+        expect(time(false)).toBeLessThan(230);
+        expect(time(false, 0.65)).toBeGreaterThan(270);
+        expect(time(false, 0.65)).toBeLessThan(330);
         expect(time(true)).toBeLessThan(time(false) / 2);
     });
 

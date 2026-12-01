@@ -105,6 +105,7 @@ export class App {
             if (this.pendingPlay) this.loading.set(0.25, 'Building the world…');
             await nextPaint(); // let the screen draw before the heavy synchronous world setup
             this.game = new Game({ seed: this.settings.seed, settings: this.settings, input: this.input, audio: this.audio, ...assets });
+            this.game.hud.onPause = () => this.pause();
         } catch (err) {
             console.error(err);
             const msg = `Couldn't start the game: ${err instanceof Error ? err.message : String(err)}. Try reloading the page.`;

@@ -25,6 +25,7 @@ export class GameOverScreen extends Layer {
         this.stats.replaceChildren(
             stat(formatDistance(s.distance), 'Distance'),
             stat(formatTime(s.time), 'Survived'),
+            stat(String(s.nights), s.nights === 1 ? 'Night' : 'Nights'),
             stat(String(s.kills), 'Zombies'),
             stat(String(s.coins), 'Coins'),
         );

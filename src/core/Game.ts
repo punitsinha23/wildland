@@ -12,7 +12,7 @@ import { VehicleConfig } from '@/config/VehicleConfig';
 import { WorldConfig } from '@/config/WorldConfig';
 import type { AudioManager } from '@/audio/AudioManager';
 import { FlipPrompt } from '@/ui/FlipPrompt';
-import { HUD } from '@/ui/HUD';
+import { HUD, type HudPrompt } from '@/ui/HUD';
 import { DayNight } from '@/environment/DayNight';
 import { Vegetation } from '@/world/Vegetation';
 import { Grass } from '@/world/Grass';
@@ -120,6 +120,8 @@ export class Game {
     private freshRun = true;
     /** Daylight last frame, to notice dusk and dawn. */
     private lastDaylight = 1;
+    /** Kills when the current night began; -1 while it's day. For the night goal and the dawn summary. */
+    private killsAtDusk = -1;
     private tireMark = 0;
     /** Developer cheats (debug panel). */
     private cheats = { infiniteFuel: false, invincible: false };
@@ -256,8 +258,9 @@ export class Game {
         if (playing && this.freshRun) {
             this.freshRun = false;
             const night = this.dayNight.state.daylight < 0.45;
-            this.hud.banner(night ? 'Survive the night' : 'Gather while it\'s light',
-                night ? 'They hunt in the dark. Keep moving.' : 'Find fuel and weapons. The night is coming.', 5.5);
+            this.killsAtDusk = night ? this.stats.kills : -1;
+            if (night) this.nightBanner();
+            else this.hud.banner('Gather while it\'s light', 'Find fuel and weapons. The night is coming.', 5.5);
         }
     }
 
@@ -290,6 +293,8 @@ export class Game {
         this.houses?.setRange(s.viewRadius * WorldConfig.chunkSize);
         this.sky.setShadowMapSize(s.shadowMapSize);
         this.vegetation?.setOptions({ treeRadius: s.treeRadius, treeDensity: s.treeDensity, castShadows: s.vegetationShadows });
+        // Only trees that are drawn are solid.
+        this.world.chunks.setTreeDensity(s.treeDensity);
         this.grass?.setRadius(s.grassRadius);
         this.dust.enabled = s.dust;
     }
@@ -390,6 +395,7 @@ export class Game {
         const inv = this.stats.inventory; // keep the same object (the debug panel is bound to it)
         Object.assign(this.stats, newRunStats());
         this.freshRun = true;
+        this.killsAtDusk = -1;
         this.stats.inventory = Object.assign(inv, { fuel: 0, repair: 0 });
         this.pickups.reset();
         this.zombies?.clear();
@@ -515,6 +521,10 @@ export class Game {
             this.hud.toast(`${grabbing} zombies are hanging on — floor it, boost${this.weapons.grenades ? ', or throw a grenade' : ''}!`, 2.5, 'warning');
         }
         if (r.slowdown > 0) {
+            // Ran something down: jolt the camera, harder the faster you hit (several at once stack up).
+            const speed = Math.hypot(body.x, body.z);
+            const hits = Math.max(1, r.hits.length);
+            this.followCam.shake(Math.min(0.55, (0.18 + speed * 0.01) * (1 + 0.3 * (hits - 1))));
             const k = Math.max(0.5, 1 - r.slowdown);
             this.vehicle.body.setLinvel({ x: body.x * k, y: body.y, z: body.z * k }, true);
         }
@@ -597,7 +607,8 @@ export class Game {
         const manual = this.settings.aimMode === 'manual';
         this.aimHandle = -1;
         let aim: THREE.Vector3 | null = null;
-        if (this.weapons.hasGun && this.zombies) {
+        // No rounds left: nothing to aim at (no reticle either).
+        if (this.weapons.hasGun && this.weapons.ammo > 0 && this.zombies) {
             let dx: number, dz: number;
             if (manual) {
                 this.camera.getWorldDirection(this.bearingDir);
@@ -605,10 +616,10 @@ export class Game {
             } else {
                 dx = Math.sin(this.vehicle.yaw); dz = Math.cos(this.vehicle.yaw);
             }
-            this.aimHandle = this.zombies.findTarget(car.x, car.z, dx, dz, manual ? w.manualCone : w.autoCone, manual ? w.manualRange : w.autoRange);
+            this.aimHandle = this.zombies.findTarget(car.x, car.z, dx, dz, manual ? w.manualCone : w.autoCone, w.range);
             aim = this.aimHandle >= 0 ? this.zombies.targetPoint(this.aimHandle, this.aimTarget) : null;
-            // Manual with nothing in the crosshair: shoot where the camera looks anyway.
-            if (!aim && manual) aim = this.aimTarget.copy(this.camera.position).addScaledVector(this.bearingDir, 50);
+            // Manual with nothing in the crosshair: shoot where the camera looks anyway (the tracer stops at the gun's range).
+            if (!aim && manual) aim = this.weapons.muzzlePosition(this.aimTarget).addScaledVector(this.bearingDir, w.range);
         }
         const pressed = this.input.consumePressed('fire');
         if (pressed && !this.weapons.hasGun) this.hud.toast('No gun yet — look for a rifle (blue beam)', 2, 'ammo');
@@ -666,6 +677,36 @@ export class Game {
             if (!w.grounded) continue;
             this.blood.smear(w.contactPoint.x, w.contactPoint.z, yaw, 1.2, 0.18 + 0.2 * fade);
         }
+    }
+
+    /** Nightfall: which night it is, and the goal. */
+    private nightBanner(): void {
+        this.hud.banner(`Night ${this.stats.nights + 1}`, 'Goal: kill as many as you can — and survive until dawn.', 6, 'moon');
+    }
+
+    /** The goal line on the HUD: only at night. */
+    private currentGoal(): string | null {
+        if (this.killsAtDusk < 0) return null;
+        const tonight = this.stats.kills - this.killsAtDusk;
+        return `Survive night ${this.stats.nights + 1} · ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight`;
+    }
+
+    /** Low fuel / health (below usePromptBelow): use a carried can / kit now, or go find one. */
+    private lowPrompts(): HudPrompt[] {
+        const below = GameplayConfig.pickups.usePromptBelow;
+        const inv = this.stats.inventory;
+        const out: HudPrompt[] = [];
+        if (this.stats.fuel < below) {
+            out.push(inv.fuel > 0
+                ? { icon: 'fuel', before: 'Fuel low — press', key: keyLabel(this.input.bindings.useFuel[0]), after: 'to refuel your tank' }
+                : { icon: 'fuel', before: 'Fuel low — find a fuel can' });
+        }
+        if (this.stats.health < below) {
+            out.push(inv.repair > 0
+                ? { icon: 'health', before: 'Truck badly damaged — press', key: keyLabel(this.input.bindings.useRepair[0]), after: 'to repair' }
+                : { icon: 'health', before: 'Truck badly damaged — find a repair kit' });
+        }
+        return out;
     }
 
     /** Tank or health level (0..1) for a pickup type. */
@@ -839,8 +880,16 @@ export class Game {
         this.dayNight.update(playing ? dt : 0);
         // Dusk and dawn: tell the player the rules are changing.
         const light = this.dayNight.state.daylight;
-        if (playing && this.lastDaylight >= 0.45 && light < 0.45) this.hud.banner('Night is falling', 'The horde is coming. Keep moving.', 5, 'warning');
-        if (playing && this.lastDaylight <= 0.55 && light > 0.55) this.hud.banner('Dawn', 'You made it through the night.', 4);
+        if (playing && this.lastDaylight >= 0.45 && light < 0.45) {
+            this.killsAtDusk = this.stats.kills;
+            this.nightBanner();
+        }
+        if (playing && this.lastDaylight <= 0.55 && light > 0.55 && this.killsAtDusk >= 0) {
+            this.stats.nights++;
+            const tonight = this.stats.kills - this.killsAtDusk;
+            this.killsAtDusk = -1;
+            this.hud.banner(`Night ${this.stats.nights} survived`, `Dawn — ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight. Stock up before dark.`, 5, 'moon');
+        }
         this.lastDaylight = light;
         // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk.
         this.audio?.setMusicDaylight(this.dayNight.state.daylight);
@@ -880,12 +929,16 @@ export class Game {
                 health: this.stats.health,
                 coins: this.stats.coins,
                 kills: this.stats.kills,
+                distance: this.stats.distance,
+                nights: this.stats.nights,
+                goal: this.currentGoal(),
                 ammo: this.weapons.hasGun ? this.weapons.ammo : null,
                 grenades: this.weapons.grenades,
                 fireKey: keyLabel(this.input.bindings.fire[0]),
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
                 reticle: playing ? this.reticle : null,
                 manualAim: this.settings.aimMode === 'manual',
+                prompts: this.lowPrompts(),
                 fuelCans: this.stats.inventory.fuel,
                 repairKits: this.stats.inventory.repair,
                 fuelKey: keyLabel(this.input.bindings.useFuel[0]),

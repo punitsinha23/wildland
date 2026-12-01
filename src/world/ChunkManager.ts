@@ -51,6 +51,7 @@ export class ChunkManager {
     private indexCache = new Map<number, Uint32Array>();
     private readonly colliderSegments: number;
     private readonly sync: boolean;
+    private treeDensity = 1;
 
     private scene: THREE.Scene;
     private physics: PhysicsWorld;
@@ -294,9 +295,22 @@ export class ChunkManager {
             if (budget <= 0 && c.ring !== 0) break;
             c.body = createHeightfieldBody(this.physics, c.heights, this.colliderSegments, s,
                 this.origin.toRenderX((c.cx + 0.5) * s), this.origin.toRenderZ((c.cz + 0.5) * s));
-            if (c.vegetation) addVegetationColliders(this.physics, c.body, c.vegetation, s);
+            if (c.vegetation) addVegetationColliders(this.physics, c.body, c.vegetation, s, this.treeDensity);
             budget--;
         }
+    }
+
+    /**
+     * Fraction of trees kept (the graphics setting). Must match what Vegetation draws, or the
+     * car hits invisible trees; existing colliders are rebuilt at once when it changes.
+     */
+    setTreeDensity(density: number): void {
+        if (density === this.treeDensity) return;
+        this.treeDensity = density;
+        for (const c of this.chunks.values()) {
+            if (c.body) { this.physics.world.removeRigidBody(c.body); c.body = undefined; }
+        }
+        this.buildColliders(Infinity);
     }
 
     private unload(c: Chunk): void {

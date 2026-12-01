@@ -100,6 +100,7 @@ const CAR_BACK = -2.9;
 const FADE_TIME = 0.25;
 const UP = new THREE.Vector3(0, 1, 0);
 const CHAIN_DELAY = 0.15; // s between a blast and the crawlers it sets off
+const BODY_GRAVITY = 15; // m/s², for thrown bodies
 
 /**
  * The horde: a fixed pool of zombies of three kinds around the truck. Spawns them out of
@@ -492,9 +493,10 @@ export class ZombieManager {
             const d = Math.hypot(dx, dz) || 1;
             const closing = (ctx.carVX * dx + ctx.carVZ * dz) / d;
             if (closing > c.killSpeed) {
-                // Thrown along with the truck, a bit sideways and up.
-                const side = (this.rng() - 0.5) * 4;
-                this.kill(z, ctx, ctx.carVX * 0.85 + Math.cos(ctx.carYaw) * side, ctx.carVZ * 0.85 - Math.sin(ctx.carYaw) * side, 2.5 + closing * 0.18, report);
+                // Thrown up into the air ahead of the truck, a bit sideways.
+                const side = (this.rng() - 0.5) * 4, fwd = c.throwForward;
+                this.kill(z, ctx, ctx.carVX * fwd + Math.cos(ctx.carYaw) * side, ctx.carVZ * fwd - Math.sin(ctx.carYaw) * side,
+                    c.throwUp + closing * c.throwUpPerSpeed, report);
                 report.damage += c.killDamage;
                 report.slowdown += c.killSlowdown;
                 return;
@@ -544,20 +546,43 @@ export class ZombieManager {
         report.explosions.push({ x: z.x, y: z.y + 0.4, z: z.z });
     }
 
-    /** Thrown body: ballistic until it lands, slides to a stop, lies there, sinks away. */
+    /**
+     * Thrown body: ballistic until it lands. Landing soaks up most of its speed (a hard one
+     * bounces once); then ground friction stops it, unless the slope is steep enough to
+     * keep it sliding downhill. Lies there, sinks away.
+     */
     private fly(z: Zombie, dt: number, ctx: ZombieContext): void {
         z.deadTime += dt;
-        const ground = this.height(ctx.toWorldX(z.x), ctx.toWorldZ(z.z));
+        const wx = ctx.toWorldX(z.x), wz = ctx.toWorldZ(z.z);
+        const ground = this.height(wx, wz);
         if (z.y > ground + 0.01 || z.vy > 0) {
-            z.vy -= 15 * dt;
+            z.vy -= BODY_GRAVITY * dt;
             z.x += z.vx * dt; z.y += z.vy * dt; z.z += z.vz * dt;
             if (z.y <= ground) {
-                z.y = ground; z.vy = 0;
+                z.y = ground;
+                const keep = this.cfg.landingKeep;
+                if (!z.landed && z.vy < -6) z.vy *= -0.2; // first hard landing: one small bounce
+                else z.vy = 0;
+                z.vx *= keep; z.vz *= keep;
                 if (!z.landed) { z.landed = true; z.justLanded = true; }
             }
         } else {
-            const k = Math.max(0, 1 - 5 * dt);
-            z.vx *= k; z.vz *= k;
+            // Ground slope (rise per metre) and the gravity pull down it, against Coulomb friction.
+            const e = 0.5;
+            const gx = (this.height(wx + e, wz) - this.height(wx - e, wz)) / (2 * e);
+            const gz = (this.height(wx, wz + e) - this.height(wx, wz - e)) / (2 * e);
+            const k = BODY_GRAVITY / (1 + gx * gx + gz * gz); // g·cos²θ: horizontal share of both forces
+            const pull = Math.hypot(gx, gz) * k, friction = this.cfg.bodyFriction * k;
+            const speed = Math.hypot(z.vx, z.vz);
+            if (speed < 0.15 && pull <= friction) {
+                z.vx = 0; z.vz = 0; // at rest, and the slope can't overcome friction
+            } else {
+                const fx = speed > 0.01 ? (z.vx / speed) * friction : 0, fz = speed > 0.01 ? (z.vz / speed) * friction : 0;
+                const nvx = z.vx + (-gx * k - fx) * dt, nvz = z.vz + (-gz * k - fz) * dt;
+                // Friction stops a body; it never pushes it backwards.
+                if (pull <= friction && nvx * z.vx + nvz * z.vz <= 0) { z.vx = 0; z.vz = 0; }
+                else { z.vx = nvx; z.vz = nvz; }
+            }
             z.x += z.vx * dt; z.z += z.vz * dt;
             // A body sliding along the ground leaves a trail.
             const slide = Math.hypot(z.vx, z.vz);

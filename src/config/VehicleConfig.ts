@@ -105,8 +105,9 @@ export const VehicleConfig = {
     /** Fuel tank (M6). Full throttle empties a full tank in ~6½ minutes; boost burns it much faster. */
     fuel: {
         capacity: 60,        // litres
-        idleBurn: 0.02,      // L/s with the engine just running
-        throttleBurn: 0.135, // L/s extra at full throttle (scales with the pedal)
+        // A full tank lasts ~5 min of normal driving (~65% pedal), ~3.5 min flat out.
+        idleBurn: 0.035,     // L/s with the engine just running
+        throttleBurn: 0.25,  // L/s extra at full throttle (scales with the pedal)
         boostBurn: 0.5,      // L/s extra while boosting
     },
 

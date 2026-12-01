@@ -1,11 +1,19 @@
 /** Rules of the survival loop that aren't about one vehicle: pickups and how a run ends. */
 export const GameplayConfig = {
     pickups: {
-        /** The world is split into square cells; each cell may hold one fuel can and one repair kit. */
+        /** The world is split into square cells; each cell holds at most ONE pickup. */
         cellSize: 110,
-        /** Chance a cell has a fuel can near the start … and far away (they get rarer the further you go). */
-        fuelChanceNear: 0.5,
-        fuelChanceFar: 0.12,
+        /**
+         * Chance a cell has a pickup at all, near the start … and far away (they get rarer
+         * the further you go). This sets how MANY items there are.
+         */
+        itemChanceNear: 0.4,
+        itemChanceFar: 0.2,
+        /**
+         * Which item it is, as shares (they don't have to add up to 1). This sets the MIX:
+         * fuel and repair kits equally likely, weapons less so (~25% between them).
+         */
+        itemShares: { fuel: 0.375, repair: 0.375, gun: 0.15, grenade: 0.1 },
         /** Distance (m from spawn) over which the chance drops from near to far. */
         scarcityStart: 400,
         scarcityEnd: 5000,
@@ -13,11 +21,6 @@ export const GameplayConfig = {
         candidates: 5,
         /** How strongly a spot on a trail beats a flat spot off it. */
         trailPreference: 2,
-        repairChance: 0.05,
-        /** Rifles (ammo) and grenades: rarer than fuel; a little more common near the start. */
-        gunChanceNear: 0.08,
-        gunChanceFar: 0.025,
-        grenadeChance: 0.05,
         /** Never on slopes steeper than this (degrees): you'd never reach them. */
         maxSlope: 24,
         /** Fraction of the tank one can refills / of health one kit repairs. */
@@ -27,8 +30,10 @@ export const GameplayConfig = {
         storeAbove: 0.95,
         /** …up to this many of each. Inventory full and meter full → the pickup stays where it is. */
         maxCarried: 3,
-        /** A carried fuel can is poured in automatically when the tank drops below this. */
-        autoRefuelBelow: 0.15,
+        /** Below this (fuel or health) the HUD asks you to use a carried can / kit, or to find one. */
+        usePromptBelow: 0.15,
+        /** A carried fuel can is poured in automatically only as a last resort, below this. */
+        autoRefuelBelow: 0.03,
         /** Pick up when the car is this close (m, horizontal). */
         pickupRadius: 3.5,
         /** Pickups are shown and collectable within this many cells of the car. */
@@ -71,6 +76,20 @@ export const GameplayConfig = {
         /** A kill costs the truck a little health and speed. */
         killDamage: 0.003,
         killSlowdown: 0.04,
+        /**
+         * A body the truck hits is thrown with this share of the truck's speed forward, and
+         * `throwUp + closing · throwUpPerSpeed` m/s upward: a visible arc, not a long skim.
+         */
+        throwForward: 0.5,
+        throwUp: 3,
+        throwUpPerSpeed: 0.24,
+        /** On landing a body keeps only this share of its sliding speed (a hard landing bounces once). */
+        landingKeep: 0.25,
+        /**
+         * Ground friction for bodies (Coulomb μ). A body only keeps sliding on slopes steeper
+         * than atan(μ) (~27° for 0.5); on flatter ground it stops within a metre or two.
+         */
+        bodyFriction: 0.5,
         /** Zombies next to a slow truck claw at it: health per second for each attacker. */
         attackDamagePerSecond: 0.006,
         /** Zombies grab on while the truck is slower than this (m/s, ~22 km/h)… */
@@ -137,12 +156,12 @@ export const GameplayConfig = {
         maxGrenades: 5,
         /** Shots per second while F is held. */
         fireRate: 6,
-        /** Automatic aim: targets within this range (m) and this half-angle (rad) of straight ahead. */
-        autoRange: 45,
+        /** The rifle's range (m), in both aim modes: nothing further away can be targeted or hit. */
+        range: 35,
+        /** Automatic aim: targets within this half-angle (rad) of straight ahead. */
         autoCone: 1.05,
-        /** Manual aim: targets this close to where the camera looks (rad), within range. */
+        /** Manual aim: targets this close to where the camera looks (rad). */
         manualCone: 0.09,
-        manualRange: 70,
         /** Grenades: seconds on the ground before going off; how far you can throw (m). */
         grenadeFuse: 0.55,
         throwRange: 22,

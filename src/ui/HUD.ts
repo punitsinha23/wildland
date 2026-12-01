@@ -1,5 +1,6 @@
 import { h } from '@/ui/dom';
 import { icon, type IconName } from '@/ui/Icons';
+import { formatDistance } from '@/gameplay/RunStats';
 
 export interface HudState {
     speedKmh: number;
@@ -13,6 +14,11 @@ export interface HudState {
     health: number;
     coins: number;
     kills: number;
+    /** Metres driven, and nights survived. */
+    distance: number;
+    nights: number;
+    /** The current goal (shown at night), or null. */
+    goal: string | null;
     /** Carried items and the keys that use them. */
     fuelCans: number;
     repairKits: number;
@@ -30,7 +36,11 @@ export interface HudState {
     /** Where the gun is aimed, in screen pixels (null hides the reticle); `manual` shows a centre crosshair. */
     reticle: { x: number; y: number } | null;
     manualAim: boolean;
+    /** Urgent "do this now" lines (low fuel / health), shown until the problem is gone. `key` is drawn as a key cap. */
+    prompts: HudPrompt[];
 }
+
+export interface HudPrompt { icon: IconName; before: string; key?: string; after?: string }
 
 const PX_PER_DEG = 2;
 const COMPASS_WIDTH = 320; // matches .compass width in ui.css (the strip is centred by measuring it)
@@ -54,6 +64,18 @@ export class HUD {
     private killCount = h('span', {}, '0');
     private coins = h('div', { class: 'coins', title: 'Coins' }, icon('coin'), this.coinCount);
     private kills = h('div', { class: 'kills', title: 'Zombies killed' }, icon('skull'), this.killCount);
+    private distanceCount = h('span', {}, '0 m');
+    private nightCount = h('span', {}, '0');
+    private distance = h('div', { class: 'distance', title: 'Distance driven' }, icon('road'), this.distanceCount);
+    private nights = h('div', { class: 'nights', title: 'Nights survived' }, icon('moon'), this.nightCount);
+    private goal = h('div', { class: 'goal' });
+    /** Called when the on-screen pause button is clicked. */
+    onPause?: () => void;
+    private pauseBtn = h('button', {
+        class: 'pause-btn', title: 'Pause (Esc)', tabindex: '-1', 'aria-label': 'Pause',
+        // Blur at once so Space / Enter while driving can't "click" it again.
+        onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.onPause?.(); },
+    }, icon('pause'));
     private compass = h('div', { class: 'compass' });
     private strip = h('div', { class: 'strip' });
     private toastEl = h('div', { class: 'toast' });
@@ -67,6 +89,7 @@ export class HUD {
     private grenades = h('div', { class: 'weapon' });
     private reticle = h('div', { class: 'reticle' });
     private crosshair = h('div', { class: 'crosshair' });
+    private prompts = h('div', { class: 'prompts' });
     private hurtLevel = 0;
     private last: Record<string, string | number> = {};
     private sinceText = 1;
@@ -86,9 +109,11 @@ export class HUD {
             this.compass,
             this.marker,
             this.markerLabel,
-            h('div', { class: 'tally' }, this.kills, this.coins),
+            h('div', { class: 'tally' }, this.distance, this.nights, this.kills, this.coins, this.pauseBtn),
+            this.goal,
             this.toastEl,
             this.bannerEl,
+            this.prompts,
             h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter, h('div', { class: 'weapons' }, this.ammo, this.grenades)),
             this.reticle,
             this.crosshair,
@@ -141,7 +166,7 @@ export class HUD {
         // Reticle follows the target every frame (a transform, cheap).
         this.reticle.hidden = !s.reticle;
         if (s.reticle) this.reticle.style.transform = `translate(${s.reticle.x}px, ${s.reticle.y}px)`;
-        this.crosshair.hidden = !(s.manualAim && s.ammo !== null);
+        this.crosshair.hidden = !(s.manualAim && s.ammo !== null && s.ammo > 0);
 
         this.sinceText += dt;
         if (this.sinceText < 0.1) return;
@@ -170,6 +195,17 @@ export class HUD {
             this.grenades.replaceChildren(icon('grenade'), String(s.grenades), h('kbd', {}, s.grenadeKey));
         });
         this.set('kills', s.kills, (v) => { this.killCount.textContent = String(v); });
+        this.set('distance', formatDistance(s.distance), (v) => { this.distanceCount.textContent = String(v); });
+        this.set('nights', s.nights, (v) => { this.nightCount.textContent = String(v); });
+        this.set('goal', s.goal ?? '', (v) => {
+            this.goal.hidden = !v;
+            this.goal.replaceChildren(h('span', { class: 'goal-label' }, 'Goal'), String(v));
+        });
+        this.set('prompts', s.prompts.map((p) => `${p.icon}|${p.before}|${p.key}|${p.after}`).join('/'), () => {
+            this.prompts.hidden = s.prompts.length === 0;
+            this.prompts.replaceChildren(...s.prompts.map((p) => h('div', { class: `prompt ${p.icon}` },
+                icon(p.icon), p.before, ...(p.key ? [h('kbd', {}, p.key)] : []), p.after ?? '')));
+        });
         const dist = s.target ? (s.target.distance >= 1000 ? (s.target.distance / 1000).toFixed(1) + ' km' : Math.round(s.target.distance / 10) * 10 + ' m') : '';
         this.set('target', s.target ? `${s.target.icon}|${dist}` : '', () => {
             this.markerLabel.replaceChildren(...(s.target ? [icon(s.target.icon), dist] : []));

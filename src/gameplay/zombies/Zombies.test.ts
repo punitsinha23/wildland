@@ -27,7 +27,7 @@ describe('zombie kinds, guns and blasts', () => {
         const near = put('runner', 1, 10);
         const crawler = put('crawler', -2, 16);
         const w = GameplayConfig.weapons;
-        const target = zm.findTarget(0, 0, 0, 1, w.autoCone, w.autoRange);
+        const target = zm.findTarget(0, 0, 0, 1, w.autoCone, w.range);
         expect(target).not.toBe(behind);
         expect(target).toBe(crawler); // 16 m away but counts as 8: stop it first
         expect([near, crawler]).toContain(target);

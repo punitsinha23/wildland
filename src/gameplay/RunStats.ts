@@ -9,6 +9,8 @@ export interface RunStats {
     time: number;
     coins: number;
     kills: number;
+    /** Nights survived (counted at dawn). */
+    nights: number;
     /** 0..1: fraction of the tank / of full health. */
     fuel: number;
     health: number;
@@ -17,7 +19,7 @@ export interface RunStats {
 }
 
 export function newRunStats(): RunStats {
-    return { distance: 0, time: 0, coins: 0, kills: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
+    return { distance: 0, time: 0, coins: 0, kills: 0, nights: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
 }
 
 /** Add one frame of driving. Teleports (resets, origin shifts) are passed as 0 movement by the caller. */

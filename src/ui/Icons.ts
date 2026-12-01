@@ -28,6 +28,12 @@ const PATHS = {
               <path d="M13.2 5.2l4.6-1.8 1.2 2.6-4.4 1.8" fill="currentColor"/>
               <circle cx="19.5" cy="3.6" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
               <path d="M4.6 12.5h12.8M4.6 16.5h12.8M11 7.5v14" stroke="${SHADE}" stroke-width="1.3"/>`,
+    // Crescent moon (nights survived).
+    moon: `<path d="M15.5 3.2A9 9 0 1 0 20.8 15 7.2 7.2 0 0 1 15.5 3.2z" fill="currentColor"/>`,
+    // Road running into the distance (distance driven).
+    road: `<path d="M9.6 3h4.8l6.1 18h-17z" fill="currentColor"/>
+           <path d="M12 5v2.4M12 10v3M12 16v4" stroke="${SHADE}" stroke-width="1.6" stroke-linecap="round"/>`,
+    pause: `<rect x="6" y="4.5" width="4.2" height="15" rx="1" fill="currentColor"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1" fill="currentColor"/>`,
     dice: `<rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="currentColor"/>
            <circle cx="8.3" cy="8.3" r="1.6" fill="${SHADE}"/><circle cx="12" cy="12" r="1.6" fill="${SHADE}"/><circle cx="15.7" cy="15.7" r="1.6" fill="${SHADE}"/>
            <circle cx="15.7" cy="8.3" r="1.6" fill="${SHADE}"/><circle cx="8.3" cy="15.7" r="1.6" fill="${SHADE}"/>`,

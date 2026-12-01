@@ -29,31 +29,33 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
     const dist = Math.hypot((cx + 0.5) * size - spawnX, (cz + 0.5) * size - spawnZ);
     const far = smoothstep(cfg.scarcityStart, cfg.scarcityEnd, dist);
 
-    const tryPlace = (type: PickupType, salt: number, chance: number) => {
-        if (hash01(cx, cz, salt, seed) >= chance) return;
-        // Several candidate spots in the cell (away from its edges so neighbours don't bunch up);
-        // keep the best one you can actually reach, preferring trails and flat ground.
-        let best: PickupSpot | null = null;
-        let bestScore = -Infinity;
-        for (let k = 0; k < cfg.candidates; k++) {
-            const x = (cx + 0.1 + 0.8 * hash01(cx, cz, salt + 1 + k * 2, seed)) * size;
-            const z = (cz + 0.1 + 0.8 * hash01(cx, cz, salt + 2 + k * 2, seed)) * size;
-            const slope = gen.slope(x, z);
-            if (slope > cfg.maxSlope) continue;
-            const smp = gen.sample(x, z);
-            const score = smp.trail * cfg.trailPreference - slope / cfg.maxSlope;
-            if (score > bestScore) {
-                bestScore = score;
-                best = { id: `${type}:${cx}:${cz}`, type, x, z, y: smp.height };
-            }
+    // At most one pickup per cell: first whether there is one, then which kind (by share).
+    const chance = cfg.itemChanceNear + (cfg.itemChanceFar - cfg.itemChanceNear) * far;
+    if (hash01(cx, cz, 7, seed) >= chance) return out;
+    const shares = Object.entries(cfg.itemShares) as [PickupType, number][];
+    let pick = hash01(cx, cz, 13, seed) * shares.reduce((sum, [, w]) => sum + w, 0);
+    let type = shares[shares.length - 1][0];
+    for (const [t, w] of shares) {
+        if (pick < w) { type = t; break; }
+        pick -= w;
+    }
+    // Several candidate spots in the cell (away from its edges so neighbours don't bunch up);
+    // keep the best one you can actually reach, preferring trails and flat ground.
+    let best: PickupSpot | null = null;
+    let bestScore = -Infinity;
+    for (let k = 0; k < cfg.candidates; k++) {
+        const x = (cx + 0.1 + 0.8 * hash01(cx, cz, 20 + k * 2, seed)) * size;
+        const z = (cz + 0.1 + 0.8 * hash01(cx, cz, 21 + k * 2, seed)) * size;
+        const slope = gen.slope(x, z);
+        if (slope > cfg.maxSlope) continue;
+        const smp = gen.sample(x, z);
+        const score = smp.trail * cfg.trailPreference - slope / cfg.maxSlope;
+        if (score > bestScore) {
+            bestScore = score;
+            best = { id: `${type}:${cx}:${cz}`, type, x, z, y: smp.height };
         }
-        if (best) out.push(best);
-    };
-
-    tryPlace('fuel', 11, cfg.fuelChanceNear + (cfg.fuelChanceFar - cfg.fuelChanceNear) * far);
-    tryPlace('repair', 101, cfg.repairChance);
-    tryPlace('gun', 211, cfg.gunChanceNear + (cfg.gunChanceFar - cfg.gunChanceNear) * far);
-    tryPlace('grenade', 307, cfg.grenadeChance);
+    }
+    if (best) out.push(best);
     return out;
 }
 
