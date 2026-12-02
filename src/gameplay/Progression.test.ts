@@ -1,10 +1,75 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Upgrades } from '@/config/UpgradeConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { applyUpgrades, bankRun, baseValue, buyUpgrade, newProgress, nextCost, upgradeLevel } from '@/gameplay/Progression';
+import { LocalSaveService, type SaveService } from '@/core/SaveService';
+import {
+    applyUpgrades,
+    bankRun,
+    baseValue,
+    buyUpgrade,
+    creditRunCoins,
+    finalizeAndSaveRun,
+    finalizeRun,
+    loadProgress,
+    newProgress,
+    nextCost,
+    PROGRESS_KEY,
+    purchaseUpgrade,
+    sanitizeProgress,
+    saveProgress,
+    upgradeLevel,
+} from '@/gameplay/Progression';
+import {
+    clearSavedRun,
+    loadSavedRun,
+    SAVED_RUN_KEY,
+    sanitizeSavedRun,
+    saveRunAndBank,
+    writeSavedRun,
+    type RunSnapshot,
+} from '@/gameplay/SaveGame';
 import { difficulty } from '@/gameplay/Difficulty';
 import { newRunStats } from '@/gameplay/RunStats';
+
+class MemorySaveService implements SaveService {
+    data = new Map<string, string>();
+    failKeys = new Set<string>();
+
+    storageKey(key: string): string {
+        return 'wildlands.' + key;
+    }
+
+    load<T>(key: string): T | undefined {
+        const raw = this.data.get(key);
+        if (!raw) return undefined;
+        try { return JSON.parse(raw) as T; } catch { return undefined; }
+    }
+
+    save(key: string, value: unknown): boolean {
+        if (this.failKeys.has(key)) return false;
+        this.data.set(key, JSON.stringify(value));
+        return true;
+    }
+
+    remove(key: string): boolean {
+        if (this.failKeys.has(key)) return false;
+        this.data.delete(key);
+        return true;
+    }
+}
+
+function makeSnapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
+    return {
+        stats: { ...newRunStats(), time: 120, distance: 1500, kills: 25, coins: 100 },
+        weapons: { hasGun: true, ammo: 45, grenades: 2 },
+        timeOfDay: 17.5,
+        car: { x: 120, z: -80, yaw: 1.2 },
+        collected: ['0,0:fuel'],
+        killsAtDusk: -1,
+        ...overrides,
+    };
+}
 
 describe('progression (M8)', () => {
     it('every upgrade points at a real number in the configs', () => {
@@ -60,5 +125,228 @@ describe('progression (M8)', () => {
         expect(difficulty(2).pace).toBeCloseTo(1.1);
         expect(difficulty(2).dayExtra).toBe(4);
         expect(difficulty(50)).toEqual({ pace: GameplayConfig.difficulty.maxPace, dayExtra: GameplayConfig.difficulty.maxDayExtra });
+    });
+});
+
+describe('LocalSaveService', () => {
+    const origStorage = (globalThis as { localStorage?: unknown }).localStorage;
+
+    afterEach(() => {
+        if (origStorage === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
+        else (globalThis as { localStorage?: unknown }).localStorage = origStorage;
+    });
+
+    it('round-trips JSON, removes keys, and reports failures without throwing', () => {
+        const backing = new Map<string, string>();
+        let throwOnSet = false;
+        let throwOnRemove = false;
+        (globalThis as { localStorage?: unknown }).localStorage = {
+            getItem: (k: string) => backing.get(k) ?? null,
+            setItem: (k: string, v: string) => {
+                if (throwOnSet) throw new Error('QuotaExceededError');
+                backing.set(k, v);
+            },
+            removeItem: (k: string) => {
+                if (throwOnRemove) throw new Error('SecurityError');
+                backing.delete(k);
+            },
+        };
+
+        const svc = new LocalSaveService('test.');
+        expect(svc.storageKey('k')).toBe('test.k');
+        expect(svc.save('k', { a: 1 })).toBe(true);
+        expect(svc.load<{ a: number }>('k')).toEqual({ a: 1 });
+
+        backing.set('test.bad', '{not json');
+        expect(svc.load('bad')).toBeUndefined();
+
+        throwOnSet = true;
+        expect(svc.save('k', { a: 2 })).toBe(false);
+        expect(svc.load<{ a: number }>('k')).toEqual({ a: 1 });
+
+        throwOnRemove = true;
+        expect(svc.remove('k')).toBe(false);
+
+        throwOnRemove = false;
+        expect(svc.remove('k')).toBe(true);
+        expect(svc.load('k')).toBeUndefined();
+    });
+});
+
+describe('coin system validation & anti-exploit guarantees', () => {
+    it('sanitizes corrupt or tampered Progress payloads safely', () => {
+        const clean = sanitizeProgress({
+            bank: '9999',
+            runs: -5,
+            upgrades: { tank: 99, armour: -2, bogus: 3, engine: 2.8 },
+            best: { distance: -10, time: Number.NaN, nights: 2.9, kills: '50', coins: Number.POSITIVE_INFINITY },
+            credited: { '': 100, run1: -50, run2: 120.9 },
+            finalized: ['run1', '', 123, 'run1'],
+        });
+        expect(clean.bank).toBe(0);
+        expect(clean.runs).toBe(0);
+        expect(clean.upgrades).toEqual({ tank: 5, engine: 2 });
+        expect(clean.best).toEqual({ distance: 0, time: 0, nights: 2, kills: 0, coins: 0 });
+        expect(clean.credited).toEqual({ run2: 120 });
+        expect(clean.finalized).toEqual(['run1']);
+
+        expect(sanitizeProgress(null)).toEqual(newProgress());
+        expect(sanitizeProgress([1, 2, 3])).toEqual(newProgress());
+    });
+
+    it('sanitizes SavedRun, rejects invalid coordinates, and migrates legacy saves', () => {
+        // Legacy save (no runId, no bankedCoins)
+        const legacy = sanitizeSavedRun({
+            version: 1,
+            seed: 'ridge-1234',
+            savedAt: 1700000000000,
+            stats: { distance: 400, time: 90, coins: 250, kills: 30, nights: 1, fuel: 1.5, health: -0.2, inventory: { fuel: 2, repair: 'bad' } },
+            weapons: { hasGun: 1, ammo: 50, grenades: -3 },
+            timeOfDay: 26,
+            car: { x: 10, z: 20, yaw: 0.5 },
+            collected: ['a', 42, ''],
+            killsAtDusk: 10,
+        });
+        expect(legacy).not.toBeNull();
+        expect(legacy!.runId).toBe('legacy:1700000000000:ridge-1234');
+        expect(legacy!.bankedCoins).toBe(0);
+        expect(legacy!.stats.coins).toBe(250);
+        expect(legacy!.stats.fuel).toBe(1);
+        expect(legacy!.stats.health).toBe(0);
+        expect(legacy!.stats.inventory).toEqual({ fuel: 2, repair: 0 });
+        expect(legacy!.weapons).toEqual({ hasGun: true, ammo: 50, grenades: 0 });
+        expect(legacy!.timeOfDay).toBe(2);
+        expect(legacy!.collected).toEqual(['a']);
+
+        // NaN car coordinates must be rejected
+        expect(sanitizeSavedRun({
+            version: 1,
+            seed: 'ridge-1234',
+            stats: newRunStats(),
+            car: { x: Number.NaN, z: 0, yaw: 0 },
+        })).toBeNull();
+    });
+
+    it('saveRunAndBank immediately banks coins, is idempotent on repeat saves, and tracks deltas across continue -> die', () => {
+        const store = new MemorySaveService();
+        const runId = 'run-1';
+
+        // 1. Collect 100 coins and click Save -> immediately in bank!
+        const snap1 = makeSnapshot({ stats: { ...newRunStats(), time: 60, coins: 100, kills: 10 } });
+        const s1 = saveRunAndBank('ridge-1000', snap1, runId, store);
+        expect(s1.ok).toBe(true);
+        expect(s1.added).toBe(100);
+        expect(s1.progress.bank).toBe(100);
+        expect(s1.saved?.bankedCoins).toBe(100);
+        expect(loadProgress(store).bank).toBe(100);
+
+        // 2. Spam Save again immediately -> 0 added!
+        const s2 = saveRunAndBank('ridge-1000', snap1, runId, store);
+        expect(s2.ok).toBe(true);
+        expect(s2.added).toBe(0);
+        expect(loadProgress(store).bank).toBe(100);
+
+        // 3. Player quits to menu and spends 60 coins in Garage -> bank is 40
+        const buy1 = purchaseUpgrade('tank', store);
+        expect(buy1.ok).toBe(true);
+        expect(buy1.bought).toBe(true);
+        expect(buy1.progress.bank).toBe(40);
+
+        // 4. Player clicks Continue, earns 50 more coins (total 150), saves again -> +50 only!
+        const snap2 = makeSnapshot({ stats: { ...newRunStats(), time: 140, coins: 150, kills: 25, distance: 2000 } });
+        const s3 = saveRunAndBank('ridge-1000', snap2, runId, store);
+        expect(s3.ok).toBe(true);
+        expect(s3.added).toBe(50);
+        expect(s3.progress.bank).toBe(90);
+
+        // 5. Player continues, earns 20 more (total 170), and dies -> +20 only, runs === 1, best.coins === 170!
+        const finalStats = { ...newRunStats(), time: 200, coins: 170, kills: 35, distance: 3200 };
+        const fin = finalizeAndSaveRun(runId, finalStats, store);
+        expect(fin.ok).toBe(true);
+        expect(fin.coinsAdded).toBe(20);
+        expect(fin.progress.bank).toBe(110);
+        expect(fin.progress.runs).toBe(1);
+        expect(fin.progress.best.coins).toBe(170);
+        expect(fin.records).toEqual([]); // first run never marks "New best!"
+
+        // 6. Calling finalize again with the same runId (e.g. second tab / duplicate event) does nothing
+        const dup = finalizeAndSaveRun(runId, finalStats, store);
+        expect(dup.coinsAdded).toBe(0);
+        expect(dup.progress.bank).toBe(110);
+        expect(dup.progress.runs).toBe(1);
+    });
+
+    it('prevents cross-tab double-spending and cross-tab double-banking', () => {
+        const store = new MemorySaveService();
+        const p = newProgress();
+        p.bank = 100;
+        saveProgress(p, store);
+
+        // Tab A buys Fuel tank (cost 60) -> bank becomes 40
+        const tabA = purchaseUpgrade('tank', store);
+        expect(tabA.bought).toBe(true);
+        expect(tabA.progress.bank).toBe(40);
+
+        // Tab B (which had stale UI thinking bank was 100) tries to buy Armour (cost 60)
+        // Reloading latest storage sees only 40 left -> rejected!
+        const tabB = purchaseUpgrade('armour', store);
+        expect(tabB.ok).toBe(true);
+        expect(tabB.bought).toBe(false);
+        expect(tabB.progress.bank).toBe(40);
+        expect(loadProgress(store).upgrades).toEqual({ tank: 1 });
+
+        // Tab A and Tab B both run from the same saved runId
+        const runId = 'shared-run';
+        saveRunAndBank('seed', makeSnapshot({ stats: { ...newRunStats(), time: 50, coins: 80 } }), runId, store);
+        expect(loadProgress(store).bank).toBe(120);
+
+        // Tab B tries to save/finalize with a lower or equal coin count from stale state
+        const staleSave = saveRunAndBank('seed', makeSnapshot({ stats: { ...newRunStats(), time: 40, coins: 60 } }), runId, store);
+        expect(staleSave.added).toBe(0);
+        expect(loadProgress(store).bank).toBe(120);
+    });
+
+    it('rolls back run save if progress persistence fails, and never mutates bank when run save fails', () => {
+        const store = new MemorySaveService();
+        const prevSnap = makeSnapshot({ stats: { ...newRunStats(), time: 30, coins: 50 } });
+        expect(saveRunAndBank('seed', prevSnap, 'r1', store).ok).toBe(true);
+        expect(loadProgress(store).bank).toBe(50);
+
+        // Fail writing run.v1
+        store.failKeys.add(SAVED_RUN_KEY);
+        const failRun = saveRunAndBank('seed', makeSnapshot({ stats: { ...newRunStats(), time: 60, coins: 120 } }), 'r1', store);
+        expect(failRun.ok).toBe(false);
+        expect(failRun.added).toBe(0);
+        expect(loadProgress(store).bank).toBe(50);
+        expect(loadSavedRun(store)?.stats.coins).toBe(50);
+        store.failKeys.delete(SAVED_RUN_KEY);
+
+        // Fail writing progress.v1 -> must roll back run.v1 to 50 coins!
+        store.failKeys.add(PROGRESS_KEY);
+        const failProg = saveRunAndBank('seed', makeSnapshot({ stats: { ...newRunStats(), time: 60, coins: 120 } }), 'r1', store);
+        expect(failProg.ok).toBe(false);
+        expect(failProg.added).toBe(0);
+        expect(loadProgress(store).bank).toBe(50);
+        expect(loadSavedRun(store)?.stats.coins).toBe(50);
+        store.failKeys.delete(PROGRESS_KEY);
+    });
+
+    it('clears saved runs by removing the key and caps run credit history', () => {
+        const store = new MemorySaveService();
+        const { saved, ok } = writeSavedRun('seed', makeSnapshot(), 'r1', 100, store);
+        expect(ok).toBe(true);
+        expect(saved.bankedCoins).toBe(100);
+        expect(clearSavedRun(store)).toBe(true);
+        expect(store.data.has(SAVED_RUN_KEY)).toBe(false);
+        expect(loadSavedRun(store)).toBeNull();
+
+        const p = newProgress();
+        for (let i = 0; i < 40; i++) {
+            creditRunCoins(p, `run-${i}`, 10);
+            finalizeRun(p, `run-${i}`, { ...newRunStats(), time: 10, coins: 10 });
+        }
+        expect(p.bank).toBe(400);
+        expect(Object.keys(p.credited).length).toBeLessThanOrEqual(24);
+        expect(p.finalized.length).toBeLessThanOrEqual(24);
     });
 });

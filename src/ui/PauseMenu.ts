@@ -12,6 +12,8 @@ export interface PauseActions {
     quit: () => void;
     /** A saved game exists for this run (restarting would throw it away). */
     hasSave: () => boolean;
+    /** A saved game exists and the player earned coins since the last save (quitting discards them). */
+    hasUnsaved: () => boolean;
 }
 
 /** Esc menu. The game behind it is frozen (physics, clock and sound). */
@@ -19,6 +21,7 @@ export class PauseMenu extends Layer {
     private side = h('div', { class: 'pause-side' });
     private status = h('p', { class: 'save-status' });
     private saveBtn: HTMLButtonElement;
+    private saveTimer = 0;
 
     constructor(a: PauseActions) {
         super('pause dim');
@@ -31,7 +34,7 @@ export class PauseMenu extends Layer {
                     this.saveBtn,
                     h('button', { class: 'btn wide', onclick: a.settings }, 'Settings'),
                     confirmButton('btn wide', ['Restart run'], 'Tap again: lose the saved game', a.hasSave, a.restart),
-                    h('button', { class: 'btn wide', onclick: a.quit }, 'Quit to menu'),
+                    confirmButton('btn wide', ['Quit to menu'], 'Tap again: discard unsaved progress', a.hasUnsaved, a.quit),
                 ),
                 this.status,
             ),
@@ -47,14 +50,34 @@ export class PauseMenu extends Layer {
     }
 
     /** "Saved just now" / "Not saved — quitting loses this run". */
-    setSaveStatus(text: string): void {
+    setSaveStatus(text: string, isError = false): void {
         this.status.textContent = text;
+        this.status.classList.toggle('error', isError);
     }
 
-    /** Brief "Saved" tick on the button. */
-    flashSaved(): void {
-        this.saveBtn.replaceChildren(icon('save'), 'Saved');
+    /** Brief "Saved" tick on the button (plus coins banked now, if any). */
+    flashSaved(bankedNow = 0): void {
+        clearTimeout(this.saveTimer);
+        const label = bankedNow > 0 ? `Saved · +${bankedNow} coins` : 'Saved';
+        this.saveBtn.replaceChildren(icon('save'), label);
+        this.saveBtn.classList.remove('save-failed');
         this.saveBtn.classList.add('saved');
-        setTimeout(() => { this.saveBtn.replaceChildren(icon('save'), 'Save game'); this.saveBtn.classList.remove('saved'); }, 1500);
+        this.saveTimer = window.setTimeout(() => {
+            this.saveBtn.replaceChildren(icon('save'), 'Save game');
+            this.saveBtn.classList.remove('saved');
+        }, bankedNow > 0 ? 1800 : 1500);
+    }
+
+    /** Brief error state when browser storage rejects the save. */
+    flashSaveFailed(): void {
+        clearTimeout(this.saveTimer);
+        this.saveBtn.replaceChildren(icon('save'), 'Save failed');
+        this.saveBtn.classList.remove('saved');
+        this.saveBtn.classList.add('save-failed');
+        this.setSaveStatus('Could not save — browser storage is blocked or full.', true);
+        this.saveTimer = window.setTimeout(() => {
+            this.saveBtn.replaceChildren(icon('save'), 'Save game');
+            this.saveBtn.classList.remove('save-failed');
+        }, 2000);
     }
 }

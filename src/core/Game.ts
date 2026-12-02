@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import alea from 'alea';
 import { Time } from '@/core/Time';
 import { Debug } from '@/core/Debug';
 import { Sky } from '@/environment/Sky';
@@ -104,9 +105,8 @@ export class Game {
     private rain = new Rain(isTouchDevice() ? 4000 : 8000); // many faint drops look like rain; a few bright ones look like sticks
     /** Draw calls and triangles of the last rendered frame, for the F3 readout. */
     private lastDraw = { calls: 0, triangles: 0 };
-    /** Lakes and sound: how close the truck is to water (0..1), and whether it's driving through it. */
+    /** Lakes and sound: water-sound level (0..1), and whether the truck is in the water. */
     private nearWater = 0;
-    private waterCheck = 0;
     private inWater = false;
     private splashTimer = 0;
     /** Frame-rate sampling for auto graphics (autoQuality). */
@@ -199,11 +199,14 @@ export class Game {
     private showcaseAngle = 2.4;
     private showcaseLook = new THREE.Vector3();
     private showcaseRight = new THREE.Vector3();
+    /** Seeded PRNG for zombie coin/item drops so drops match the world seed. */
+    private dropRng: () => number;
     readonly seed: string;
 
     constructor(o: GameOptions) {
         this.settings = o.settings;
         this.seed = o.seed;
+        this.dropRng = alea(`${o.seed}:drops`);
         this.input = o.input;
         if (isTouchDevice()) this.touch = new TouchControls(this.input);
         this.hud.onUse = (item) => { if (this.state === 'playing') this.useItem(item); };
@@ -505,6 +508,7 @@ export class Game {
         this.vehicle.physics.engineOn = true;
         this.dayNight.time = this.settings.timeOfDay;
         this.controller.state.throttle = this.controller.state.brake = this.controller.state.steer = 0;
+        this.dropRng = alea(saved ? `${this.seed}:drops:${saved.stats.kills}` : `${this.seed}:drops`);
         let wx = this.spawnWX, wz = this.spawnWZ, yaw = 0;
         if (saved) {
             Object.assign(this.stats, structuredClone(saved.stats), { inventory: Object.assign(inv, saved.stats.inventory) });
@@ -664,9 +668,9 @@ export class Game {
             this.stats.kills++;
             this.tip('firstKill');
             // Drops are rare (see GameplayConfig.zombies): most zombies leave nothing.
-            if (Math.random() < zc.coinDropChance) this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerDrop);
-            if (Math.random() < zc.weaponDropChance) this.pickups.drop(Math.random() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y);
-            if (Math.random() < zc.fuelDropChance) this.pickups.drop('fuel', k.x, k.z, k.y);
+            if (this.dropRng() < zc.coinDropChance) this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
+            if (this.dropRng() < zc.weaponDropChance) this.pickups.drop(this.dropRng() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
+            if (this.dropRng() < zc.fuelDropChance) this.pickups.drop('fuel', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
             this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
         }
         for (const e of r.explosions) this.detonate(e.x, e.y, e.z, 'crawler');
@@ -832,27 +836,15 @@ export class Game {
     }
 
     /**
-     * Water sounds: lapping water swells as you near a lake (a big lake is heard from further
-     * than a pond). The truck splashes once as it goes in (driving in, or dropping / rolling in);
-     * while it's in the water you only hear the water.
+     * Water sounds: the truck splashes once as it goes in (driving in, or dropping / rolling
+     * in), then you hear flowing water for as long as it's in the lake, and nothing once it's out.
      */
     private lakeSounds(dt: number): void {
         const gen = this.world.generator;
         const p = this.vehicle.position;
         const wx = this.world.origin.toWorldX(p.x), wz = this.world.origin.toWorldZ(p.z);
-        this.waterCheck -= this.time.frameDt;
-        if (this.waterCheck <= 0) {
-            this.waterCheck = 0.25;
-            let near = 0;
-            for (const l of gen.lakesInRange(wx, wz, 160)) {
-                const shore = Math.max(0, Math.hypot(wx - l.x, wz - l.z) - l.radius);
-                const hearing = 60 + l.radius; // big water is heard from further away
-                near = Math.max(near, (1 - Math.min(1, shore / hearing)) ** 2 * Math.min(1, 0.4 + l.radius / 150));
-            }
-            this.nearWater = near;
-        }
-        // In the water, the lapping/flowing water is all you hear (at least fairly loud).
-        if (this.inWater) this.nearWater = Math.max(this.nearWater, 0.8);
+        // The flowing-water sound plays only while the truck is in the water (it fades in and out).
+        this.nearWater = this.inWater ? 0.8 : 0;
         this.splashTimer -= dt;
         if (dt <= 0) return;
         // In or out, with a margin either way, so bobbing at the shoreline doesn't count as
@@ -967,9 +959,12 @@ export class Game {
                     : !full(t) || inv[t] < cfg.pickups.maxCarried;
         for (const p of this.pickups.update(dt, this.vehicle.root.position, true, accept)) {
             if (p.type === 'coin') {
-                this.stats.coins += p.value;
-                this.events.emit('coins', { amount: p.value, total: this.stats.coins });
-                this.tip('coins');
+                const amount = Number.isFinite(p.value) ? Math.max(0, Math.floor(p.value)) : 0;
+                if (amount > 0) {
+                    this.stats.coins += amount;
+                    this.events.emit('coins', { amount, total: this.stats.coins });
+                    this.tip('coins');
+                }
                 continue;
             }
             if (p.type === 'gun') { this.events.emit('pickup', { type: 'gun', id: p.id, amount: this.weapons.addGun(), stored: false }); continue; }

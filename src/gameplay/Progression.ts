@@ -1,7 +1,7 @@
 import { Upgrades, type UpgradeDef, type UpgradeId } from '@/config/UpgradeConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { saves } from '@/core/SaveService';
+import { saves, type SaveService } from '@/core/SaveService';
 import type { RunStats } from '@/gameplay/RunStats';
 
 /**
@@ -27,26 +27,110 @@ export interface Progress {
     best: Best;
     /** Runs played (any run that lasted more than a moment). */
     runs: number;
+    /**
+     * Total coins already credited to `bank` for active/recent runs (keyed by runId).
+     * Guarantees saving mid-run, continuing, or multi-tabbing can never bank the same coins twice.
+     */
+    credited: Record<string, number>;
+    /** Run IDs whose completion (`runs++` and `best` records) was already recorded. */
+    finalized: string[];
 }
 
-const KEY = 'progress.v1';
+export const PROGRESS_KEY = 'progress.v1';
+const MAX_RUN_HISTORY = 24;
+const UPGRADE_MAX = new Map<UpgradeId, number>(Upgrades.map((u) => [u.id, u.costs.length]));
 
 export function newProgress(): Progress {
-    return { bank: 0, upgrades: {}, best: { distance: 0, time: 0, nights: 0, kills: 0, coins: 0 }, runs: 0 };
+    return {
+        bank: 0,
+        upgrades: {},
+        best: { distance: 0, time: 0, nights: 0, kills: 0, coins: 0 },
+        runs: 0,
+        credited: {},
+        finalized: [],
+    };
 }
 
-export function loadProgress(): Progress {
-    const saved = saves.load<Partial<Progress>>(KEY) ?? {};
+export function nonNegInt(v: unknown, max = Number.MAX_SAFE_INTEGER): number {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return 0;
+    return Math.min(max, Math.floor(v));
+}
+
+export function nonNegNum(v: unknown): number {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return 0;
+    return v;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Validate and clamp arbitrary saved JSON into a safe `Progress` object. */
+export function sanitizeProgress(raw: unknown): Progress {
     const p = newProgress();
-    return { ...p, ...saved, best: { ...p.best, ...saved.best }, upgrades: { ...saved.upgrades } };
+    if (!isRecord(raw)) return p;
+
+    p.bank = nonNegInt(raw.bank);
+    p.runs = nonNegInt(raw.runs);
+
+    if (isRecord(raw.upgrades)) {
+        for (const [k, v] of Object.entries(raw.upgrades)) {
+            const max = UPGRADE_MAX.get(k as UpgradeId);
+            if (max === undefined) continue;
+            const lvl = nonNegInt(v, max);
+            if (lvl > 0) p.upgrades[k as UpgradeId] = lvl;
+        }
+    }
+
+    if (isRecord(raw.best)) {
+        p.best.distance = nonNegNum(raw.best.distance);
+        p.best.time = nonNegNum(raw.best.time);
+        p.best.nights = nonNegInt(raw.best.nights);
+        p.best.kills = nonNegInt(raw.best.kills);
+        p.best.coins = nonNegInt(raw.best.coins);
+    }
+
+    if (isRecord(raw.credited)) {
+        const entries = Object.entries(raw.credited).filter(([k]) => k.length > 0).slice(-MAX_RUN_HISTORY);
+        for (const [id, amt] of entries) {
+            const n = nonNegInt(amt);
+            if (n > 0) p.credited[id] = n;
+        }
+    }
+
+    if (Array.isArray(raw.finalized)) {
+        const seen = new Set<string>();
+        for (const item of raw.finalized) {
+            if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
+                seen.add(item);
+                p.finalized.push(item);
+            }
+        }
+        if (p.finalized.length > MAX_RUN_HISTORY) {
+            p.finalized = p.finalized.slice(-MAX_RUN_HISTORY);
+        }
+    }
+
+    return p;
 }
 
-export function saveProgress(p: Progress): void {
-    saves.save(KEY, p);
+export function loadProgress(store: SaveService = saves): Progress {
+    return sanitizeProgress(store.load<unknown>(PROGRESS_KEY));
+}
+
+export function saveProgress(p: Progress, store: SaveService = saves): boolean {
+    return store.save(PROGRESS_KEY, sanitizeProgress(p));
+}
+
+export function newRunId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function upgradeLevel(p: Progress, id: UpgradeId): number {
-    return p.upgrades[id] ?? 0;
+    return nonNegInt(p.upgrades[id], UPGRADE_MAX.get(id) ?? 0);
 }
 
 /** Price of the next level, or null at max level. */
@@ -59,25 +143,100 @@ export function buyUpgrade(p: Progress, id: UpgradeId): boolean {
     const def = Upgrades.find((u) => u.id === id);
     if (!def) return false;
     const cost = nextCost(p, def);
-    if (cost === null || p.bank < cost) return false;
-    p.bank -= cost;
+    const bank = nonNegInt(p.bank);
+    if (cost === null || bank < cost) return false;
+    p.bank = bank - cost;
     p.upgrades[id] = upgradeLevel(p, id) + 1;
     return true;
 }
 
-/** Put a finished run's coins in the bank and update the personal bests. Returns the records it broke. */
-export function bankRun(p: Progress, s: RunStats): BestKey[] {
-    p.bank += s.coins;
-    p.runs++;
+/**
+ * Credit any unbanked coins earned so far in `runId` into `p.bank`.
+ * Idempotent: calling again with the same or lower `totalRunCoins` adds 0.
+ * Returns the number of coins newly added to `p.bank`.
+ */
+export function creditRunCoins(p: Progress, runId: string, totalRunCoins: number): number {
+    if (!runId) return 0;
+    const total = nonNegInt(totalRunCoins);
+    const already = nonNegInt(p.credited[runId]);
+    const delta = total > already ? total - already : 0;
+    if (delta > 0) {
+        p.bank = nonNegInt(nonNegInt(p.bank) + delta);
+    }
+    // Move `runId` to the end so pruning always drops the oldest runs first.
+    const nextMax = Math.max(already, total);
+    if (nextMax > 0) {
+        delete p.credited[runId];
+        p.credited[runId] = nextMax;
+        const keys = Object.keys(p.credited);
+        if (keys.length > MAX_RUN_HISTORY) {
+            for (const old of keys.slice(0, keys.length - MAX_RUN_HISTORY)) delete p.credited[old];
+        }
+    }
+    return delta;
+}
+
+function updateBests(p: Progress, s: RunStats): BestKey[] {
+    const clean: Best = {
+        distance: nonNegNum(s.distance),
+        time: nonNegNum(s.time),
+        nights: nonNegInt(s.nights),
+        kills: nonNegInt(s.kills),
+        coins: nonNegInt(s.coins),
+    };
     const broke: BestKey[] = [];
     for (const k of Object.keys(p.best) as BestKey[]) {
-        if (s[k] > p.best[k]) {
+        if (clean[k] > p.best[k]) {
             // A first run "beats" zeros everywhere; only call it a record from the second run on.
             if (p.best[k] > 0) broke.push(k);
-            p.best[k] = s[k];
+            p.best[k] = clean[k];
         }
     }
     return broke;
+}
+
+/**
+ * Finalize a run: credit any remaining unbanked coins, increment `runs`, and update personal
+ * bests — at most once per `runId`.
+ */
+export function finalizeRun(p: Progress, runId: string, s: RunStats): { coinsAdded: number; records: BestKey[] } {
+    const coinsAdded = creditRunCoins(p, runId, s.coins);
+    if (!runId || p.finalized.includes(runId)) return { coinsAdded, records: [] };
+    p.finalized.push(runId);
+    if (p.finalized.length > MAX_RUN_HISTORY) {
+        p.finalized = p.finalized.slice(-MAX_RUN_HISTORY);
+    }
+    p.runs = nonNegInt(p.runs) + 1;
+    const records = updateBests(p, s);
+    return { coinsAdded, records };
+}
+
+/** Put a finished run's coins in the bank and update the personal bests. Returns the records it broke. */
+export function bankRun(p: Progress, s: RunStats): BestKey[] {
+    const coins = nonNegInt(s.coins);
+    p.bank = nonNegInt(nonNegInt(p.bank) + coins);
+    p.runs = nonNegInt(p.runs) + 1;
+    return updateBests(p, s);
+}
+
+/** Reload latest progress, buy an upgrade if affordable, and persist atomically. */
+export function purchaseUpgrade(id: UpgradeId, store: SaveService = saves): { ok: boolean; bought: boolean; progress: Progress } {
+    const latest = loadProgress(store);
+    if (!buyUpgrade(latest, id)) return { ok: true, bought: false, progress: latest };
+    const ok = saveProgress(latest, store);
+    return { ok, bought: ok, progress: ok ? latest : loadProgress(store) };
+}
+
+/** Reload latest progress, finalize a run (idempotently by runId), and persist. */
+export function finalizeAndSaveRun(
+    runId: string,
+    s: RunStats,
+    store: SaveService = saves,
+): { ok: boolean; progress: Progress; coinsAdded: number; records: BestKey[] } {
+    const latest = loadProgress(store);
+    const { coinsAdded, records } = finalizeRun(latest, runId, s);
+    const ok = saveProgress(latest, store);
+    return { ok, progress: ok ? latest : loadProgress(store), coinsAdded, records };
 }
 
 // --- applying upgrades to the live configs ---------------------------------------------------

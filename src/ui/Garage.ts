@@ -13,6 +13,7 @@ export class Garage extends Layer {
     private bank = h('span', { class: 'bank-amount' });
     private cards = h('div', { class: 'garage-cards' });
     private records = h('div', { class: 'garage-records' });
+    private footerHint = h('span', { class: 'hint' }, 'Coins from every run go to the bank. Upgrades last for good.');
     private progress: Progress | null = null;
     private onBuy: (id: UpgradeId) => void;
     private onClose: () => void = () => {};
@@ -29,7 +30,7 @@ export class Garage extends Layer {
                 h('h3', { class: 'garage-sub' }, icon('trophy'), 'Personal bests'),
                 this.records),
             h('div', { class: 'settings-footer' },
-                h('span', { class: 'hint' }, 'Coins from every run go to the bank. Upgrades last for good.'),
+                this.footerHint,
                 h('button', { class: 'btn', onclick: () => this.close() }, 'Back')),
         ));
     }
@@ -37,6 +38,7 @@ export class Garage extends Layer {
     open(progress: Progress, onClose: () => void): void {
         this.progress = progress;
         this.onClose = onClose;
+        this.setError(null);
         this.render();
         this.show();
         this.el.querySelector<HTMLButtonElement>('.upgrade-buy:not([disabled])')?.focus({ preventScroll: true });
@@ -47,8 +49,15 @@ export class Garage extends Layer {
         this.onClose();
     }
 
-    /** Redraw from the current progress (after a purchase). */
-    render(): void {
+    /** Show a storage error in the footer, or restore the normal hint when null. */
+    setError(msg: string | null): void {
+        this.footerHint.textContent = msg ?? 'Coins from every run go to the bank. Upgrades last for good.';
+        this.footerHint.classList.toggle('garage-error', msg !== null);
+    }
+
+    /** Redraw from the current progress (or a freshly loaded one). */
+    render(progress?: Progress): void {
+        if (progress) this.progress = progress;
         const p = this.progress;
         if (!p) return;
         this.bank.textContent = String(p.bank);

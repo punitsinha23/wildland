@@ -91,11 +91,14 @@ export class PickupField {
     }
 
     /** Drop something at a WORLD position (zombie kill). It pops up and lands on the ground. */
-    drop(type: ItemType, worldX: number, worldZ: number, y: number, value = 1): void {
-        if (type === 'coin' && this.drops.filter((d) => d.type === 'coin').length >= MAX_COINS) return;
-        const a = Math.random() * Math.PI * 2;
+    drop(type: ItemType, worldX: number, worldZ: number, y: number, value = 1, angle = Math.random() * Math.PI * 2): void {
+        if (type === 'coin') {
+            if (!Number.isFinite(value) || value <= 0) return;
+            if (this.drops.filter((d) => d.type === 'coin').length >= MAX_COINS) return;
+        }
+        const a = Number.isFinite(angle) ? angle : 0;
         this.drops.push({
-            id: `drop:${this.nextDrop++}`, type, value, x: worldX, y: y + 0.6, z: worldZ,
+            id: `drop:${this.nextDrop++}`, type, value: type === 'coin' ? Math.floor(value) : 1, x: worldX, y: y + 0.6, z: worldZ,
             vx: Math.sin(a) * 1.5, vy: 5, vz: Math.cos(a) * 1.5, ttl: type === 'coin' ? COIN_LIFETIME : 120,
         });
     }

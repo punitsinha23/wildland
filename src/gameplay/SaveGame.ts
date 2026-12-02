@@ -1,5 +1,13 @@
-import { saves } from '@/core/SaveService';
-import type { RunStats } from '@/gameplay/RunStats';
+import { saves, type SaveService } from '@/core/SaveService';
+import { newRunStats, type RunStats } from '@/gameplay/RunStats';
+import {
+    creditRunCoins,
+    loadProgress,
+    nonNegInt,
+    nonNegNum,
+    saveProgress,
+    type Progress,
+} from '@/gameplay/Progression';
 
 /**
  * A saved run: everything needed to carry on where the player left off (coins, kills,
@@ -28,23 +36,170 @@ export interface SavedRun extends RunSnapshot {
     seed: string;
     /** When it was saved (ms since epoch). */
     savedAt: number;
+    /** Stable identifier for this run across save/continue/quit cycles. */
+    runId: string;
+    /** Coins from this run already banked into Progress.bank at the time of this save. */
+    bankedCoins: number;
 }
 
-const KEY = 'run.v1';
+export const SAVED_RUN_KEY = 'run.v1';
 
-export function loadSavedRun(): SavedRun | null {
-    const s = saves.load<SavedRun>(KEY);
-    return s && s.version === 1 && s.stats && s.car ? s : null;
+function isRecord(v: unknown): v is Record<string, unknown> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-export function writeSavedRun(seed: string, snap: RunSnapshot): SavedRun {
-    const s: SavedRun = { ...snap, version: 1, seed, savedAt: Date.now() };
-    saves.save(KEY, s);
-    return s;
+function clamp01(v: unknown, fallback: number): number {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+    return Math.max(0, Math.min(1, v));
 }
 
-export function clearSavedRun(): void {
-    saves.save(KEY, null);
+/** Validate and sanitize arbitrary stored JSON into a `SavedRun`, or return `null` if unusable. */
+export function sanitizeSavedRun(raw: unknown): SavedRun | null {
+    if (!isRecord(raw) || raw.version !== 1) return null;
+    if (typeof raw.seed !== 'string' || raw.seed.trim().length === 0) return null;
+    if (!isRecord(raw.car) || !isRecord(raw.stats)) return null;
+
+    const cx = raw.car.x, cz = raw.car.z, cyaw = raw.car.yaw;
+    if (typeof cx !== 'number' || !Number.isFinite(cx) ||
+        typeof cz !== 'number' || !Number.isFinite(cz) ||
+        typeof cyaw !== 'number' || !Number.isFinite(cyaw)) {
+        return null;
+    }
+
+    const rs = raw.stats;
+    const base = newRunStats();
+    const inv = isRecord(rs.inventory) ? rs.inventory : {};
+    const stats: RunStats = {
+        distance: nonNegNum(rs.distance),
+        time: nonNegNum(rs.time),
+        coins: nonNegInt(rs.coins),
+        kills: nonNegInt(rs.kills),
+        nights: nonNegInt(rs.nights),
+        fuel: clamp01(rs.fuel, base.fuel),
+        health: clamp01(rs.health, base.health),
+        inventory: {
+            fuel: nonNegInt(inv.fuel),
+            repair: nonNegInt(inv.repair),
+        },
+    };
+
+    const rw = isRecord(raw.weapons) ? raw.weapons : {};
+    const weapons = {
+        hasGun: Boolean(rw.hasGun),
+        ammo: nonNegInt(rw.ammo),
+        grenades: nonNegInt(rw.grenades),
+    };
+
+    const tod = typeof raw.timeOfDay === 'number' && Number.isFinite(raw.timeOfDay)
+        ? ((raw.timeOfDay % 24) + 24) % 24
+        : 15;
+
+    const collected = Array.isArray(raw.collected)
+        ? raw.collected.filter((id): id is string => typeof id === 'string' && id.length > 0)
+        : [];
+
+    const killsAtDusk = typeof raw.killsAtDusk === 'number' && Number.isFinite(raw.killsAtDusk) && raw.killsAtDusk >= -1
+        ? Math.floor(raw.killsAtDusk)
+        : -1;
+
+    const savedAt = nonNegInt(raw.savedAt);
+    const seed = raw.seed;
+    const runId = typeof raw.runId === 'string' && raw.runId.length > 0
+        ? raw.runId
+        : `legacy:${savedAt}:${seed}`;
+    const bankedCoins = Math.min(stats.coins, nonNegInt(raw.bankedCoins));
+
+    return {
+        version: 1,
+        seed,
+        savedAt,
+        runId,
+        bankedCoins,
+        stats,
+        weapons,
+        timeOfDay: tod,
+        car: { x: cx, z: cz, yaw: cyaw },
+        collected,
+        killsAtDusk,
+    };
+}
+
+export function loadSavedRun(store: SaveService = saves): SavedRun | null {
+    return sanitizeSavedRun(store.load<unknown>(SAVED_RUN_KEY));
+}
+
+export function writeSavedRun(
+    seed: string,
+    snap: RunSnapshot,
+    runId: string,
+    bankedCoins: number,
+    store: SaveService = saves,
+): { saved: SavedRun; ok: boolean } {
+    const cleanStats: RunStats = {
+        distance: nonNegNum(snap.stats.distance),
+        time: nonNegNum(snap.stats.time),
+        coins: nonNegInt(snap.stats.coins),
+        kills: nonNegInt(snap.stats.kills),
+        nights: nonNegInt(snap.stats.nights),
+        fuel: clamp01(snap.stats.fuel, 1),
+        health: clamp01(snap.stats.health, 1),
+        inventory: {
+            fuel: nonNegInt(snap.stats.inventory.fuel),
+            repair: nonNegInt(snap.stats.inventory.repair),
+        },
+    };
+    const s: SavedRun = {
+        ...snap,
+        stats: cleanStats,
+        weapons: {
+            hasGun: Boolean(snap.weapons.hasGun),
+            ammo: nonNegInt(snap.weapons.ammo),
+            grenades: nonNegInt(snap.weapons.grenades),
+        },
+        collected: [...snap.collected],
+        version: 1,
+        seed,
+        savedAt: Date.now(),
+        runId,
+        bankedCoins: Math.min(cleanStats.coins, nonNegInt(bankedCoins)),
+    };
+    const ok = store.save(SAVED_RUN_KEY, s);
+    return { saved: s, ok };
+}
+
+export function clearSavedRun(store: SaveService = saves): boolean {
+    return store.remove(SAVED_RUN_KEY);
+}
+
+/**
+ * Save the current run snapshot AND immediately bank any newly earned coins from this run
+ * into `Progress.bank`. Rolls back the run save if persisting `Progress` fails so the two
+ * never go out of sync.
+ */
+export function saveRunAndBank(
+    seed: string,
+    snap: RunSnapshot,
+    runId: string,
+    store: SaveService = saves,
+): { ok: boolean; progress: Progress; saved: SavedRun | null; added: number } {
+    const previous = loadSavedRun(store);
+    const latest = loadProgress(store);
+    const added = creditRunCoins(latest, runId, snap.stats.coins);
+    const bankedCoins = latest.credited[runId] ?? 0;
+
+    const { saved, ok: runOk } = writeSavedRun(seed, snap, runId, bankedCoins, store);
+    if (!runOk) {
+        return { ok: false, progress: loadProgress(store), saved: previous, added: 0 };
+    }
+
+    if (added > 0 && !saveProgress(latest, store)) {
+        // Roll back the run save so bankedCoins doesn't claim coins that failed to persist.
+        if (previous) store.save(SAVED_RUN_KEY, previous);
+        else store.remove(SAVED_RUN_KEY);
+        return { ok: false, progress: loadProgress(store), saved: previous, added: 0 };
+    }
+
+    return { ok: true, progress: latest, saved, added };
 }
 
 /** "Night 3 · 143 zombies · 210 coins" for the Continue button. */

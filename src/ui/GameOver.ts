@@ -4,7 +4,7 @@ import { formatDistance, formatTime, type RunStats } from '@/gameplay/RunStats';
 import type { BestKey } from '@/gameplay/Progression';
 
 /** What the run was worth: coins banked, the bank total and any personal bests broken. */
-export interface RunResult { bank: number; records: BestKey[] }
+export interface RunResult { bank: number; added: number; records: BestKey[]; savedOk?: boolean }
 
 /** End-of-run screen: why it ended, the run's numbers, and what to do next. */
 export class GameOverScreen extends Layer {
@@ -39,7 +39,15 @@ export class GameOverScreen extends Layer {
             stat('kills', String(s.kills), 'Zombies'),
             stat('coins', String(s.coins), 'Coins'),
         );
-        this.earned.replaceChildren(icon('coin'), `+${s.coins} banked · ${result.bank} in the bank`);
+        const earlier = Math.max(0, s.coins - result.added);
+        const summary = result.savedOk === false
+            ? `Could not save to browser storage · ${result.bank} in the bank`
+            : earlier > 0 && result.added > 0
+                ? `+${result.added} banked (+${earlier} saved earlier) · ${result.bank} in the bank`
+                : earlier > 0 && result.added === 0
+                    ? `All ${s.coins} coins already in bank · ${result.bank} in the bank`
+                    : `+${result.added} banked · ${result.bank} in the bank`;
+        this.earned.replaceChildren(icon('coin'), summary);
         this.show();
         this.el.querySelector<HTMLButtonElement>('.btn.primary')?.focus();
     }

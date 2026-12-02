@@ -435,7 +435,9 @@ kbd {
 .continue-info { font: 500 12px var(--ui-font); opacity: 0.9; }
 .btn.confirm { background: rgba(224, 71, 58, 0.25) !important; border-color: var(--ui-bad) !important; color: #ffd0c8 !important; font-size: 14px; }
 .btn.saved { border-color: var(--ui-good); color: #c8f0b0; }
+.btn.save-failed { border-color: var(--ui-bad); color: #ffd0c8; }
 .save-status { margin: 14px 0 0; font-size: 13px; color: var(--ui-dim); }
+.save-status.error, .garage-error { color: #ff9c91; }
 
 /* ---------- responsive menus (phones) ---------- */
 /* Main menu head/body: stacked by default. */
