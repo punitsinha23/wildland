@@ -5,6 +5,9 @@ import type { VehicleConfigType } from '@/config/VehicleConfig';
 import type { ControlState } from '@/input/InputManager';
 import { VehiclePhysics, type SurfaceQuery } from '@/vehicle/VehiclePhysics';
 
+/** Rounding (m) of the chassis collision box's edges and corners. */
+const CHASSIS_ROUNDING = 0.25;
+
 /** Glue between the Rapier chassis body, the vehicle physics and the visual model. */
 export class Vehicle {
     readonly body: RAPIER.RigidBody;
@@ -48,8 +51,11 @@ export class Vehicle {
             y: (m / 12) * (w * w + l * l) * s,
             z: (m / 12) * (w * w + h * h) * s,
         };
+        // A box with rounded edges (radius CHASSIS_ROUNDING): it glides over terrain seams, kerbs
+        // and the joins between chunks instead of catching an edge and tripping the truck.
+        const rr = CHASSIS_ROUNDING;
         world.world.createCollider(
-            RAPIER.ColliderDesc.cuboid(c.halfWidth, c.halfHeight, c.halfLength)
+            RAPIER.ColliderDesc.roundCuboid(c.halfWidth - rr, c.halfHeight - rr, c.halfLength - rr, rr)
                 .setTranslation(0, c.offsetY, c.offsetZ)
                 .setMassProperties(m, { x: 0, y: config.centerOfMassY - c.offsetY, z: -c.offsetZ }, inertia, { x: 0, y: 0, z: 0, w: 1 })
                 .setFriction(0.2)       // body hits slide instead of sticking

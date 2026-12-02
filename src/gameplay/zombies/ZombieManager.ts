@@ -118,6 +118,11 @@ export class ZombieManager {
     private pool: Zombie[] = [];
     private renderers = new Map<ZombieType, ZombieRenderer>();
     private height: (worldX: number, worldZ: number) => number;
+    /**
+     * Lakes: zombies never spawn in water and stop at the shore. Under the water they'd be
+     * invisible, and an unseen zombie grabbing or blocking the truck feels like hitting a ghost.
+     */
+    private water: (worldX: number, worldZ: number) => boolean;
     private slope: (worldX: number, worldZ: number) => number;
     private spawnTimer = 0;
     /** Zombies in the 'attack' state (hanging on the truck), counted each update. */
@@ -134,11 +139,21 @@ export class ZombieManager {
     spawning = true;
     /** House footprints (RENDER space) zombies can't walk through. Set by the game. */
     obstacles: readonly Obstacle[] = [];
+    /**
+     * Tree trunks within `radius` of a point (RENDER space), appended to `out`. Set by the
+     * game from `TreeField`; zombies steer around them and can't walk through them.
+     */
+    trees?: (x: number, z: number, radius: number, out: Obstacle[]) => void;
+    /** Scratch list reused by every think (single-threaded, so no allocation per zombie). */
+    private nearby: Obstacle[] = [];
+    /** How far ahead a zombie looks for trees (m). */
+    private static readonly TREE_LOOKAHEAD = 9;
 
     constructor(scene: THREE.Scene, assets: Partial<Record<ZombieType, ZombieAsset>>,
-        terrain: { height: (x: number, z: number) => number; slope: (x: number, z: number) => number }, seed: number) {
+        terrain: { height: (x: number, z: number) => number; slope: (x: number, z: number) => number; water?: (x: number, z: number) => boolean }, seed: number) {
         this.height = terrain.height;
         this.slope = terrain.slope;
+        this.water = terrain.water ?? (() => false);
         this.rng = mulberry32(seed ^ 0x5eed2b1e);
         for (const t of ZOMBIE_TYPES) {
             const a = assets[t];
@@ -342,7 +357,7 @@ export class ZombieManager {
             const r = c.spawnMin + this.rng() * (c.spawnMax - c.spawnMin);
             const x = ctx.car.x + Math.sin(a) * r, zz = ctx.car.z + Math.cos(a) * r;
             const wx = ctx.toWorldX(x), wz = ctx.toWorldZ(zz);
-            if (this.slope(wx, wz) > 35) continue; // not on cliffs
+            if (this.slope(wx, wz) > 35 || this.water(wx, wz)) continue; // not on cliffs or in lakes
             const crawler = type === 'crawler';
             Object.assign(z, blank(), {
                 alive: true, type, state: crawler ? 'wander' : this.rng() < 0.35 ? 'idle' : 'wander',
@@ -420,20 +435,64 @@ export class ZombieManager {
             this.setClip(z, z.state === 'wander' ? 'walk' : 'idle');
         }
 
-        // Turn at a limited rate, ease speed, follow the ground.
+        // Steer around tree trunks in the way, then turn at a limited rate and walk.
+        const nearby = this.collectNearby(z);
+        targetYaw = this.avoidTrees(z, targetYaw, nearby);
         const turn = wrap(targetYaw - z.yaw);
         z.yaw += Math.sign(turn) * Math.min(Math.abs(turn), (z.type === 'crawler' ? 2 : 4) * dt);
         z.speed += (targetSpeed - z.speed) * Math.min(1, 4 * dt);
+        const ox = z.x, oz = z.z;
         z.x += Math.sin(z.yaw) * z.speed * dt;
         z.z += Math.cos(z.yaw) * z.speed * dt;
-        this.keepOutOfHouses(z);
+        // Stop at the water's edge (they don't swim).
+        if (this.water(ctx.toWorldX(z.x), ctx.toWorldZ(z.z))) { z.x = ox; z.z = oz; z.speed *= 0.5; }
+        this.keepOut(z, this.obstacles);
+        this.keepOut(z, nearby);
         z.y = this.height(ctx.toWorldX(z.x), ctx.toWorldZ(z.z));
     }
 
-    /** Push a zombie out through the nearest wall of any house it walked into. */
-    private keepOutOfHouses(z: Zombie): void {
+    /** Tree trunks near the zombie, reused across zombies to avoid per-frame allocation. */
+    private collectNearby(z: Zombie): Obstacle[] {
+        this.nearby.length = 0;
+        this.trees?.(z.x, z.z, ZombieManager.TREE_LOOKAHEAD, this.nearby);
+        return this.nearby;
+    }
+
+    /**
+     * Trees in the zombie's path: slide the desired heading along the trunk's tangent so
+     * it walks around the tree instead of into it. Walking away from the truck is more
+     * important than a straight line, so a tree that would take it < 65° off course is
+     * ignored (it will brush past and be pushed out by `keepOut`).
+     */
+    private avoidTrees(z: Zombie, targetYaw: number, trees: Obstacle[]): number {
         const r = this.types[z.type].radius;
-        for (const o of this.obstacles) {
+        const fx = Math.sin(targetYaw), fz = Math.cos(targetYaw);
+        let yaw = targetYaw, obstruction = Infinity;
+        for (const o of trees) {
+            const dx = o.x - z.x, dz = o.z - z.z;
+            const d = Math.hypot(dx, dz);
+            const reach = o.hx + r + 0.25;
+            if (d < 0.01) continue;
+            // Project the trunk on to the desired path: how far along it, and how far sideways.
+            const along = dx * fx + dz * fz;
+            const side = Math.abs(dx * fz - dz * fx);
+            if (along <= 0 || side > reach) continue; // behind, or already clear of the path
+            if (along - reach >= obstruction) continue; // a nearer tree already handles it
+            // Tangent either side of the trunk; pick the one closest to the desired heading.
+            const tangent = Math.asin(Math.min(1, reach / Math.max(d, reach)));
+            const left = wrap(Math.atan2(dx, dz) + tangent), right = wrap(Math.atan2(dx, dz) - tangent);
+            const candidate = Math.abs(wrap(left - targetYaw)) <= Math.abs(wrap(right - targetYaw)) ? left : right;
+            if (Math.abs(wrap(candidate - targetYaw)) > 1.15) continue; // too big a detour
+            yaw = candidate;
+            obstruction = along - reach;
+        }
+        return yaw;
+    }
+
+    /** Push a zombie out through the nearest side of any box it walked into. */
+    private keepOut(z: Zombie, obstacles: readonly Obstacle[]): void {
+        const r = this.types[z.type].radius;
+        for (const o of obstacles) {
             const dx = z.x - o.x, dz = z.z - o.z;
             if (Math.abs(dx) + Math.abs(dz) > o.hx + o.hz + r + 1) continue;
             // Into the house's own frame (undo its yaw).

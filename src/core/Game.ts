@@ -17,6 +17,7 @@ import { TouchControls } from '@/ui/TouchControls';
 import { DayNight } from '@/environment/DayNight';
 import { Vegetation } from '@/world/Vegetation';
 import { Grass } from '@/world/Grass';
+import { Water } from '@/world/Water';
 import { Dust } from '@/vehicle/Dust';
 import { PostProcessing } from '@/render/PostProcessing';
 import { Birds } from '@/environment/Birds';
@@ -39,7 +40,8 @@ import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type
 import { Explosions } from '@/gameplay/Explosions';
 import { Weapons } from '@/gameplay/Weapons';
 import { propMaterial, type Props } from '@/gameplay/Props';
-import { Houses } from '@/world/Houses';
+import { Houses, type Obstacle } from '@/world/Houses';
+import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 
@@ -102,6 +104,11 @@ export class Game {
     private rain = new Rain(isTouchDevice() ? 4000 : 8000); // many faint drops look like rain; a few bright ones look like sticks
     /** Draw calls and triangles of the last rendered frame, for the F3 readout. */
     private lastDraw = { calls: 0, triangles: 0 };
+    /** Lakes and sound: how close the truck is to water (0..1), and whether it's driving through it. */
+    private nearWater = 0;
+    private waterCheck = 0;
+    private inWater = false;
+    private splashTimer = 0;
     /** Frame-rate sampling for auto graphics (autoQuality). */
     private perf = { last: performance.now(), frames: 0, time: 0, grace: 5 };
     /**
@@ -120,7 +127,10 @@ export class Game {
     private settings: PlayerSettings;
     private dayNight: DayNight;
     private vegetation?: Vegetation;
+    /** Tree trunks near the truck, so zombies walk around them instead of through them. */
+    private treeField?: TreeField;
     private grass?: Grass;
+    private water?: Water;
     private dust: Dust;
     private post: PostProcessing;
     private birds: Birds;
@@ -215,11 +225,14 @@ export class Game {
         if (o.vegetationAssets) {
             const s = this.settings;
             this.vegetation = new Vegetation(this.scene, o.vegetationAssets, this.world.origin, WorldConfig.chunkSize, {
-                treeRadius: s.treeRadius, detailRing: 1, treeDensity: s.treeDensity, castShadows: s.vegetationShadows,
+                treeRadius: s.treeRadius, detailRing: WorldConfig.vegetationDetailRing, treeDensity: s.treeDensity, castShadows: s.vegetationShadows,
             });
             this.world.chunks.onVegetation = (cx, cz, data) => this.vegetation!.setChunk(cx, cz, data);
         }
+        this.treeField = new TreeField(this.world.generator, WorldConfig.chunkSize);
         this.grass = new Grass(this.scene, this.world.generator, this.world.origin, this.settings.grassRadius);
+        this.water = new Water(this.scene, this.world.generator, this.world.origin,
+            this.settings.viewRadius * WorldConfig.chunkSize);
         this.dust = new Dust(this.scene);
         this.birds = new Birds(this.scene, (x, z) => this.world.heightAt(x, z));
         this.post = new PostProcessing(this.renderer, this.scene, this.camera);
@@ -243,7 +256,8 @@ export class Game {
         if (o.zombieAssets && Object.keys(o.zombieAssets).length) {
             const gen = this.world.generator;
             this.zombies = new ZombieManager(this.scene, o.zombieAssets,
-                { height: (x, z) => gen.height(x, z), slope: (x, z) => gen.slope(x, z) }, gen.seedHash);
+                { height: (x, z) => gen.height(x, z), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z) }, gen.seedHash);
+            this.zombies.trees = (x, z, radius, out: Obstacle[]) => this.treeField?.near(x, z, radius, out);
         }
         this.explosions = new Explosions(this.scene);
         this.weapons = new Weapons(this.scene, this.vehicle.root, o.props?.grenade);
@@ -255,6 +269,8 @@ export class Game {
             this.pickups.setModel('grenade', [{ geometry: o.props.grenade.geometry.clone().scale(4, 4, 4), material: propMaterial }]);
         }
         this.listen();
+        // Dev only: the running game from the browser console (window.app.game).
+        if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = this;
 
         this.followCam = new FollowCamera(this.camera, (x, z) => this.world.heightAt(x, z), this.renderer.domElement);
         if (this.settings.cameraViews) this.followCam.importViews(this.settings.cameraViews);
@@ -348,6 +364,7 @@ export class Game {
         // Only trees that are drawn are solid.
         this.world.chunks.setTreeDensity(s.treeDensity);
         this.grass?.setRadius(s.grassRadius);
+        this.water?.setRange(s.viewRadius * WorldConfig.chunkSize);
         this.dust.enabled = s.dust;
     }
 
@@ -497,6 +514,11 @@ export class Game {
             this.killsAtDusk = saved.killsAtDusk;
             this.freshRun = false; // no "Gather while it's light" banner on a continued run
             ({ x: wx, z: wz, yaw } = saved.car);
+            // Terrain can change between versions: never resume a run inside a lake.
+            if (this.world.generator.isUnderwater(wx, wz)) {
+                const dry = this.world.generator.dryNear(wx, wz);
+                wx = dry.x; wz = dry.z;
+            }
         }
         this.resetVehicle(this.world.origin.toRenderX(wx), this.world.origin.toRenderZ(wz), yaw);
         this.setState(next);
@@ -809,6 +831,50 @@ export class Game {
         return t === 'fuel' ? this.stats.fuel : this.stats.health;
     }
 
+    /**
+     * Water sounds: lapping water swells as you near a lake (a big lake is heard from further
+     * than a pond). The truck splashes once as it goes in (driving in, or dropping / rolling in);
+     * while it's in the water you only hear the water.
+     */
+    private lakeSounds(dt: number): void {
+        const gen = this.world.generator;
+        const p = this.vehicle.position;
+        const wx = this.world.origin.toWorldX(p.x), wz = this.world.origin.toWorldZ(p.z);
+        this.waterCheck -= this.time.frameDt;
+        if (this.waterCheck <= 0) {
+            this.waterCheck = 0.25;
+            let near = 0;
+            for (const l of gen.lakesInRange(wx, wz, 160)) {
+                const shore = Math.max(0, Math.hypot(wx - l.x, wz - l.z) - l.radius);
+                const hearing = 60 + l.radius; // big water is heard from further away
+                near = Math.max(near, (1 - Math.min(1, shore / hearing)) ** 2 * Math.min(1, 0.4 + l.radius / 150));
+            }
+            this.nearWater = near;
+        }
+        // In the water, the lapping/flowing water is all you hear (at least fairly loud).
+        if (this.inWater) this.nearWater = Math.max(this.nearWater, 0.8);
+        this.splashTimer -= dt;
+        if (dt <= 0) return;
+        // In or out, with a margin either way, so bobbing at the shoreline doesn't count as
+        // entering again and again.
+        const level = gen.waterLevel(wx, wz);
+        const enter = level > -Infinity && p.y - 0.7 < level;
+        const left = level === -Infinity || p.y - 1.3 > level;
+        if (enter && !this.inWater) {
+            this.inWater = true;
+            // One splash as it goes in: harder the faster it drives in, or the harder it drops in
+            // (a jump or a roll into the lake). Not again for a moment, whatever happens.
+            if (this.splashTimer <= 0) {
+                const v = this.vehicle.body.linvel();
+                const speed = Math.hypot(v.x, v.z);
+                this.audio?.splash(Math.min(1, 0.2 + Math.max(speed / 14, -v.y / 7)));
+                this.splashTimer = 2;
+            }
+        } else if (left && this.inWater) {
+            this.inWater = false;
+        }
+    }
+
     /** Show a one-time tip (config/Tips.ts) if the player hasn't seen it. */
     private tip(id: TipId): void {
         const s = this.settings;
@@ -1015,7 +1081,9 @@ export class Game {
             this.vehicle.shift(shift.dx, shift.dz);
             this.followCam.shift(shift.dx, shift.dz);
             this.vegetation?.shift(shift.dx, shift.dz);
+            this.treeField?.shift(shift.dx, shift.dz);
             this.grass?.shift(shift.dx, shift.dz);
+            this.water?.shift(shift.dx, shift.dz);
             this.dust.shift(shift.dx, shift.dz);
             this.birds.shift(shift.dx, shift.dz);
             this.zombies?.shift(shift.dx, shift.dz);
@@ -1042,6 +1110,7 @@ export class Game {
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
+        this.treeField?.update(carWX, carWZ, this.world.chunks.density);
         if (this.houses) {
             this.houses.update(carWX, carWZ);
             if (this.zombies) this.zombies.obstacles = this.houses.obstacles;
@@ -1054,6 +1123,7 @@ export class Game {
         this.explosions.update(simDt);
         this.vegetation?.update(dt, carWX, carWZ);
         this.grass?.update(dt, carWX, carWZ);
+        this.water?.update(dt, carWX, carWZ);
         this.dust.update(dt, this.vehicle.physics, this.controller.state.throttle,
             this.dayNight.state.daylight, this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))));
         this.dayNight.update(playing ? dt : 0);
@@ -1078,7 +1148,8 @@ export class Game {
         this.weather.tint(this.dayNight.state);
         this.sky.setRain(this.weather.rain);
         this.audio?.setRain(this.weather.rain);
-        this.audio?.setAmbience(light, this.weather.rain);
+        this.lakeSounds(playing ? dt : 0);
+        this.audio?.setAmbience(light, this.weather.rain, this.nearWater);
         this.vehicle.physics.gripScale = this.weather.grip;
         this.rain.update(this.time.elapsedReal, this.camera.position, this.weather.rain, light);
         // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk.

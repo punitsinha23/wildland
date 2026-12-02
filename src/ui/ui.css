@@ -74,6 +74,7 @@ input[type='text']:focus { outline: 2px solid var(--ui-accent); border-color: tr
 .menu-controls table { font-size: 13px; }
 .menu-status { margin-top: 6px; }
 .menu-status[hidden] { display: none; }
+.menu-version { margin-top: 10px; color: var(--ui-dim); font-size: 11px; letter-spacing: 0.08em; opacity: 0.7; }
 @media (max-width: 900px), (max-height: 560px) { .menu-controls { display: none; } }
 .title { font: 800 clamp(40px, 7vw, 64px)/0.95 var(--ui-font); letter-spacing: 0.06em; margin: 0; text-shadow: 0 6px 30px rgba(0, 0, 0, 0.6); }
 .title span { color: var(--ui-accent); }

@@ -77,6 +77,28 @@ describe('zombie kinds, guns and blasts', () => {
         expect(pool[crawler].alive).toBe(false);
     });
 
+    it('steers around a tree trunk in the way, and walks through where there is none', () => {
+        const { zm, pool, put, ctx } = setup();
+        const walker = put('walker', 0, 40, 'chase');
+        const z = pool[walker];
+        // A trunk straight ahead (yaw 0 = facing +Z), 5 m away.
+        const trunk = { x: 0, z: 45, cos: 1, sin: 0, hx: 0.4, hz: 0.4 };
+        const avoid = (trees: typeof trunk[]) => (zm as unknown as {
+            avoidTrees: (z: unknown, yaw: number, trees: unknown[]) => number;
+        }).avoidTrees(z, 0, trees);
+        expect(Math.abs(avoid([]))).toBeLessThan(1e-9);       // nothing in the way: straight on
+        expect(Math.abs(avoid([trunk]))).toBeGreaterThan(0.1); // the tree bends the heading aside
+
+        // Walk it for 20 s with the trunk in the way: it must not end up inside the trunk.
+        zm.trees = (x, zz, radius, out) => { if (Math.hypot(trunk.x - x, trunk.z - zz) < radius) out.push(trunk); };
+        let minDist = Infinity;
+        for (let i = 0; i < 1200; i++) {
+            zm.update(1 / 60, ctx());
+            minDist = Math.min(minDist, Math.hypot((z.x as number) - trunk.x, (z.z as number) - trunk.z));
+        }
+        expect(minDist).toBeGreaterThan(trunk.hx + 0.3); // never walked through it
+    });
+
     it('a crawler lights its fuse next to a slow truck, and goes off at once if run over', () => {
         const { zm, pool, put, ctx } = setup();
         const c = put('crawler', 0, 3.4, 'chase'); // just ahead of the bumper

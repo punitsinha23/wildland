@@ -134,6 +134,7 @@ export class Grass {
             const patch = this.gen.grassPatch(x, z);
             if (patch <= 0 || r(2) > patch) continue;
             this.gen.sample(x, z, s);
+            if (s.height < this.gen.waterLevel(x, z)) continue; // no grass on a lake bed
             this.gen.normal(x, z, n);
             this.gen.surfaceWeightsFrom(s, n.y, x, z, w);
             if (w.grass < 0.6 || n.y < 0.9 || s.trail > 0.05) continue;

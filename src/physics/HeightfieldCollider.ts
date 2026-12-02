@@ -11,7 +11,11 @@ export function createHeightfieldBody(physics: PhysicsWorld, heights: Float32Arr
     size: number, centerX: number, centerZ: number): RAPIER.RigidBody {
     const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(centerX, 0, centerZ));
     physics.world.createCollider(
-        RAPIER.ColliderDesc.heightfield(segments, segments, heights, { x: size, y: 1, z: size }).setFriction(0.9),
+        // FIX_INTERNAL_EDGES: without it, anything sliding over the terrain can catch on the edges
+        // between its triangles and get a sideways shove: the truck "hits something invisible"
+        // and stops dead or rolls on open ground.
+        RAPIER.ColliderDesc.heightfield(segments, segments, heights, { x: size, y: 1, z: size },
+            RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES).setFriction(0.9),
         body,
     );
     return body;
@@ -21,15 +25,22 @@ export function createHeightfieldBody(physics: PhysicsWorld, heights: Float32Arr
  * Solid obstacles for one chunk's vegetation, attached to the chunk's terrain body:
  * tree trunks (cylinders), big rocks (balls — the wheels ride over them) and logs (boxes).
  * Small rocks and saplings are left out so the car isn't stopped by every pebble.
+ *
+ * `near` must say whether the chunk is drawn at full detail (Vegetation's detailRing).
+ * The far LOD hides some things (bare trees, logs, small rocks) to save triangles; those
+ * must not be solid, or the car hits trees that are not on screen.
  */
 export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.RigidBody, vegetation: Float32Array, size: number,
-    treeDensity = 1): number {
-    let added = 0;
+    treeDensity = 1, near = true): RAPIER.Collider[] {
+    const added: RAPIER.Collider[] = [];
     const half = size / 2;
     for (let i = 0; i < vegetation.length; i += VEG_STRIDE) {
         const cat = vegetation[i];
         // Same filter as Vegetation.rebuild: a tree the density setting hides must not be solid.
         if (cat <= VegCategory.Bare && vegetation[i + 7] > treeDensity) continue;
+        // Same filter as the far LOD in Vegetation.rebuild: invisible things are not solid.
+        if (!near && (cat === VegCategory.Bare || cat === VegCategory.Log)) continue;
+        if (!near && cat === VegCategory.Rock && vegetation[i + 6] < 1.2) continue;
         const x = vegetation[i + 2] - half, y = vegetation[i + 3], z = vegetation[i + 4] - half;
         const rot = vegetation[i + 5], sz = vegetation[i + 6];
         let desc: RAPIER.ColliderDesc | null = null;
@@ -43,10 +54,7 @@ export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.Rigid
             const q = { x: 0, y: Math.sin(rot / 2), z: 0, w: Math.cos(rot / 2) };
             desc = RAPIER.ColliderDesc.cuboid(sz * 0.5, 0.22, 0.25).setTranslation(x, y + 0.22, z).setRotation(q);
         }
-        if (desc) {
-            physics.world.createCollider(desc.setFriction(0.8), body);
-            added++;
-        }
+        if (desc) added.push(physics.world.createCollider(desc.setFriction(0.8), body));
     }
     return added;
 }

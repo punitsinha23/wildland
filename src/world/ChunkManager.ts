@@ -22,6 +22,10 @@ interface Chunk {
     heights?: Float32Array;   // collider-resolution heights, kept while near the car
     vegetation?: Float32Array; // trees, rocks and logs (same for every LOD)
     body?: RAPIER.RigidBody;
+    /** Colliders built from `vegetation`, so they can be rebuilt when the LOD class changes. */
+    vegColliders?: RAPIER.Collider[];
+    /** Whether the current vegetation colliders were built for the near (full-detail) LOD. */
+    vegNear?: boolean;
 }
 
 interface Job { cx: number; cz: number; segments: number; priority: number }
@@ -52,6 +56,9 @@ export class ChunkManager {
     private readonly colliderSegments: number;
     private readonly sync: boolean;
     private treeDensity = 1;
+
+    /** The tree-density setting currently applied (kept in sync with Vegetation). */
+    get density(): number { return this.treeDensity; }
 
     private scene: THREE.Scene;
     private physics: PhysicsWorld;
@@ -204,8 +211,22 @@ export class ChunkManager {
         for (const c of this.chunks.values()) {
             if (c.ring > this.config.colliderRing + 1) {
                 if (c.body) { this.physics.world.removeRigidBody(c.body); c.body = undefined; }
+                c.vegColliders = undefined;
+                c.vegNear = undefined;
                 c.heights = undefined;
             }
+        }
+        // Chunks that drifted out of the vegetation detail ring (or back into it) swap their
+        // trunk/rock colliders: the far LOD hides bare trees, logs and small rocks, so those
+        // must stop being solid — otherwise the car hits invisible trees at the collider edge.
+        const detail = this.config.vegetationDetailRing;
+        for (const c of this.chunks.values()) {
+            if (!this.onVegetation || !c.body || !c.vegetation || c.vegNear === undefined) continue;
+            const near = c.ring <= detail;
+            if (c.vegNear === near) continue;
+            for (const col of c.vegColliders ?? []) this.physics.world.removeCollider(col, false);
+            c.vegColliders = addVegetationColliders(this.physics, c.body, c.vegetation, this.config.chunkSize, this.treeDensity, near);
+            c.vegNear = near;
         }
         // Rebuild the job queue, nearest first.
         this.queue = [];
@@ -295,7 +316,14 @@ export class ChunkManager {
             if (budget <= 0 && c.ring !== 0) break;
             c.body = createHeightfieldBody(this.physics, c.heights, this.colliderSegments, s,
                 this.origin.toRenderX((c.cx + 0.5) * s), this.origin.toRenderZ((c.cz + 0.5) * s));
-            if (c.vegetation) addVegetationColliders(this.physics, c.body, c.vegetation, s, this.treeDensity);
+            // Match Vegetation's detail ring: the far LOD hides bare trees, logs and small
+            // rocks, so those chunks must not leave invisible colliders behind. Never make a
+            // tree solid if the renderer isn't attached (e.g. the model pack failed to load).
+            if (c.vegetation && this.onVegetation) {
+                const near = c.ring <= this.config.vegetationDetailRing;
+                c.vegColliders = addVegetationColliders(this.physics, c.body, c.vegetation, s, this.treeDensity, near);
+                c.vegNear = near;
+            }
             budget--;
         }
     }
@@ -309,6 +337,8 @@ export class ChunkManager {
         this.treeDensity = density;
         for (const c of this.chunks.values()) {
             if (c.body) { this.physics.world.removeRigidBody(c.body); c.body = undefined; }
+            c.vegColliders = undefined;
+            c.vegNear = undefined;
         }
         this.buildColliders(Infinity);
     }
@@ -319,6 +349,8 @@ export class ChunkManager {
             c.mesh.geometry.dispose();
         }
         if (c.body) this.physics.world.removeRigidBody(c.body);
+        c.vegColliders = undefined;
+        c.vegNear = undefined;
         if (c.vegetation) this.onVegetation?.(c.cx, c.cz, null);
         this.chunks.delete(key(c.cx, c.cz));
     }

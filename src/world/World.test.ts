@@ -4,6 +4,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { TerrainGenerator } from '@/world/TerrainGenerator';
 import { buildChunk } from '@/world/ChunkBuilder';
+import { addVegetationColliders } from '@/physics/HeightfieldCollider';
+import { VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
 import { World } from '@/world/World';
 import { WorldConfig } from '@/config/WorldConfig';
 
@@ -119,6 +121,25 @@ describe('Vegetation', () => {
         expect(a.length).toBeGreaterThan(0);
         expect(Array.from(b)).toEqual(Array.from(a));
         expect(Array.from(c)).toEqual(Array.from(a));
+    });
+
+    it('far-LOD chunks have no colliders for things the renderer hides', () => {
+        const physics = new PhysicsWorld(1 / 60);
+        const veg = buildChunk(new TerrainGenerator('wildlands'), 0, 0, 64, SIZE, false).vegetation;
+        const body = (x: number) => physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, 0, 0));
+        const near = addVegetationColliders(physics, body(0), veg, SIZE, 1, true);
+        const far = addVegetationColliders(physics, body(1000), veg, SIZE, 1, false);
+        let expectedFar = 0, hidden = 0;
+        for (let i = 0; i < veg.length; i += VEG_STRIDE) {
+            const cat = veg[i], sz = veg[i + 6];
+            if (cat === VegCategory.Broadleaf || cat === VegCategory.Conifer) expectedFar++;
+            else if (cat === VegCategory.Bare || cat === VegCategory.Log) hidden++;
+            else if (cat === VegCategory.Rock && sz >= 1.2) expectedFar++;
+            else if (cat === VegCategory.Rock) hidden++;
+        }
+        expect(hidden).toBeGreaterThan(0);
+        expect(far.length).toBe(expectedFar);      // bare trees, logs and small rocks are not solid far away
+        expect(near.length).toBeGreaterThan(far.length);
     });
 
     it('tree trunks are solid near the car', () => {

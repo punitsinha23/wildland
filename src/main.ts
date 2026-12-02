@@ -1,6 +1,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import "@/ui/ui.css";
 import { App, type Assets } from "@/core/App";
+import { installErrorLogging } from "@/core/ErrorLog";
 import { VehicleConfig } from "@/config/VehicleConfig";
 import { loadVehicleModel } from "@/vehicle/VehicleModel";
 import { AudioManager } from "@/audio/AudioManager";
@@ -15,6 +16,8 @@ import { GameplayConfig } from "@/config/GameplayConfig";
  * the player clicks Play most of it is already in.
  */
 function boot() {
+    // Capture uncaught errors before anything heavy starts loading.
+    installErrorLogging();
     const audio = new AudioManager();
     const assets: Promise<Assets> = Promise.all([
         RAPIER.init(),

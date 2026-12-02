@@ -1,6 +1,7 @@
 import { createNoise2D, type NoiseFunction2D } from 'simplex-noise';
 import alea from 'alea';
 import { dominantSurface, type SurfaceType, type SurfaceWeights } from '@/world/Surface';
+import { LakeConfig, LAKE_CARVE_REACH, lakesInCell, type LakeSpot } from '@/world/LakePlacement';
 
 const smoothstep = (e0: number, e1: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -30,6 +31,7 @@ export interface TerrainSample {
  *   mountain = ridged(5 octaves, 1/2500) × mask       peaks and ridges, up to ~450 m
  *   mask     = smoothstep(fbm(1/6000))                where mountain ranges appear
  *   valleys  = carved along |noise| ≈ 0               wide river valleys, −55 m
+ *   lakes    = seeded bowls in the flattest parts of those valleys, with a flat water level
  *   trails   = thin lines along another |noise| ≈ 0  flattened dirt paths between hills
  * Domain warping bends everything so nothing looks grid-aligned.
  */
@@ -56,6 +58,8 @@ export class TerrainGenerator {
     readonly seedHash: number;
     private _s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 };
     private _n = { x: 0, y: 1, z: 0 };
+    /** Lazily computed lakes per cell (see `cellLakes`). Deterministic, so caching is always safe. */
+    private lakeCache = new Map<number, Map<number, LakeSpot[]>>();
 
     constructor(seed: string) {
         // Each noise gets its own random offset: simplex noise is exactly 0 at (0, 0) for every
@@ -82,8 +86,11 @@ export class TerrainGenerator {
         this.seedHash = h >>> 0;
     }
 
-    /** Full sample at world (x, z). Pass `out` to avoid allocating in hot loops. */
-    sample(x: number, z: number, out: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 }): TerrainSample {
+    /**
+     * The terrain before lakes. Lake placement calls this so it never re-enters the carve.
+     * Pass `out` to avoid allocating in hot loops.
+     */
+    baseSample(x: number, z: number, out: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 }): TerrainSample {
         // Domain warp: bend the input so features don't line up.
         const wx = x + 140 * this.warpX(x / 1400, z / 1400);
         const wz = z + 140 * this.warpZ(x / 1400, z / 1400);
@@ -151,6 +158,110 @@ export class TerrainGenerator {
         return out;
     }
 
+    /** Full sample at world (x, z), including the lake basins carved into the valleys. */
+    sample(x: number, z: number, out: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 }): TerrainSample {
+        this.baseSample(x, z, out);
+        this.carveLakes(x, z, out);
+        return out;
+    }
+
+    // --- lakes -----------------------------------------------------------------
+
+    /** Lakes in one cell, computed once from the pre-lake terrain and cached. */
+    private cellLakes(cx: number, cz: number): LakeSpot[] {
+        let row = this.lakeCache.get(cx);
+        if (!row) { row = new Map(); this.lakeCache.set(cx, row); }
+        let lakes = row.get(cz);
+        if (!lakes) {
+            lakes = lakesInCell(this.seedHash, (x, z, out) => this.baseSample(x, z, out), cx, cz);
+            row.set(cz, lakes);
+        }
+        return lakes;
+    }
+
+    /** Visit the cell range a lake basin can reach from (x, z), without allocating. */
+    private forEachLake(x: number, z: number, reach: number, fn: (l: LakeSpot) => void): void {
+        const c = LakeConfig.cellSize;
+        const c0x = Math.floor((x - reach) / c), c1x = Math.floor((x + reach) / c);
+        const c0z = Math.floor((z - reach) / c), c1z = Math.floor((z + reach) / c);
+        for (let cz = c0z; cz <= c1z; cz++) {
+            for (let cx = c0x; cx <= c1x; cx++) {
+                const lakes = this.cellLakes(cx, cz);
+                for (let k = 0; k < lakes.length; k++) fn(lakes[k]);
+            }
+        }
+    }
+
+    /**
+     * Lower the terrain into a smooth bowl inside each lake. The blend reaches `LAKE_CARVE_REACH`
+     * past the shore, so the rim stays dry and hides the edge of the water plane. Only ever
+     * lowers ground, so lakes overlapping a slope still leave their shores above the water.
+     */
+    private carveLakes(x: number, z: number, out: TerrainSample): void {
+        const reach = LakeConfig.radiusMax * LAKE_CARVE_REACH;
+        this.forEachLake(x, z, reach, (lake) => {
+            const t = Math.hypot(x - lake.x, z - lake.z) / lake.radius;
+            if (t >= LAKE_CARVE_REACH) return;
+            // Bowl: deepest in the middle, exactly at the water level on the shore ring.
+            const bed = lake.level - lake.depth * (1 - t * t);
+            if (bed >= out.height) return;
+            const blend = 1 - smoothstep(0.85, LAKE_CARVE_REACH, t);
+            out.height += (bed - out.height) * blend;
+        });
+    }
+
+    /** All lakes whose carved basin reaches (x, z), including the shore blend. */
+    lakesNear(x: number, z: number): LakeSpot[] {
+        const out: LakeSpot[] = [];
+        const reach = LakeConfig.radiusMax * LAKE_CARVE_REACH;
+        this.forEachLake(x, z, reach, (lake) => {
+            if (Math.hypot(x - lake.x, z - lake.z) < lake.radius * LAKE_CARVE_REACH) out.push(lake);
+        });
+        return out;
+    }
+
+    /** Lakes in one placement cell (mostly empty). Deterministic, and cached after the first call. */
+    lakesInCell(cx: number, cz: number): LakeSpot[] {
+        return this.cellLakes(cx, cz);
+    }
+
+    /** Lakes whose centre is within `range` + their radius of (x, z) — for streaming water meshes. */
+    lakesInRange(x: number, z: number, range: number): LakeSpot[] {
+        const out: LakeSpot[] = [];
+        this.forEachLake(x, z, range + LakeConfig.radiusMax, (lake) => {
+            if (Math.hypot(x - lake.x, z - lake.z) < range + lake.radius) out.push(lake);
+        });
+        return out;
+    }
+
+    /** Water surface height at (x, z), or −Infinity on dry land. */
+    waterLevel(x: number, z: number): number {
+        let level = -Infinity;
+        const reach = LakeConfig.radiusMax * LAKE_CARVE_REACH;
+        this.forEachLake(x, z, reach, (lake) => {
+            if (lake.level > level && Math.hypot(x - lake.x, z - lake.z) <= lake.radius) level = lake.level;
+        });
+        return level;
+    }
+
+    /** Whether (x, z) is below the water surface of a lake. */
+    isUnderwater(x: number, z: number): boolean {
+        return this.waterLevel(x, z) > this.height(x, z);
+    }
+
+    /** Nearest dry point to a (possibly now-underwater) position, for old saved games. */
+    dryNear(x: number, z: number, radius = 800, step = 16): { x: number; z: number } {
+        if (!this.isUnderwater(x, z)) return { x, z };
+        for (let r = step; r <= radius; r += step) {
+            for (let a = 0; a < 16; a++) {
+                const angle = (a / 16) * Math.PI * 2;
+                const px = x + Math.cos(angle) * r, pz = z + Math.sin(angle) * r;
+                if (!this.isUnderwater(px, pz)) return { x: px, z: pz };
+            }
+        }
+        return this.findSpawn(x, z);
+    }
+
     /** Terrain height in metres at world (x, z). */
     height(x: number, z: number): number {
         return this.sample(x, z, this._s).height;
@@ -216,8 +327,9 @@ export class TerrainGenerator {
         return this.surfaceWeightsFrom(s, n.y, x, z, out);
     }
 
-    /** The main surface type at (x, z) — what the tires feel. */
+    /** The main surface type at (x, z) — what the tires feel. Water covers the lake bed. */
     surface(x: number, z: number): SurfaceType {
+        if (this.isUnderwater(x, z)) return 'water';
         return dominantSurface(this.surfaceWeights(x, z));
     }
 
@@ -253,7 +365,7 @@ export class TerrainGenerator {
                 const d = Math.hypot(dx, dz);
                 if (d >= bestDist) continue;
                 const s = this.sample(x + dx, z + dz, this._s);
-                if (s.trail > 0.9 && s.valley < 0.3 && this.slope(x + dx, z + dz) < 6) {
+                if (s.trail > 0.9 && s.valley < 0.3 && this.slope(x + dx, z + dz) < 6 && !this.isUnderwater(x + dx, z + dz)) {
                     best = { x: x + dx, z: z + dz };
                     bestDist = d;
                 }

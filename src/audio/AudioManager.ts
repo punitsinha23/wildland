@@ -32,7 +32,9 @@ const MUSIC = { day: 'audio/music/day.mp3', night: 'audio/music/night.mp3' };
 /** The day track is calm lo-fi: kept well under the nature sounds (night stays at full level). */
 const DAY_MUSIC_LEVEL = 0.5;
 /** Nature: birds by day, wind always (stronger at night and in rain). Long loops, streamed. */
-const AMBIENCE = { birds: 'audio/ambience/birds.mp3', wind: 'audio/ambience/wind.mp3' };
+const AMBIENCE = { birds: 'audio/ambience/birds.mp3', wind: 'audio/ambience/wind.mp3', water: 'audio/ambience/water.mp3' };
+/** The truck hitting water. */
+const SPLASH_URL = 'audio/fx/splash.mp3';
 const ZOMBIE_URL = 'audio/zombie-death.mp3';
 const GROAN_URL = 'audio/zombie-groan.mp3';
 /** The groan recording holds three separate groans (seconds): one is picked at random each time. */
@@ -88,7 +90,8 @@ export class AudioManager {
     private tracks: Record<'day' | 'night', MusicTrack>;
     /** Nature sounds, at the Effects volume; they play behind the menus too (the world is visible there). */
     private ambienceGain: GainNode;
-    private ambience: Record<'birds' | 'wind', MusicTrack>;
+    private ambience: Record<'birds' | 'wind' | 'water', MusicTrack>;
+    private splashSample?: AudioBuffer;
     private skidGain: GainNode;
     private skidFilter: BiquadFilterNode;
     private windGain: GainNode;
@@ -169,6 +172,7 @@ export class AudioManager {
         this.ambience = {
             birds: track(AMBIENCE.birds, 0, this.ambienceGain, 'auto', true),
             wind: track(AMBIENCE.wind, 0, this.ambienceGain, 'auto', true),
+            water: track(AMBIENCE.water, 0, this.ambienceGain, 'metadata', true), // only fetched near a lake
         };
 
         // Engine: source → low-pass (opens with throttle) → gain → master.
@@ -285,7 +289,8 @@ export class AudioManager {
             return undefined;
         });
         const kinds = Object.keys(VOICES) as VoiceKind[];
-        const [death, flesh, crash, gun, thunder, click, ...voices] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, CLICK_URL, ...kinds.map((k) => VOICES[k].url)].map(optional));
+        const [death, flesh, crash, gun, thunder, click, splash, ...voices] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, CLICK_URL, SPLASH_URL, ...kinds.map((k) => VOICES[k].url)].map(optional));
+        this.splashSample = splash;
         this.clickSample = click;
         this.thunderSample = thunder;
         this.gunSample = gun;
@@ -862,11 +867,25 @@ export class AudioManager {
      * one place. Birds sing by day (from dawn, quieting through dusk) and shelter when it rains;
      * the wind is always there, softly, and picks up at night and in a storm.
      */
-    setAmbience(daylight: number, rain: number): void {
+    setAmbience(daylight: number, rain: number, water = 0): void {
         const birds = 0.55 * smoothstep(daylight, 0.4, 0.75) * (1 - 0.85 * rain);
         const wind = 0.22 + 0.12 * (1 - daylight) + 0.4 * rain;
         this.setTrack(this.ambience.birds, birds);
         this.setTrack(this.ambience.wind, wind);
+        // Lapping water by a lake: `water` is 0 (none near) … 1 (on the shore of a big one).
+        this.setTrack(this.ambience.water, 0.7 * water);
+    }
+
+    /** The truck hits water: 0..1 strength (a gentle wade … a full-speed plunge). */
+    splash(strength: number): void {
+        if (this.ctx.state !== 'running' || !this.splashSample || strength <= 0.05) return;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.splashSample;
+        src.playbackRate.value = 1.15 - 0.3 * Math.min(1, strength) + Math.random() * 0.12; // bigger splash, deeper
+        const g = this.ctx.createGain();
+        g.gain.value = 0.25 + 0.75 * Math.min(1, strength);
+        src.connect(g).connect(this.fxBus);
+        src.start();
     }
 
     private playTrack(tr: MusicTrack): void {

@@ -54,10 +54,12 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
             }
         }
     };
-    const look = (wx: number, wz: number) => {
+    const look = (wx: number, wz: number): boolean => {
         gen.sample(wx, wz, s);
         gen.normal(wx, wz, n);
         gen.surfaceWeightsFrom(s, n.y, wx, wz, w);
+        // Nothing grows in a lake: the lake bed is below the water surface there.
+        return s.height >= gen.waterLevel(wx, wz);
     };
     const push = (cat: number, pick: number, wx: number, wz: number, sink: number, rot: number, sz: number, keep: number) =>
         out.push(cat, pick, wx - x0, s.height - sink, wz - z0, rot, sz, keep);
@@ -66,7 +68,7 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
     grid(7, 1, (wx, wz, r) => {
         const forest = gen.forest(wx, wz);
         if (r(2) > 0.035 + 0.5 * forest) return;
-        look(wx, wz);
+        if (!look(wx, wz)) return;
         if (s.trail > 0.08 || w.mud > 0.3 || w.rock > 0.45 || n.y < 0.85 || s.height > 330) return;
         if (s.valley > 0.85 && r(3) > 0.3) return;
         const coniferChance = Math.min(0.95, 0.12 + smooth(30, 190, s.height) * 0.8 + s.mountain * 0.6);
@@ -81,7 +83,7 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
     grid(10, 2, (wx, wz, r) => {
         const quick = 0.02 + 0.08 * gen.forest(wx, wz);
         if (r(2) > 0.65) return; // cheap early-out before sampling
-        look(wx, wz);
+        if (!look(wx, wz)) return;
         const density = quick + 0.6 * w.rock + 0.15 * s.mountain + 0.04 * s.valley;
         if (r(3) > density || s.trail > 0.3 || w.mud > 0.4) return;
         const big = w.rock > 0.4 || s.mountain > 0.2;
@@ -93,7 +95,7 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
     grid(16, 3, (wx, wz, r) => {
         const forest = gen.forest(wx, wz);
         if (r(2) > 0.12 * forest) return;
-        look(wx, wz);
+        if (!look(wx, wz)) return;
         if (s.trail > 0.1 || n.y < 0.9 || w.mud > 0.3) return;
         push(VegCategory.Log, r(3), wx, wz, 0.05, r(4) * Math.PI * 2, 3 + r(5) * 2.5, r(6));
     });

@@ -232,7 +232,7 @@ Uses the rigged zombie pack (idle, walk, run, attack, two falls), baked for GPU 
 - [x] Spawning: in a ring 40–120 m around the car, outside the camera view, on walkable slopes only. Density goes up at night and the longer the run lasts
 - [x] Despawn zombies that fall > 200 m behind, and return them to the pool
 - [x] AI (plain state machine, no navmesh): idle/wander → notice (further at night) → chase → attack; movement follows `height(x,z)`; far zombies update every 4th frame
-- [ ] Zombies steer around trees (sample the vegetation hash) — for now they walk through them
+- [x] Zombies steer around trees (`world/TreeField.ts`: the same seeded placement as the visible trees, one 10 m spatial grid around the truck; `ZombieManager` slides the chase heading along the trunk tangent and pushes the body out if it still clips one). Walkers/ runners/ crawlers all avoid them; the test walks a walker past a trunk for 20 s and checks it never passes through
 - [x] No Rapier body per zombie. Hits are a cheap check of car-box vs zombie-capsule each physics step
 - [x] Car hits zombie: speed above a threshold kills it (ragdoll-lite: fling + fade, or a simple death anim later), costs a little vehicle health and slows the car. Below the threshold the zombie clings and does damage over time until shaken off
 - [x] Each kill drops **coins** (pickup from M6) + chance of fuel
@@ -293,9 +293,37 @@ Asset pipeline: `node scripts/build-zombie.mjs <unzipped zombie pack>` bakes the
 - [x] Performance pass (headless measurement at night, rain, horde): draw calls 125 / 165 / 228 (Low / Medium / High, budget 300); triangles 0.73M / 1.28M / 2.2M. Fixed: only nearby trees cast shadows (High was drawing every tree out to 640 m into the shadow map: 3.37M → 2.2M tris); the F3 readout showed 0 draw calls (now the last frame's). Still to do: profile on the real laptop (frame time), with auto-quality as the safety net
 - [x] Phones: "turn your phone sideways" is in index.html, so an upright phone sees only that from the first paint (no menu flash)
 - [x] Vercel deploy (already live)
-- [ ] Error logging, version number on the menu
+- [x] Error logging, version number on the menu (`core/ErrorLog.ts`: uncaught errors + unhandled rejections to a 25-entry ring buffer, mirrored to `localStorage`, optionally POSTed to `VITE_ERROR_ENDPOINT`; version read from `package.json` by Vite and shown at the bottom of the main menu)
 
 **Done when:** you can send the link to a friend and they play a full run without asking anything.
+
+### Milestone 9.5 — Lakes & Water (1 week)
+Water bodies as part of the terrain, not an effect pasted on top: lakes are seeded, they carve real basins into the one height function, and every system (mesh, collider, vegetation, pickups, car) already samples that function, so they stay consistent for free.
+
+**Design**
+- **Where they go:** the existing dry river-valley trench (`TerrainGenerator.valley`, −55 m where `|valleyN| ≈ 0`) already makes long low corridors. Lakes sit in the widest, flattest parts of those valleys — never on trails, mountains or steep slopes — so the map gains water without losing drivable routes.
+- **Shape:** a seeded `LakeSpot { id, x, z, radius, level, depth, rim }`; radius 70–210 m, depth 4–14 m. The bed is carved as a smooth bowl, with a small raised shoreline lip at the rim so the water is always contained. Because the shoreline is where the noisy terrain crosses the flat water plane, the edge is irregular and natural rather than a perfect circle.
+- **One source of truth:** the carve lives inside `TerrainGenerator.sample()`. Chunk meshes, Rapier heightfields, camera, birds, vegetation, grass, houses, pickups and zombies then see the same lake bed automatically. No second collider system.
+- **No water collider:** the carved heightfield is what the wheels touch. A flat collider at `level` would let the truck drive on the surface. Deep water is handled by drag, not a wall.
+
+**Implementation order**
+1. **`world/LakePlacement.ts`** — pure, seeded, no Three.js. `LakeConfig` + `lakesInCell()` + `lakesNear()` using the same `hash01` family as houses and pickups. Candidates are rejected unless the centre is in a valley (`valley > 0.55`), off trails, below `maxMountain`, and the rim ring is fairly even (so the bowl holds water). Level sits `0.35 × depth` below the lower of the centre and rim heights.
+2. **`TerrainGenerator`** — split the current `sample()` body into `baseSample()` (pre-lake, used by placement so it never recurses) and `sample() = baseSample + carveLakes()`. Add a per-cell lake cache plus `lakesNear()`, `waterLevel(x,z)` and `isUnderwater(x,z)`. `carveLakes()` subtracts `depth × (1 − t²)` inside the bowl, fades it out by `t = 0.82…1`, and adds the rim. Deterministic: no `Math.random`/`Date` in this path, so the terrain worker and the main thread agree.
+3. **`world/Surface.ts` + `vehicle/Dust.ts`** — add `'water'` to `SurfaceType` (keeping `dominantSurface()` returning only ground types). `gen.surface()` returns `'water'` when `waterLevel > height`. `SurfaceProperties.water = { friction: 0.35, rolling: 0.55 }` makes the lake bed slow and slippery; dust gets a pale-blue splash colour. Run `npm run typecheck` early — the exhaustive `Record<SurfaceType, …>` will find every place that must be updated.
+4. **`world/Water.ts` + `world/WaterMaterial.ts`** — one shared `CircleGeometry(1, 48)` rotated flat, scaled per lake, placed at `level + 0.03`, transparent + `depthWrite: false`, with the day/night/fog-aware `MeshStandardMaterial` and a cheap two-wave normal ripple. One mesh per visible lake (not per chunk), streamed around the truck like `Houses` (refresh every ~60 m), one draw call each. On a floating-origin shift, move the group exactly like `Grass`/`Vegetation`.
+5. **Wire in `core/Game.ts`** — construct `Water` beside `Grass`, update it with the car's WORLD position, shift it in the origin-shift block, and expose a range based on the current view distance on quality changes. **Save compatibility:** on load, if the saved truck position is now underwater (height function changed), nudge it to the nearest dry point instead of dropping the player into a lake.
+6. **Keep things out of the water** — after their existing `look()`/`sample()` call, reject `gen.isUnderwater(x,z)` in `VegetationPlacement` (trees/rocks/logs), `Grass.buildTile`, `HousePlacement.buildable` and `PickupPlacement`. `findSpawn()` also rejects underwater points. Zombie spawns may wade, but should not spawn in deep water; they follow the carved bed like any other terrain.
+7. **Drivability polish** — Phase 1 is just the water surface and the existing wheel friction/rolling, which already gives a heavy, slippery lake bed. Phase 2 (optional): pass a `waterAt(x,z)` query to `VehiclePhysics`, and for a partly submerged chassis apply buoyancy + extra quadratic drag, so a deep lake eventually stops the truck and can be escaped by reversing. Add a splash/wade sound in `AudioManager` when the wheels enter water.
+8. **Tests & balance** — `LakePlacement.test.ts` (same seed → same lakes, lakes stay in valleys/off trails, level below the rim and above the bed); `World.test.ts` (centre is underwater, rim is dry, heightfield still matches `heightAt`, the 20 km drive still has bounded chunks/colliders); `Handling.test.ts` (water is slower than dirt, following the existing mud test); `Gameplay.test.ts` (no pickups or houses underwater). Visual check at noon and night, in rain, and at the lake edge in the truck.
+
+**Done when:** driving through the world you find lakes in the valleys, can drive into the shallows (slowed, splashing) and can see the water from a distance; the truck cannot drive on top of the water; trees, grass and pickups stop at the shoreline; and a 20 km drive still keeps chunks/colliders bounded and frame time within budget.
+
+**Risks / gotchas**
+- Placement must call `baseSample()`, never `sample()`, or it re-enters the carve.
+- The water disc edge must be hidden by the raised rim; tune `rim` and `levelDrop` together.
+- `SurfaceType` additions are compile-checked; don't forget `Dust` and any test fixtures that build a `Record<SurfaceType, …>`.
+- Carving changes `findSpawn()` and the real-terrain route in `Vehicle.test.ts`; keep lakes off trails and reject underwater spawns so those assertions stay stable.
+- Lake meshes must never be per-chunk — one disc per lake keeps them cheap and makes the floating-origin shift trivial.
 
 ### Milestone 10 — Multiplayer (last; 2–4 weeks)
 Co-op first (shared world, shared zombies), PvP later if wanted.
@@ -369,6 +397,7 @@ About 3 months to a released single-player game, then multiplayer.
 ---
 
 ## 7. Immediate Next Steps
-1. M0–M4 are done.
-2. Build M5 (game shell), starting with the game state machine and pause.
-3. Then M6 (fuel), so the game has a goal before zombies arrive.
+1. M0–M9 are done; single-player is feature-complete. Remaining: M8 vehicle select (waits for a second vehicle model) and the M9 real-laptop profile; gamepad support is deliberately skipped.
+2. **M9.5 — lakes & water** (plan above) is the next content block.
+3. Then **M10 — multiplayer**, only once lakes are in and stable.
+4. Invisible-tree collider bug is fixed: colliders for bare trees, logs and small rocks are now skipped in far-LOD chunks, matching what `Vegetation` actually draws (`physics/HeightfieldCollider.ts`).

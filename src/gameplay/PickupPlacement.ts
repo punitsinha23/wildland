@@ -49,6 +49,7 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
         const slope = gen.slope(x, z);
         if (slope > cfg.maxSlope) continue;
         const smp = gen.sample(x, z);
+        if (smp.height < gen.waterLevel(x, z)) continue; // not in a lake
         const score = smp.trail * cfg.trailPreference - slope / cfg.maxSlope;
         if (score > bestScore) {
             bestScore = score;

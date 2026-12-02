@@ -2,6 +2,7 @@ import { confirmButton, h, Layer } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
 import { controlsCard } from '@/ui/ControlsCard';
 import { fullscreenButton } from '@/ui/Screen';
+import { APP_VERSION } from '@/config/Version';
 import type { Bindings } from '@/input/InputManager';
 
 /**
@@ -56,6 +57,7 @@ export class MainMenu extends Layer {
                     h('button', { class: 'btn wide', onclick: onGuide }, icon('skull'), 'How to survive'),
                     h('button', { class: 'btn wide small', onclick: onCredits }, 'Credits'),
                     this.status,
+                    h('div', { class: 'menu-version' }, `v${APP_VERSION}`),
                 ),
             ),
         ), this.side, fullscreenButton('menu-fullscreen') ?? '');

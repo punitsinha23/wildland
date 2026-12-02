@@ -102,6 +102,7 @@ function buildable(gen: TerrainGenerator, x: number, z: number, cfg: typeof Hous
     for (const [dx, dz] of [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f]]) {
         const s = gen.sample(x + dx, z + dz);
         if (s.trail > 0.05 || s.valley > 0.5 || s.mountain > 0.1) return false; // not on the road, in a river or up a mountain
+        if (s.height < gen.waterLevel(x + dx, z + dz)) return false; // never in a lake
         if (gen.slope(x + dx, z + dz) > cfg.maxSlope) return false;
     }
     return true;
