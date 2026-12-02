@@ -27,6 +27,7 @@ export const Credits: Credit[] = [
     { what: 'Lake water', title: 'Water Stream', author: 'u_g4b6tnje0y', url: null, licence: 'Pixabay Content License' },
     { what: 'Splashes', title: 'Water Splash', author: 'Universfield', url: null, licence: 'Pixabay Content License' },
     { what: 'Night music', title: 'Palladium Thriller', author: 'leberch', url: null, licence: 'Pixabay Content License' },
+    { what: 'Night music', title: 'Thriller', author: 'nastelbom', url: null, licence: 'Pixabay Content License' },
     { what: 'Zombie groans', title: 'Zombie Sound 2', author: 'Dragon Studio', url: null, licence: 'Pixabay Content License' },
     { what: 'Zombie death', title: 'Monster Death Grunt', author: '666herohero', url: null, licence: 'Pixabay Content License' },
     { what: 'Walker voice', title: 'walker.mp3', author: null, url: null, licence: 'to confirm' },

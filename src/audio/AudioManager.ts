@@ -28,7 +28,9 @@ export interface AudioState {
 
 const ENGINE_URL = 'audio/engine.mp3';
 /** Background music: cheerful by day, a thriller track by night (crossfaded with the light). */
-const MUSIC = { day: 'audio/music/day.mp3', night: 'audio/music/night.mp3' };
+const MUSIC = { day: 'audio/music/day.mp3', night: 'audio/music/night.mp3', night2: 'audio/music/night2.mp3' };
+/** The night tracks take turns: when one ends the other carries on, so a long night isn't one loop. */
+type NightTrack = 'night' | 'night2';
 /** The day track is calm lo-fi: kept well under the nature sounds (night stays at full level). */
 const DAY_MUSIC_LEVEL = 0.5;
 /** Nature: birds by day, wind always (stronger at night and in rain). Long loops, streamed. */
@@ -87,7 +89,10 @@ export class AudioManager {
     private gameGate: GainNode;
     /** Music volume setting; both tracks go through it. */
     private musicGain: GainNode;
-    private tracks: Record<'day' | 'night', MusicTrack>;
+    private tracks: Record<'day' | NightTrack, MusicTrack>;
+    /** The night track playing now (or next, by day), and the current night music level. */
+    private nightPick: NightTrack = Math.random() < 0.5 ? 'night' : 'night2';
+    private nightLevel = 0;
     /** Nature sounds, at the Effects volume; they play behind the menus too (the world is visible there). */
     private ambienceGain: GainNode;
     private ambience: Record<'birds' | 'wind' | 'water', MusicTrack>;
@@ -166,7 +171,16 @@ export class AudioManager {
             return { el, gain, level, silentSince: 0 };
         };
         // Levels start unknown (-1) so the first setMusicDaylight() fades the right track in.
-        this.tracks = { day: track(MUSIC.day, -1, this.musicGain, 'auto'), night: track(MUSIC.night, -1, this.musicGain, 'metadata') };
+        this.tracks = {
+            day: track(MUSIC.day, -1, this.musicGain, 'auto'),
+            night: track(MUSIC.night, -1, this.musicGain, 'metadata'),
+            night2: track(MUSIC.night2, -1, this.musicGain, 'metadata'),
+        };
+        // Night tracks play to the end and hand over to the other one (no looping).
+        for (const k of ['night', 'night2'] as const) {
+            this.tracks[k].el.loop = false;
+            this.tracks[k].el.addEventListener('ended', () => this.nextNightTrack(k));
+        }
         this.ambienceGain = this.ctx.createGain();
         this.ambienceGain.connect(this.master);
         this.ambience = {
@@ -234,7 +248,7 @@ export class AudioManager {
             void this.ctx.resume();
             this.startMusic();
             // Keep listening until both the context and the music are really running.
-            if (this.ctx.state === 'running' && (!this.tracks.day.el.paused || !this.tracks.night.el.paused)) {
+            if (this.ctx.state === 'running' && (!this.tracks.day.el.paused || !this.tracks.night.el.paused || !this.tracks.night2.el.paused)) {
                 removeEventListener('keydown', unlock, true);
                 removeEventListener('pointerdown', unlock, true);
             }
@@ -838,12 +852,29 @@ export class AudioManager {
     setMusicDaylight(daylight: number): void {
         const day = smoothstep(daylight, 0.3, 0.65) * DAY_MUSIC_LEVEL;
         const night = 1 - smoothstep(daylight, 0.15, 0.5);
+        this.nightLevel = night;
         this.setTrack(this.tracks.day, day);
-        this.setTrack(this.tracks.night, night);
+        this.setTrack(this.tracks[this.nightPick], night);
+        this.setTrack(this.tracks[this.nightPick === 'night' ? 'night2' : 'night'], 0);
+    }
+
+    /** A night track finished: start the other one from the top at the same level (no gap, no fade). */
+    private nextNightTrack(ended: NightTrack): void {
+        if (ended !== this.nightPick) return;
+        this.nightPick = ended === 'night' ? 'night2' : 'night';
+        const next = this.tracks[this.nightPick];
+        const now = this.ctx.currentTime;
+        next.el.currentTime = 0;
+        next.level = this.nightLevel;
+        next.silentSince = 0;
+        next.gain.gain.cancelScheduledValues(now);
+        next.gain.gain.setValueAtTime(this.nightLevel, now);
+        if (this.nightLevel > 0.01) this.playTrack(next);
     }
 
     private setTrack(tr: MusicTrack, level: number): void {
         const now = this.ctx.currentTime;
+        if (level < 0.01) level = 0; // fade all the way out, not to a faint leftover
         if (Math.abs(level - tr.level) >= 0.01) {
             tr.level = level;
             // Slow time constant: a gentle fade even if the level jumps (e.g. time of day changed in debug).
@@ -868,7 +899,9 @@ export class AudioManager {
      * the wind is always there, softly, and picks up at night and in a storm.
      */
     setAmbience(daylight: number, rain: number, water = 0): void {
-        const birds = 0.55 * smoothstep(daylight, 0.4, 0.75) * (1 - 0.85 * rain);
+        // Birds are gone before the game's night begins (dusk at daylight 0.45) and only come back
+        // once it's properly day again (after dawn at 0.55): never a bird at night.
+        const birds = 0.55 * smoothstep(daylight, 0.6, 0.85) * (1 - 0.85 * rain);
         const wind = 0.22 + 0.12 * (1 - daylight) + 0.4 * rain;
         this.setTrack(this.ambience.birds, birds);
         this.setTrack(this.ambience.wind, wind);
