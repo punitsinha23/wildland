@@ -231,8 +231,14 @@ export class VehiclePhysics {
             const rolling = (cfg.tire.rollingResistance + surface.rolling) * load * dt;
             longImp -= THREE.MathUtils.clamp(vF * wheelMass, -rolling, rolling);
 
-            // Lateral grip, plus the sideways pull of the slope so the car doesn't creep across hills.
-            let latImp = parked ? 0 : -vS * wheelMass * cfg.tire.grip + GRAVITY * _tSide.y * wheelMass * dt;
+            // Cornering stability cap: excess lateral demand becomes a slide instead of a
+            // rollover. Keep the slope compensation separate so parked vehicles can still hold hills.
+            const lateralCap = cfg.tire.maxLateralAccel * wheelMass * dt;
+            const corneringImp = parked ? 0 : THREE.MathUtils.clamp(
+                -vS * wheelMass * cfg.tire.grip, -lateralCap, lateralCap,
+            );
+            const slopeSideImp = GRAVITY * _tSide.y * wheelMass * dt;
+            let latImp = corneringImp + slopeSideImp;
 
             // Friction circle: total tire force ≤ μ · load.
             let mu = cfg.tire.friction * surface.friction * this.gripScale;

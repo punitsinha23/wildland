@@ -2,7 +2,7 @@
 
 Turn the garage from an upgrades-only screen into the game's long-term goal: **buy new vehicles**, **buy shop-only weapons**, and **equip them for every run**. Coins already bank when you save or when a run ends (see `gameplay/Progression.ts`), so everything here is bought from the same bank.
 
-Status: **Phase 2 complete; Phase 3 next** (as of 2026-12-03; see the checklist in §8). Builds on M8 (Progression & Upgrades) in `Plan.md`.
+Status: **Phase 3 implementation underway** (as of 2026-12-03; see the checklist in §8). Vehicle/upgrade work is complete; the Armory shop, ownership, run saves, roof mounting, and weapon firing are now connected. Remaining Phase 3 work is visual asset review, per-weapon audio, and gameplay verification.
 
 > **Where the code differs from this plan so far:**
 > - `selectVehicle(def, fit)` (§4.1) is split in two in `config/Vehicles.ts`: `vehicleConfig(def, measured)` builds the config and `activateVehicle(cfg)` writes it into the live `VehicleConfig`.
@@ -25,8 +25,8 @@ Status: **Phase 2 complete; Phase 3 next** (as of 2026-12-03; see the checklist 
 | Question | Decision | Why |
 |---|---|---|
 | Upgrades per vehicle or shared? | **Shared** | They're % bonuses on top of each vehicle's own stats; buying a new car never wipes your progress. |
-| One weapon slot or two? | **One mounted slot.** The equipped weapon replaces the free rifle; unequip to go back to the rifle. | Simpler controls (F / Shoot stays the only fire button) and simpler balance. |
-| Tank? | **Yes, as the endgame vehicle (Phase 4),** with real limits: slow, thirsty, needs a long turret reload. | It's the "dream purchase", but it must not trivialise the horde. |
+| One weapon slot or two? | The garage weapon and standard rifle have separate ammo reserves; switch between them with Q or the touch button. The garage weapon fires from the side window. | Keeps the standard rifle available after the selected weapon runs out. |
+| Tank? | **Planned as the endgame vehicle (Phase 4), but not currently playable or present as an asset.** | Re-add its model when tank handling and turret gameplay are implemented. |
 | Buggy? | **Waits** until its wheels are separated (see §2). | Its wheels are merged into the body mesh, so they can't spin or steer. |
 | Hazmat zombie? | **Out of scope here;** separate task later. | Not a garage item. |
 
@@ -43,7 +43,7 @@ Status: **Phase 2 complete; Phase 3 next** (as of 2026-12-03; see the checklist 
 | `guns-low-poly.zip` → `source/Guns.fbx` (632 KB) + `GradientCG.png` | weapon pack | small | 14 models: `MG1–5`, `GL1`, `RPG`, `SNIPER1`, `MSR`, `BE1–5` | ✅ Separate models. `BE1–5` unknown: render them before deciding (§6.2). |
 | `zombie_hazmat.glb` (9 MB) | rigged zombie, 4 animations | ~15,500 | Mixamo skeleton | Not part of this plan. |
 
-**Where the files will live:** `public/models/vehicles/{rangerover.glb, ferrari.fbx, tank.gltf, buggy.glb}` and `public/models/weapons/guns.fbx`. The root downloads stay out of Git: the zips are already ignored, and `/*.glb` should be added to `.gitignore`.
+**Where the files will live:** `public/models/vehicles/{rangerover.glb, ferrari.fbx, buggy.glb}` and `public/models/weapons/guns.fbx`. The T-62 is a future Phase 4 vehicle; its unused model asset has been removed until implementation. The root downloads stay out of Git: the zips are already ignored, and `/*.glb` should be added to `.gitignore`.
 
 **Licences:** check each model page (Sketchfab etc.) and add the authors to `src/config/Credits.ts`, like the existing assets.
 
@@ -233,7 +233,7 @@ The tank's built-in weapon is the `rocket` shot type from the turret (blast 10 m
 Each phase ends playable and is committed and pushed on its own.
 
 ### Phase 1: Multiple vehicles under the hood
-- [x] Move the assets into `public/models/vehicles/` (`rangerover.glb`, `ferrari.fbx`, `tank.gltf`) and `public/models/weapons/` (`guns.fbx`); add `/*.glb` to `.gitignore`.
+- [x] Move the active vehicle assets into `public/models/vehicles/` (`rangerover.glb`, `ferrari.fbx`) and `public/models/weapons/` (`guns.fbx`); add `/*.glb` to `.gitignore`.
 - [x] `config/Vehicles.ts` with `STOCK`, `VehicleDef`, Drifter, Range Rover and Ferrari (plus `vehicleDef`, `vehicleConfig`, `activateVehicle`).
 - [x] `VehicleConfig.model.wheels` and a `VehicleConfig.layout` block (hit box, camera seats, dashboard, window, headlight) hold the per-vehicle values.
 - [x] Generic loader (FBX + GLB/glTF), `front` / `length`, drop parts.
@@ -256,10 +256,10 @@ Each phase ends playable and is committed and pushed on its own.
 
 ### Phase 3: Armory
 - [ ] Contact sheet of `Guns.fbx` → name the `BE*` and `MG*` models; extract them through the props pipeline.
-- [ ] `config/WeaponDefs.ts`; data-driven `Weapons.ts` (bullet / grenade / rocket, pierce, damage, per-weapon ammo).
-- [ ] Roof mount and swivel; per-weapon sounds and tracers.
-- [ ] Armory tab; `owned.weapons` / `equipped.weapon`; `SavedRun.weaponId`.
-- [ ] Rifle pickups refill the equipped weapon.
+- [x] `config/WeaponDefs.ts`; data-driven `Weapons.ts` (bullet / grenade / rocket, pierce, damage, per-weapon ammo).
+- [ ] Roof mount and swivel; per-weapon sounds and tracers. (Mount/swivel and bullet tracers are implemented; weapon-specific sounds remain.)
+- [x] Armory tab; persistent weapon ownership/equipment; `SavedRun.weaponId`.
+- [x] Rifle pickups refill the equipped weapon.
 - [ ] Tests: fire rate and range respected, pierce hits two, rockets detonate, ammo caps.
 - **Done when:** you buy the Light MG, see it on the roof, it swivels and sprays a horde, and the blue beams refill it.
 

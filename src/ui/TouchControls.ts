@@ -31,6 +31,7 @@ export class TouchControls {
     /** The button each finger (pointer id) is holding. */
     private fingers = new Map<number, Btn>();
     private fire: Btn;
+    private switchWeapon: Btn;
     private grenade: Btn;
     private fuelCount = h('span', { class: 'tc-count' });
     private repairCount = h('span', { class: 'tc-count' });
@@ -48,6 +49,7 @@ export class TouchControls {
         const left = this.button('left', 'steer', 'tc-left', chevron(180), 'Steer left');
         const right = this.button('right', 'steer', 'tc-right', chevron(0), 'Steer right');
         const camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
+        this.switchWeapon = this.button('switchWeapon', 'actions', 'tc-switch', icon('ammo'), 'Switch weapon');
         this.grenade = this.button('grenade', 'actions', 'tc-grenade', icon('grenade'), 'Throw grenade');
         this.fire = this.button('fire', 'actions', 'tc-fire', icon('ammo'), 'Shoot');
         this.refuelBtn = this.button('useFuel', 'items', 'tc-item tc-refuel', icon('fuel'), 'Refuel (pour a fuel can)');
@@ -58,11 +60,11 @@ export class TouchControls {
         this.el = h('div', { class: 'touch-controls' },
             this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
-            this.zone('tc-actions', camera.el, this.grenade.el, this.fire.el),
+            this.zone('tc-actions', camera.el, this.switchWeapon.el, this.grenade.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
         );
         this.el.hidden = true;
-        this.setWeapons(0, 0);
+        this.setWeapons(0, 0, null, 0);
         document.body.append(this.el);
     }
 
@@ -76,8 +78,9 @@ export class TouchControls {
     }
 
     /** Shoot / grenade only appear while there are rounds / grenades to use. */
-    setWeapons(ammo: number, grenades: number): void {
+    setWeapons(ammo: number, rifleAmmo: number, equippedAmmo: number | null, grenades: number): void {
         this.show(this.fire, ammo > 0);
+        this.show(this.switchWeapon, equippedAmmo !== null && rifleAmmo > 0 && equippedAmmo > 0);
         this.show(this.grenade, grenades > 0);
     }
 

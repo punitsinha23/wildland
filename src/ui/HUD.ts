@@ -33,6 +33,13 @@ export interface HudState {
     target: { bearing: number; distance: number; icon: IconName } | null;
     /** Weapons: shown once you have them. `ammo` null = no gun yet. */
     ammo: number | null;
+    rifleAmmo: number;
+    rifleName: string;
+    equippedAmmo: number | null;
+    equippedName: string | null;
+    equippedIcon: IconName | null;
+    activeWeapon: 'rifle' | 'equipped';
+    switchKey: string;
     grenades: number;
     fireKey: string;
     grenadeKey: string;
@@ -93,7 +100,10 @@ export class HUD {
     private marker = h('div', { class: 'marker' });
     private markerLabel = h('div', { class: 'marker-label' });
     private hurt = h('div', { class: 'hurt' });
-    private ammo = h('div', { class: 'weapon' });
+    private rifleAmmo = h('div', { class: 'weapon' });
+    private equippedAmmo = h('div', { class: 'weapon' });
+    private weaponSwitch = h('span', { class: 'weapon-switch' });
+    private ammoIndicators = h('div', { class: 'ammo-indicators' });
     private grenades = h('div', { class: 'weapon' });
     private reticle = h('div', { class: 'reticle' });
     private crosshair = h('div', { class: 'crosshair' });
@@ -121,6 +131,7 @@ export class HUD {
         this.refuelBar.hidden = true;
         this.tipEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.tipTimer = Math.min(this.tipTimer, 0.01); });
         this.buildCompass();
+        this.ammoIndicators.append(this.equippedAmmo, this.rifleAmmo, this.weaponSwitch);
 
         this.el = h('div', { class: 'hud' },
             this.hurt,
@@ -134,7 +145,8 @@ export class HUD {
             this.bannerEl,
             this.prompts,
             this.refuelBar,
-            h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter, h('div', { class: 'weapons' }, this.ammo, this.grenades)),
+            h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter,
+                h('div', { class: 'weapons' }, this.ammoIndicators, this.grenades)),
             this.reticle,
             this.crosshair,
             h('div', { class: 'speedo' },
@@ -216,10 +228,21 @@ export class HUD {
         this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}|${s.touch}`, () => this.items(this.fuelItems, 'fuel', s.fuelCans, s.fuelKey, s.touch));
         this.set('repairItems', `${s.repairKits}|${s.repairKey}|${s.touch}`, () => this.items(this.repairItems, 'repair', s.repairKits, s.repairKey, s.touch));
         this.set('coins', s.coins, (v) => { this.coinCount.textContent = String(v); });
-        this.set('ammo', `${s.ammo}|${s.fireKey}`, () => {
-            this.ammo.hidden = s.ammo === null;
-            this.ammo.classList.toggle('empty', s.ammo === 0);
-            this.ammo.replaceChildren(icon('ammo'), String(s.ammo ?? 0), h('kbd', {}, s.fireKey));
+        this.set('ammo', `${s.rifleAmmo}|${s.equippedAmmo}|${s.rifleName}|${s.equippedName}|${s.activeWeapon}|${s.switchKey}|${s.fireKey}|${s.touch}`, () => {
+            this.rifleAmmo.hidden = s.ammo === null;
+            this.rifleAmmo.classList.toggle('empty', s.rifleAmmo === 0);
+            this.rifleAmmo.classList.toggle('active', s.activeWeapon === 'rifle');
+            this.rifleAmmo.replaceChildren(icon('ammo'), h('span', { class: 'weapon-label' }, s.rifleName),
+                h('b', {}, String(s.rifleAmmo)), ...(s.activeWeapon === 'rifle' && !s.touch ? [h('kbd', {}, s.fireKey)] : []));
+            this.equippedAmmo.hidden = s.equippedAmmo === null;
+            this.equippedAmmo.classList.toggle('empty', s.equippedAmmo === 0);
+            this.equippedAmmo.classList.toggle('active', s.activeWeapon === 'equipped');
+            this.equippedAmmo.replaceChildren(
+                ...(s.equippedIcon && s.equippedName ? [icon(s.equippedIcon), h('span', { class: 'weapon-label' }, s.equippedName),
+                    h('b', {}, String(s.equippedAmmo ?? 0)), ...(s.activeWeapon === 'equipped' && !s.touch ? [h('kbd', {}, s.fireKey)] : [])] : []),
+            );
+            this.weaponSwitch.hidden = !s.equippedName || s.touch;
+            this.weaponSwitch.textContent = `Switch ${s.switchKey}`;
         });
         this.set('grenades', `${s.grenades}|${s.grenadeKey}`, () => {
             this.grenades.hidden = s.grenades <= 0;

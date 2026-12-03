@@ -3,15 +3,18 @@ import { icon } from '@/ui/Icons';
 import { Upgrades, type UpgradeId } from '@/config/UpgradeConfig';
 import { ownsVehicle, nextCost, upgradeLevel, type Progress } from '@/gameplay/Progression';
 import { Vehicles, type VehicleId } from '@/config/Vehicles';
-import { formatDistance, formatTime } from '@/gameplay/RunStats';
+import { Weapons, type WeaponId } from '@/config/WeaponDefs';
+import { vehiclePreview, weaponPreview } from '@/ui/GaragePreviews';
 
 export interface GarageActions {
     buyUpgrade: (id: UpgradeId) => void;
     buyVehicle: (id: VehicleId) => void;
     equipVehicle: (id: VehicleId) => void;
+    buyWeapon: (id: WeaponId) => void;
+    equipWeapon: (id: WeaponId) => void;
 }
 
-type Tab = 'vehicles' | 'upgrades';
+type Tab = 'vehicles' | 'armory' | 'upgrades';
 
 const FOOTER = 'Coins from every run go to the bank. Vehicles and upgrades last for good.';
 
@@ -25,7 +28,6 @@ export class Garage extends Layer {
     private tabBar = h('div', { class: 'tabs', role: 'tablist' });
     private tabs = {} as Record<Tab, HTMLButtonElement>;
     private pages = {} as Record<Tab, HTMLElement>;
-    private records = h('div', { class: 'garage-records' });
     private footerHint = h('span', { class: 'hint' }, FOOTER);
     private progress: Progress | null = null;
     private actions: GarageActions;
@@ -38,14 +40,14 @@ export class Garage extends Layer {
         super('garage dim');
         this.actions = actions;
         this.pages.vehicles = h('div');
+        this.pages.armory = h('div');
         this.pages.upgrades = h('div');
-        for (const [t, label] of [['vehicles', 'Vehicles'], ['upgrades', 'Upgrades']] as [Tab, string][]) {
+        for (const [t, label] of [['vehicles', 'Vehicles'], ['armory', 'Armory'], ['upgrades', 'Upgrades']] as [Tab, string][]) {
             this.tabs[t] = h('button', { class: 'tab', role: 'tab', onclick: () => this.select(t) }, label);
             this.tabBar.append(this.tabs[t]);
         }
         // Only the page scrolls: title, tabs and Back stay put (matters on short phone screens).
-        const pageScroll = h('div', { class: 'panel-scroll' }, this.pages.vehicles, this.pages.upgrades,
-            h('h3', { class: 'garage-sub' }, icon('trophy'), 'Personal bests'), this.records);
+        const pageScroll = h('div', { class: 'panel-scroll' }, this.pages.vehicles, this.pages.armory, this.pages.upgrades);
         this.el.append(h('div', { class: 'panel garage-panel' },
             h('div', { class: 'garage-head' },
                 h('h2', {}, 'Garage'),
@@ -93,17 +95,8 @@ export class Garage extends Layer {
         if (!p) return;
         this.bank.textContent = String(p.bank);
         this.renderVehicles(p);
+        this.renderArmory(p);
         this.renderUpgrades(p);
-        const b = p.best;
-        const rec = (value: string, label: string) => h('div', { class: 'stat' }, h('b', {}, value), h('span', {}, label));
-        this.records.replaceChildren(
-            rec(formatDistance(b.distance), 'Distance'),
-            rec(formatTime(b.time), 'Survived'),
-            rec(String(b.nights), 'Nights'),
-            rec(String(b.kills), 'Zombies'),
-            rec(String(b.coins), 'Most coins'),
-            rec(String(p.runs), 'Runs'),
-        );
     }
 
     private select(t: Tab): void {
@@ -153,6 +146,7 @@ export class Garage extends Layer {
                 class: `upgrade-card vehicle-card${equipped ? ' equipped' : ''}${owned ? '' : ' locked'}${affordable || owned ? '' : ' unaffordable'}`,
                 'data-vehicle': def.id,
             },
+                this.previewBox(def.name, vehiclePreview(def)),
                 h('div', { class: 'vehicle-name' }, def.name),
                 h('p', { class: 'upgrade-blurb' }, def.blurb),
                 h('div', { class: 'vehicle-stats' }, ...stats),
@@ -164,7 +158,7 @@ export class Garage extends Layer {
                 this.actions.equipVehicle(def.id);
             });
             return card;
-        })));
+        }), comingSoonCard('More vehicles are on the way.')));
     }
 
     private renderUpgrades(p: Progress): void {
@@ -186,6 +180,59 @@ export class Garage extends Layer {
                 h('p', { class: 'upgrade-blurb' }, u.blurb),
                 h('p', { class: 'upgrade-effect' }, `Each level: ${u.perLevel}`),
                 buy);
-        })));
+        }), comingSoonCard('More upgrades are on the way.')));
     }
+
+    private renderArmory(p: Progress): void {
+        const cards = Weapons.map((def) => {
+            const owned = p.ownedWeapons.includes(def.id);
+            const equipped = p.equippedWeapon === def.id;
+            const affordable = p.bank >= def.price;
+            const action = equipped
+                ? h('button', { class: 'btn small vehicle-buy equipped', disabled: true }, 'Equipped')
+                : owned
+                    ? h('button', { class: 'btn small vehicle-buy', onclick: () => this.actions.equipWeapon(def.id) }, 'Equip')
+                    : h('button', { class: 'btn small vehicle-buy', disabled: !affordable,
+                        'aria-label': `Buy ${def.name} for ${def.price} coins`, onclick: () => this.actions.buyWeapon(def.id) },
+                        h('span', { class: 'buy-word' }, 'Buy'), h('span', { class: 'cost' }, icon('coin'), String(def.price)));
+            const bars = (['rate', 'range', 'power', 'ammo'] as const).map((key) => {
+                const pips = [1, 2, 3, 4, 5].map((i) => h('span', { class: i <= def.stats[key] ? 'on' : '' }));
+                return h('div', { class: 'vehicle-stat' },
+                    h('span', { class: 'stat-name' }, key),
+                    h('div', { class: 'vehicle-bar', 'aria-label': `${key} ${def.stats[key]} of 5` }, ...pips));
+            });
+            return h('div', { class: `upgrade-card vehicle-card${equipped ? ' equipped' : ''}${owned ? '' : ' locked'}` },
+                this.previewBox(def.name, weaponPreview(def)),
+                h('div', { class: 'vehicle-name weapon-name' }, icon(def.icon), def.name),
+                h('p', { class: 'upgrade-blurb' }, def.blurb),
+                h('div', { class: 'vehicle-stats' }, ...bars),
+                h('p', { class: 'upgrade-effect' }, `${def.fireRate}/s · ${def.range} m · ${def.ammo.start} rounds`), action);
+        });
+        this.pages.armory.replaceChildren(h('div', { class: 'vehicle-cards weapon-cards' }, ...cards, comingSoonCard('More weapons are on the way.')));
+    }
+
+    private previewBox(label: string, load: Promise<string | null>): HTMLElement {
+        const img = h('img', { class: 'garage-preview-image', alt: `${label} model preview`, hidden: true });
+        const box = h('div', { class: 'garage-preview loading' }, img, h('span', {}, 'Loading preview…'));
+        void load.then((src) => {
+            if (!src) {
+                box.classList.remove('loading');
+                box.classList.add('preview-failed');
+                box.lastElementChild!.textContent = 'Preview unavailable';
+                return;
+            }
+            img.src = src;
+            img.hidden = false;
+            box.classList.remove('loading');
+            box.lastElementChild?.remove();
+        });
+        return box;
+    }
+}
+
+function comingSoonCard(message: string): HTMLElement {
+    return h('div', { class: 'upgrade-card coming-soon-card', 'aria-label': `Coming soon. ${message}` },
+        h('span', { class: 'coming-soon-mark', 'aria-hidden': 'true' }, '✦'),
+        h('div', { class: 'upgrade-name' }, 'Coming Soon'),
+        h('p', { class: 'upgrade-blurb' }, message));
 }

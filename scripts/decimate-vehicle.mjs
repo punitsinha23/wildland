@@ -114,7 +114,7 @@ THREE.TextureLoader.prototype.load = function (_url, onLoad) {
 const gltf = await new Promise((res, rej) => new GLTFLoader().parse(arrayBuf, '', res, rej));
 gltf.scene.updateMatrixWorld(true);
 
-const DROP = /^(Ground|Rock\d*)$/i;
+const DROP = process.argv[5] ? new RegExp(process.argv[5], 'i') : /^(Ground|Rock\d*)$/i;
 const countTris = (g) => (g.index ? g.index.count / 3 : g.attributes.position.count / 3);
 
 // Measure original triangles.

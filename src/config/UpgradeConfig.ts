@@ -27,7 +27,7 @@ export interface UpgradeDef {
     effects: UpgradeEffect[];
 }
 
-export type UpgradeId = 'tank' | 'armour' | 'ram' | 'engine' | 'tyres';
+export type UpgradeId = 'tank' | 'armour' | 'ram' | 'engine' | 'tyres' | 'impact';
 
 /** Rough economy: a decent run earns 100–250 coins, so the first levels come quickly. */
 const COSTS = [60, 130, 230, 370, 560];
@@ -49,13 +49,20 @@ export const Upgrades: UpgradeDef[] = [
     },
     {
         id: 'ram', name: 'Ram bumper', icon: 'ram',
-        blurb: 'Kill zombies at lower speed, and each one costs less.',
+        blurb: 'Kill zombies at lower speed, and take less damage per hit.',
         perLevel: '−10% kill speed, −15% damage per kill',
         costs: COSTS,
         effects: [
             { path: 'zombies.killSpeed', mul: -0.1 },
             { path: 'zombies.killDamage', mul: -0.15 },
         ],
+    },
+    {
+        id: 'impact', name: 'Impact guards', icon: 'ram',
+        blurb: 'Reinforce the front end to take less damage when you hit zombies.',
+        perLevel: '−10% zombie impact damage',
+        costs: COSTS,
+        effects: [{ path: 'vehicle.durability.ramDamageTaken', mul: -0.1 }],
     },
     {
         id: 'engine', name: 'Engine', icon: 'boost',

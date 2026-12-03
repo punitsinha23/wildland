@@ -53,7 +53,7 @@ function boot() {
             return undefined;
         }),
     ]).then(([, vehicleModel, , vegetationAssets, zombieAssets, props]) => ({
-        vehicleModel, vehicleId: def.id, vegetationAssets, zombieAssets, props,
+        vehicleModel, vehicleId: def.id, weaponId: loadProgress().equippedWeapon, vegetationAssets, zombieAssets, props,
     }));
 
     const app = new App(assets, audio);

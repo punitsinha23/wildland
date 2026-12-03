@@ -3,9 +3,10 @@ import { Garage } from '@/ui/Garage';
 import { saves } from '@/core/SaveService';
 import { clearSavedRun, describeRun, loadSavedRun, SAVED_RUN_KEY, saveRunAndBank, type SavedRun } from '@/gameplay/SaveGame';
 import {
-    applyUpgrades, equipVehicleAndSave, finalizeAndSaveRun, loadProgress, newRunId, PROGRESS_KEY,
-    purchaseUpgrade, purchaseVehicle, type BestKey, type Progress,
+    applyUpgrades, equipVehicleAndSave, equipWeaponAndSave, finalizeAndSaveRun, loadProgress, newRunId, PROGRESS_KEY,
+    purchaseUpgrade, purchaseVehicle, purchaseWeapon, type BestKey, type Progress,
 } from '@/gameplay/Progression';
+import { weaponDef, type WeaponId } from '@/config/WeaponDefs';
 import { vehicleDef, type VehicleId } from '@/config/Vehicles';
 import type { UpgradeId } from '@/config/UpgradeConfig';
 import type * as THREE from 'three';
@@ -22,7 +23,7 @@ import { LoadingScreen } from '@/ui/LoadingScreen';
 import { PauseMenu } from '@/ui/PauseMenu';
 import { SettingsMenu } from '@/ui/SettingsMenu';
 import { GameOverScreen } from '@/ui/GameOver';
-import { CreditsScreen } from '@/ui/CreditsScreen';
+import { BestScreen } from '@/ui/BestScreen';
 import { GuideScreen } from '@/ui/GuideScreen';
 import { keyLabel } from '@/input/InputManager';
 
@@ -32,6 +33,7 @@ export interface Assets {
     vegetationAssets?: VegetationAsset[];
     zombieAssets?: Partial<Record<ZombieType, ZombieAsset>>;
     props?: Props;
+    weaponId?: WeaponId;
 }
 
 /** Longest we wait for terrain before letting the player in anyway (slow machines). */
@@ -67,7 +69,7 @@ export class App {
     private pauseMenu: PauseMenu;
     private settingsMenu: SettingsMenu;
     private gameOver: GameOverScreen;
-    private credits = new CreditsScreen();
+    private bestScreen = new BestScreen();
     private guide = new GuideScreen();
     /** Coins, upgrades and personal bests kept between runs (M8). */
     private progress: Progress = loadProgress();
@@ -96,9 +98,11 @@ export class App {
             buyUpgrade: (id) => this.buy(id),
             buyVehicle: (id) => this.buyNewVehicle(id),
             equipVehicle: (id) => this.equip(id),
+            buyWeapon: (id) => this.buyNewWeapon(id),
+            equipWeapon: (id) => this.equipWeapon(id),
         });
         this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.continueRun(), () => this.openGarage(),
-            () => this.openSettings(), () => this.credits.open(() => {}), () => this.guide.open(this.input.bindings, false, () => {}));
+            () => this.openSettings(), () => this.bestScreen.open(this.progress, () => {}), () => this.guide.open(this.input.bindings, false, () => {}));
         this.mainMenu.setBank(this.progress.bank);
         this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
         this.mainMenu.setSaved(this.saved && describeRun(this.saved));
@@ -301,6 +305,8 @@ export class App {
         await this.showVehicle(s.vehicleId).catch((err) => {
             console.warn('Could not load the saved vehicle; continuing in the current one:', err);
         });
+        const savedWeapon = s.weaponId ?? 'rifle';
+        await this.showWeapon(this.progress.ownedWeapons.includes(savedWeapon) ? savedWeapon : this.progress.equippedWeapon);
         if (isPortraitPhone() || !this.saved || !this.game) return;
         applyUpgrades(this.progress.upgrades);
         this.runId = s.runId;
@@ -398,7 +404,7 @@ export class App {
     private onPauseKey(): void {
         if (this.settingsMenu.visible) { this.settingsMenu.close(); return; }
         if (this.garage.visible) { this.garage.close(); return; }
-        if (this.credits.visible) { this.credits.close(); return; }
+        if (this.bestScreen.visible) { this.bestScreen.close(); return; }
         if (this.guide.visible) { this.guide.hide(); return; } // Esc: back without starting
         const state = this.game?.state;
         if (state === 'playing') this.pause();
@@ -514,6 +520,28 @@ export class App {
             this.garage.setLoading(id, false);
             this.garage.render(this.progress);
         }
+    }
+
+    private buyNewWeapon(id: WeaponId): void {
+        const res = purchaseWeapon(id, weaponDef(id).price);
+        this.progress = res.progress;
+        this.mainMenu.setBank(this.progress.bank);
+        if (!res.ok) { this.garage.setError('Could not save purchase — browser storage is blocked or full.'); this.garage.render(this.progress); return; }
+        this.garage.render(this.progress);
+        if (res.bought) { this.audio?.coin(); void this.showWeapon(id); }
+    }
+
+    private equipWeapon(id: WeaponId): void {
+        const res = equipWeaponAndSave(id);
+        this.progress = res.progress;
+        this.mainMenu.setBank(this.progress.bank);
+        if (!res.ok) { this.garage.setError('Could not save the weapon choice — browser storage is blocked or full.'); this.garage.render(this.progress); return; }
+        this.garage.render(this.progress);
+        if (res.equipped) void this.showWeapon(id);
+    }
+
+    private async showWeapon(id: WeaponId): Promise<void> {
+        this.game?.setWeapon(id);
     }
 
     /**

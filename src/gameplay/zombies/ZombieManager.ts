@@ -243,6 +243,20 @@ export class ZombieManager {
         return best;
     }
 
+    /** Targets along a fired bullet's line, nearest first, for piercing shop weapons. */
+    findTargets(x: number, z: number, dirX: number, dirZ: number, range: number, max = 1): number[] {
+        const len = Math.hypot(dirX, dirZ) || 1, fx = dirX / len, fz = dirZ / len;
+        const hits: { id: number; along: number }[] = [];
+        this.pool.forEach((o, i) => {
+            if (!o.alive || o.state === 'dying') return;
+            const dx = o.x - x, dz = o.z - z, along = dx * fx + dz * fz;
+            const across = Math.abs(dx * fz - dz * fx);
+            if (along > 0 && along <= range && across <= 1.1) hits.push({ id: i, along });
+        });
+        hits.sort((a, b) => a.along - b.along);
+        return hits.slice(0, max).map((h) => h.id);
+    }
+
     /** Where a zombie is (RENDER space, chest height), or null if it's gone. */
     targetPoint(handle: number, out: THREE.Vector3): THREE.Vector3 | null {
         const o = this.pool[handle];
@@ -559,7 +573,7 @@ export class ZombieManager {
                 const side = (this.rng() - 0.5) * 4, fwd = c.throwForward;
                 this.kill(z, ctx, ctx.carVX * fwd + Math.cos(ctx.carYaw) * side, ctx.carVZ * fwd - Math.sin(ctx.carYaw) * side,
                     c.throwUp + closing * c.throwUpPerSpeed, report);
-                report.damage += c.killDamage;
+                report.damage += c.killDamage * VehicleConfig.durability.ramDamageTaken;
                 report.slowdown += c.killSlowdown;
                 return;
             }

@@ -33,6 +33,8 @@ export const VehicleConfig = {
         window: { side: 1.02, height: 1.05, forward: 0.35 },
         /** Headlight position (front bumper). */
         headlight: { y: 0.35, z: 2.04 },
+        /** Roof pivot for shop weapons. */
+        roofMount: { y: 1.25, z: -0.15 },
     },
 
     mass: 2600,                              // kg — heavy: carries momentum, ploughs through bodies
@@ -93,6 +95,7 @@ export const VehicleConfig = {
     tire: {
         grip: 0.72,              // fraction of contact side-velocity removed per step (0..1)
         friction: 0.98,          // μ on dirt: max tire force = μ · load (tan 45° = 1 → slides at 45°+)
+        maxLateralAccel: 5.8,    // m/s² cornering cap; excess demand slides instead of tipping the vehicle
         handbrakeRearFriction: 0.35, // multiplier on rear μ while handbrake held and moving
         rollingResistance: 0.012, // coefficient × tire load, on top of the surface's own
         forceLift: 0.11,         // m above contact point where tire forces act (>0 = less body roll, harder to flip)
@@ -149,6 +152,8 @@ export const VehicleConfig = {
         maxDamagePerHit: 0.08,
         /** Share of all damage (crashes, claws, blasts, kills) that gets through; the Armour upgrade lowers it. */
         damageTaken: 1,
+        /** Run-over damage multiplier: paid vehicles use tougher bodywork than the starter Drifter. */
+        ramDamageTaken: 1.2,
     },
 };
 

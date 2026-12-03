@@ -1,0 +1,172 @@
+{
+ "lmg": {
+  "triangles": 2806,
+  "length": 1.15,
+  "size": [
+   0.507,
+   0.072,
+   1.15
+  ],
+  "muzzle": [
+   -0.094,
+   0.036,
+   0.543
+  ],
+  "position": {
+   "offset": 0,
+   "length": 10278,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 41112,
+   "length": 10278,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 82224,
+   "length": 6852,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 109632,
+   "length": 8418,
+   "type": "Uint16Array"
+  }
+ },
+ "hmg": {
+  "triangles": 6124,
+  "length": 1.3,
+  "size": [
+   0.451,
+   0.181,
+   1.3
+  ],
+  "muzzle": [
+   -0.104,
+   0.091,
+   0.613
+  ],
+  "position": {
+   "offset": 126468,
+   "length": 20892,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 210036,
+   "length": 20892,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 293604,
+   "length": 13928,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 349316,
+   "length": 18372,
+   "type": "Uint16Array"
+  }
+ },
+ "sniper": {
+  "triangles": 3149,
+  "length": 1.45,
+  "size": [
+   0.397,
+   0.09,
+   1.45
+  ],
+  "muzzle": [
+   -0.066,
+   0.045,
+   0.705
+  ],
+  "position": {
+   "offset": 386060,
+   "length": 10299,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 427256,
+   "length": 10299,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 468452,
+   "length": 6866,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 495916,
+   "length": 9447,
+   "type": "Uint16Array"
+  }
+ },
+ "launcher": {
+  "triangles": 1873,
+  "length": 1.05,
+  "size": [
+   0.402,
+   0.289,
+   1.05
+  ],
+  "muzzle": [
+   -0.075,
+   0.145,
+   0.525
+  ],
+  "position": {
+   "offset": 514812,
+   "length": 6372,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 540300,
+   "length": 6372,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 565788,
+   "length": 4248,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 582780,
+   "length": 5619,
+   "type": "Uint16Array"
+  }
+ },
+ "rpg": {
+  "triangles": 1550,
+  "length": 1.55,
+  "size": [
+   0.301,
+   0.151,
+   1.55
+  ],
+  "muzzle": [
+   -0.034,
+   0.075,
+   0.75
+  ],
+  "position": {
+   "offset": 594020,
+   "length": 4914,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 613676,
+   "length": 4914,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 633332,
+   "length": 3276,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 646436,
+   "length": 4650,
+   "type": "Uint16Array"
+  }
+ }
+}

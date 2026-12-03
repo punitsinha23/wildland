@@ -22,6 +22,27 @@ const PATHS = {
     // Three rifle rounds (ammo).
     ammo: `<path d="M4 9.5c0-3.4 1.4-5.6 2.5-7 1.1 1.4 2.5 3.6 2.5 7V21H4zM9.75 9.5c0-3.4 1.4-5.6 2.25-7 .85 1.4 2.25 3.6 2.25 7V21h-4.5zM15 9.5c0-3.4 1.4-5.6 2.5-7 1.1 1.4 2.5 3.6 2.5 7V21h-5z" fill="currentColor"/>
            <path d="M4 12h5M9.75 12h4.5M15 12h5" stroke="${SHADE}" stroke-width="1.6"/>`,
+    // Machine gun: receiver, barrel, stock and a box magazine.
+    lmg: `<rect x="4" y="9.2" width="16" height="4.6" rx="1.5" fill="currentColor"/>
+          <path d="M19.5 10.2H23v2.4h-3.5z" fill="currentColor"/>
+          <path d="m4 9.6-3 .9v3l3 .9z" fill="currentColor"/>
+          <rect x="8.1" y="13.4" width="4.6" height="4.2" rx="0.7" fill="currentColor"/>
+          <rect x="11.1" y="6.4" width="5.2" height="1.8" rx="0.5" fill="currentColor"/>
+          <path d="M7 11.5h10M14 12.6h6" stroke="${SHADE}" stroke-width="1.1"/>`,
+    // Sniper: long barrel, scope and bipod.
+    sniper: `<path d="M2 10.6h20v1.9H2z" fill="currentColor"/>
+             <path d="M1.2 8.4h4.2v4.4H1.2z" fill="currentColor"/>
+             <path d="M7.8 7.1h5.8v2.7H7.8zM9.4 4.9h2.6v2.2H9.4z" fill="currentColor"/>
+             <path d="M9.4 12.7h2.5v3.8H9.4z" fill="currentColor"/>
+             <path d="M4.2 12.7l-2.2 4.2M6.2 12.7l2.2 4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+             <path d="M15.8 11h3.6" stroke="${SHADE}" stroke-width="1.3"/>`,
+    // Rocket launcher: tube, cone warhead and a sight.
+    rocket: `<rect x="3" y="10.1" width="14.4" height="3.8" rx="1.7" fill="currentColor"/>
+             <path d="M17.4 8.4L22.6 12l-5.2 3.6z" fill="currentColor"/>
+             <path d="M3 10.1L.8 8.6v7L3 14z" fill="currentColor"/>
+             <rect x="9.1" y="6.6" width="4.8" height="1.9" rx="0.6" fill="currentColor"/>
+             <rect x="12.6" y="13.7" width="2.2" height="4.1" rx="0.7" fill="currentColor"/>
+             <path d="M5 12h9" stroke="${SHADE}" stroke-width="1.2"/>`,
     // Hand grenade.
     grenade: `<ellipse cx="11" cy="14.5" rx="6.6" ry="7.2" fill="currentColor"/>
               <rect x="8.3" y="4.6" width="5.4" height="3.4" rx="0.9" fill="currentColor"/>

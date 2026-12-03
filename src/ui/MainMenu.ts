@@ -26,7 +26,7 @@ export class MainMenu extends Layer {
     private onPlay: (seed: string) => void;
 
     constructor(initialSeed: string, onPlay: (seed: string) => void, onContinue: () => void, onGarage: () => void,
-        onSettings: () => void, onCredits: () => void, onGuide: () => void) {
+        onSettings: () => void, onBest: () => void, onGuide: () => void) {
         super('main-menu');
         this.onPlay = onPlay;
         this.seed = h('input', { type: 'text', value: initialSeed, maxlength: 32, spellcheck: false, 'aria-label': 'World seed' });
@@ -58,8 +58,9 @@ export class MainMenu extends Layer {
                         h('span', { class: 'bank-chip', title: 'Coins in the bank' }, icon('coin'), this.bankAmount)),
                     h('button', { class: 'btn wide', onclick: onSettings }, icon('gear'), 'Settings'),
                     h('button', { class: 'btn wide', onclick: onGuide }, icon('skull'), 'How to survive'),
-                    h('button', { class: 'btn wide small', onclick: onCredits }, 'Credits'),
+                    h('button', { class: 'btn wide small', onclick: onBest }, icon('trophy'), 'Your Best'),
                     this.status,
+                    h('div', { class: 'development-notice' }, 'In development — bugs may occur.'),
                     h('div', { class: 'menu-version' }, `v${APP_VERSION}`),
                 ),
             ),

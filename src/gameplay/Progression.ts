@@ -2,6 +2,7 @@ import { Upgrades, type UpgradeDef, type UpgradeId } from '@/config/UpgradeConfi
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
+import { isWeaponId, WEAPON_IDS, type WeaponId } from '@/config/WeaponIds';
 import { saves, type SaveService } from '@/core/SaveService';
 import type { RunStats } from '@/gameplay/RunStats';
 
@@ -39,13 +40,17 @@ export interface Progress {
     owned: VehicleId[];
     /** The vehicle the next run starts in. */
     equipped: VehicleId;
+    /** Shop weapons bought permanently; the starter rifle is always owned. */
+    ownedWeapons: WeaponId[];
+    /** Weapon selected for the next run. */
+    equippedWeapon: WeaponId;
 }
 
 export const PROGRESS_KEY = 'progress.v1';
 const MAX_RUN_HISTORY = 24;
 const UPGRADE_MAX = new Map<UpgradeId, number>(Upgrades.map((u) => [u.id, u.costs.length]));
 const STARTER_VEHICLE: VehicleId = VEHICLE_IDS[0];
-
+const STARTER_WEAPON: WeaponId = WEAPON_IDS[0];
 export function newProgress(): Progress {
     return {
         bank: 0,
@@ -56,6 +61,8 @@ export function newProgress(): Progress {
         finalized: [],
         owned: [STARTER_VEHICLE],
         equipped: STARTER_VEHICLE,
+        ownedWeapons: [STARTER_WEAPON],
+        equippedWeapon: STARTER_WEAPON,
     };
 }
 
@@ -78,10 +85,22 @@ export function sanitizeProgress(raw: unknown): Progress {
     const p = newProgress();
     if (!isRecord(raw)) return p;
 
+    // A prior development build forced the full roster and every upgrade into every save.
+    // Relock that specific all-unlocked playtest state while preserving coins and run records.
+    const rawOwned = raw.owned;
+    const rawOwnedWeapons = raw.ownedWeapons;
+    const rawUpgrades = raw.upgrades;
+    const playtestUnlockSave = Array.isArray(rawOwned) && Array.isArray(rawOwnedWeapons) && isRecord(rawUpgrades)
+        && VEHICLE_IDS.every((id) => rawOwned.includes(id))
+        && WEAPON_IDS.every((id) => rawOwnedWeapons.includes(id))
+        && Upgrades.every((u) => u.id === 'impact'
+            ? rawUpgrades[u.id] === undefined || nonNegInt(rawUpgrades[u.id]) >= u.costs.length
+            : nonNegInt(rawUpgrades[u.id]) >= u.costs.length);
+
     p.bank = nonNegInt(raw.bank);
     p.runs = nonNegInt(raw.runs);
 
-    if (isRecord(raw.upgrades)) {
+    if (isRecord(raw.upgrades) && !playtestUnlockSave) {
         for (const [k, v] of Object.entries(raw.upgrades)) {
             const max = UPGRADE_MAX.get(k as UpgradeId);
             if (max === undefined) continue;
@@ -120,13 +139,18 @@ export function sanitizeProgress(raw: unknown): Progress {
     }
 
     // Vehicles: old progress files have neither field, so they get the starter car.
-    if (Array.isArray(raw.owned)) {
+    if (Array.isArray(raw.owned) && !playtestUnlockSave) {
         for (const item of raw.owned) {
             if (isVehicleId(item) && !p.owned.includes(item)) p.owned.push(item);
         }
     }
-    if (isVehicleId(raw.equipped) && p.owned.includes(raw.equipped)) p.equipped = raw.equipped;
+    if (!playtestUnlockSave && isVehicleId(raw.equipped) && p.owned.includes(raw.equipped)) p.equipped = raw.equipped;
     else p.equipped = STARTER_VEHICLE;
+
+    if (Array.isArray(raw.ownedWeapons) && !playtestUnlockSave) {
+        for (const item of raw.ownedWeapons) if (isWeaponId(item) && !p.ownedWeapons.includes(item)) p.ownedWeapons.push(item);
+    }
+    if (!playtestUnlockSave && isWeaponId(raw.equippedWeapon) && p.ownedWeapons.includes(raw.equippedWeapon)) p.equippedWeapon = raw.equippedWeapon;
 
     return p;
 }
@@ -187,6 +211,24 @@ export function buyVehicle(p: Progress, id: VehicleId, price: number): boolean {
 export function equipVehicle(p: Progress, id: VehicleId): boolean {
     if (!ownsVehicle(p, id)) return false;
     p.equipped = id;
+    return true;
+}
+
+export function ownsWeapon(p: Progress, id: WeaponId): boolean { return p.ownedWeapons.includes(id); }
+
+export function buyWeapon(p: Progress, id: WeaponId, price: number): boolean {
+    if (ownsWeapon(p, id)) return false;
+    const cost = nonNegInt(price);
+    if (nonNegInt(p.bank) < cost) return false;
+    p.bank -= cost;
+    p.ownedWeapons.push(id);
+    p.equippedWeapon = id;
+    return true;
+}
+
+export function equipWeapon(p: Progress, id: WeaponId): boolean {
+    if (!ownsWeapon(p, id)) return false;
+    p.equippedWeapon = id;
     return true;
 }
 
@@ -279,6 +321,20 @@ export function purchaseVehicle(id: VehicleId, price: number, store: SaveService
 export function equipVehicleAndSave(id: VehicleId, store: SaveService = saves): { ok: boolean; equipped: boolean; progress: Progress } {
     const latest = loadProgress(store);
     if (!equipVehicle(latest, id)) return { ok: true, equipped: false, progress: latest };
+    const ok = saveProgress(latest, store);
+    return { ok, equipped: ok, progress: ok ? latest : loadProgress(store) };
+}
+
+export function purchaseWeapon(id: WeaponId, price: number, store: SaveService = saves): { ok: boolean; bought: boolean; progress: Progress } {
+    const latest = loadProgress(store);
+    if (!buyWeapon(latest, id, price)) return { ok: true, bought: false, progress: latest };
+    const ok = saveProgress(latest, store);
+    return { ok, bought: ok, progress: ok ? latest : loadProgress(store) };
+}
+
+export function equipWeaponAndSave(id: WeaponId, store: SaveService = saves): { ok: boolean; equipped: boolean; progress: Progress } {
+    const latest = loadProgress(store);
+    if (!equipWeapon(latest, id)) return { ok: true, equipped: false, progress: latest };
     const ok = saveProgress(latest, store);
     return { ok, equipped: ok, progress: ok ? latest : loadProgress(store) };
 }

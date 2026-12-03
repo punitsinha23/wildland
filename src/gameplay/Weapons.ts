@@ -1,36 +1,41 @@
 import * as THREE from 'three';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
+import { weaponDef, type WeaponDef, type WeaponId } from '@/config/WeaponDefs';
 import { propMaterial } from '@/gameplay/Props';
 
 const TRACERS = 12;
-
-interface Grenade {
+interface Projectile {
+    kind: 'grenade' | 'rocket';
     mesh: THREE.Mesh;
     from: THREE.Vector3;
     to: THREE.Vector3;
-    /** Seconds since thrown; it flies for `flight` s, then lies there until `fuse` runs out. */
+    /** Seconds since fired; it flies for `flight` s, then waits until `fuse` for a grenade. */
     t: number;
     flight: number;
     fuse: number;
+    /** Blast radius when it goes off (m). */
+    radius: number;
 }
 
+/** Where a projectile went off this frame. */
+export interface WeaponBoom { x: number; y: number; z: number; radius: number; kind: 'grenade' | 'rocket' }
+
 /**
- * The truck's weapons:
- * - a rifle, fired from the front side window facing the target (no gun model on show:
- *   just the muzzle flash at the window and a tracer). Which zombie is hit is decided by
- *   the caller (Game asks ZombieManager), so this class only does ammo, timing and visuals.
- * - grenades: lobbed in an arc to a point, then go off after a short fuse. Game turns the
- *   explosion into kills (they never hurt the truck).
- * Positions are RENDER space.
+ * The standard rifle and the garage selected weapon share the same side-window firing point.
+ * The selected weapon spends its own reserve first, then the rifle becomes active. Which zombie
+ * is hit is decided by the caller (Game asks ZombieManager); this class handles ammo, timing,
+ * projectile visuals and muzzle placement. Positions are RENDER space.
  */
 export class Weapons {
     hasGun = false;
-    ammo = 0;
     grenades = 0;
-    private cfg = GameplayConfig.weapons;
+    private def: WeaponDef = weaponDef('rifle');
+    private activeDef: WeaponDef = weaponDef('rifle');
+    private rifleAmmo = 0;
+    private equippedAmmo = 0;
     private cooldown = 0;
-    /** Where shots leave the truck: the front side window on the target's side (truck space). */
+    /** All weapons fire from a side window; shop weapons are ammo upgrades, not roof mounts. */
     private muzzle = new THREE.Object3D();
     private flash: THREE.Sprite;
     private flashTime = 0;
@@ -39,14 +44,16 @@ export class Weapons {
     private tracerLife = new Float32Array(TRACERS);
     private nextTracer = 0;
     private tracers: THREE.LineSegments;
-    private flying: Grenade[] = [];
+    private flying: Projectile[] = [];
     private grenadeGeo: THREE.BufferGeometry;
+    private rocketGeo: THREE.BufferGeometry;
     private scene: THREE.Scene;
+    private truck: THREE.Object3D | null = null;
 
-    /** `truck`: the vehicle's root (shots leave from its windows). */
-    constructor(scene: THREE.Scene, truck: THREE.Object3D, grenade: { geometry: THREE.BufferGeometry } | undefined) {
+    /** `truck`: the vehicle's root (shots leave from its side window). */
+    constructor(scene: THREE.Scene, truck: THREE.Object3D, grenade: { geometry: THREE.BufferGeometry } | undefined,
+        def: WeaponDef = weaponDef('rifle')) {
         this.scene = scene;
-        this.setTruck(truck);
         this.flash = new THREE.Sprite(new THREE.SpriteMaterial({
             color: 0xffd080, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
         }));
@@ -62,38 +69,100 @@ export class Weapons {
         scene.add(this.tracers);
         // Thrown grenades are shown larger than life so you can follow them.
         this.grenadeGeo = grenade ? grenade.geometry.clone().scale(2.5, 2.5, 2.5) : new THREE.SphereGeometry(0.15, 8, 6);
+        // Nose cone pointing +Z (the direction of flight).
+        this.rocketGeo = new THREE.ConeGeometry(0.09, 0.4, 8, 1, true).rotateX(Math.PI / 2);
+        this.def = def;
+        this.setTruck(truck);
+        this.placeMuzzle();
         this.reset();
     }
 
-    /** Move the firing point onto a new vehicle and take its window position from the layout. */
-    setTruck(truck: THREE.Object3D): void {
-        const window = VehicleConfig.layout.window;
-        this.muzzle.removeFromParent();
-        this.muzzle.position.set(-window.side, window.height, window.forward);
-        truck.add(this.muzzle);
+    /** Which weapon is equipped (for saves and the HUD). */
+    get weaponId(): WeaponId { return this.def.id; }
+    get activeWeaponId(): WeaponId { return this.activeDef.id; }
+    get weapon(): WeaponDef { return this.activeDef; }
+    get ammo(): number { return this.activeDef.model ? this.equippedAmmo : this.rifleAmmo; }
+    get rifleAmmoCount(): number { return this.rifleAmmo; }
+    get equippedAmmoCount(): number { return this.equippedAmmo; }
+    get equippedWeapon(): WeaponDef { return this.def; }
+    get hasEquippedWeapon(): boolean { return this.def.model !== null; }
+    /** Equipped shop weapons are fired from the normal window position, never mounted on the roof. */
+    get onRoof(): boolean { return false; }
+
+    /** Apply the empty reserve fallback before aim range and HUD state are read. */
+    prepare(): void {
+        const rifle = weaponDef('rifle');
+        let nextDef = this.activeDef;
+        if (this.activeDef.model && this.equippedAmmo <= 0) nextDef = rifle;
+        else if (!this.activeDef.model && this.rifleAmmo <= 0 && this.def.model && this.equippedAmmo > 0) nextDef = this.def;
+        if (nextDef !== this.activeDef) {
+            this.activeDef = nextDef;
+            this.cooldown = 0;
+            this.placeMuzzle();
+        }
     }
 
-    /** Take the muzzle off the current vehicle (before its model is disposed). */
+    /** Switch between the garage weapon and standard rifle when both have ammunition. */
+    switchWeapon(): boolean {
+        if (!this.def.model) return false;
+        const next = this.activeDef.model ? weaponDef('rifle') : this.def;
+        const rounds = next.model ? this.equippedAmmo : this.rifleAmmo;
+        if (rounds <= 0) return false;
+        this.activeDef = next;
+        this.cooldown = 0;
+        this.placeMuzzle();
+        return true;
+    }
+
+    /** Move the weapon muzzle to a newly selected vehicle. */
+    setTruck(truck: THREE.Object3D): void {
+        this.muzzle.removeFromParent();
+        this.truck = truck;
+        this.placeMuzzle();
+    }
+
+    /** Take the gun off the current vehicle (before its model is disposed). */
     detachTruck(): void {
         this.muzzle.removeFromParent();
+        this.truck = null;
     }
 
-    /** Pick up a rifle (or more ammo if you already have one). Returns rounds added. */
-    addGun(): number {
-        const before = this.ammo;
-        this.hasGun = true;
-        this.ammo = Math.min(this.cfg.maxAmmo, this.ammo + this.cfg.ammoPerPickup);
-        return this.ammo - before;
+    /** Equip another garage weapon while parked; its ammo resets at the next run start. */
+    setWeapon(def: WeaponDef): void {
+        this.def = def;
+        this.activeDef = def.model && this.equippedAmmo > 0 ? def : weaponDef('rifle');
+        this.placeMuzzle();
     }
+
+    /** Put every weapon's muzzle at the driver's side window. */
+    private placeMuzzle(): void {
+        if (!this.truck) return;
+        this.muzzle.removeFromParent();
+        const window = VehicleConfig.layout.window;
+        this.truck.add(this.muzzle);
+        this.muzzle.position.set(-window.side, window.height, window.forward);
+    }
+
+    /** Blue ammo pickups are rifle ammo and never refill the garage equipped weapon. */
+    addAmmo(): number {
+        this.hasGun = true;
+        const rifle = weaponDef('rifle');
+        const before = this.rifleAmmo;
+        this.rifleAmmo = Math.min(rifle.ammo.max, this.rifleAmmo + rifle.ammo.perPickup);
+        return this.rifleAmmo - before;
+    }
+    /** Compatibility name used by the pickup/event layer. */
+    addGun(): number { return this.addAmmo(); }
 
     addGrenades(n = 1): number {
         const before = this.grenades;
-        this.grenades = Math.min(this.cfg.maxGrenades, this.grenades + n);
+        this.grenades = Math.min(GameplayConfig.weapons.maxGrenades, this.grenades + n);
         return this.grenades - before;
     }
 
-    get canTakeGun(): boolean { return this.ammo < this.cfg.maxAmmo; }
-    get canTakeGrenade(): boolean { return this.grenades < this.cfg.maxGrenades; }
+    get canTakeAmmo(): boolean { return this.rifleAmmo < weaponDef('rifle').ammo.max; }
+    get canTakeGun(): boolean { return this.canTakeAmmo; }
+    get canTakeGrenade(): boolean { return this.grenades < GameplayConfig.weapons.maxGrenades; }
 
     /** Where shots come from (RENDER space). */
     muzzlePosition(out: THREE.Vector3): THREE.Vector3 {
@@ -102,9 +171,11 @@ export class Weapons {
 
     /**
      * Per frame. If `trigger` is held and a round is ready, fires at `aim` (RENDER space; null =
-     * straight ahead) from the window on that side. Returns true on the frames it fires.
+     * straight ahead). Returns true on the frames it fires; the caller applies bullet damage
+     * (projectiles explode on their own, see `updateProjectiles`).
      */
     update(dt: number, aim: THREE.Vector3 | null, trigger: boolean): boolean {
+        this.prepare();
         this.cooldown -= dt;
         this.flashTime -= dt;
         this.flash.visible = this.flashTime > 0;
@@ -112,29 +183,56 @@ export class Weapons {
         this.drawTracers();
         if (!this.hasGun) return false;
 
-        // Fire from the side the target is on (+x is the truck's left).
         if (aim) {
+            // The rifle fires from the side the target is on (+x is the truck's left).
             const local = this.muzzle.parent!.worldToLocal(_v.copy(aim));
             this.muzzle.position.x = (local.x >= 0 ? 1 : -1) * VehicleConfig.layout.window.side;
         }
 
         if (!trigger || this.cooldown > 0 || this.ammo <= 0) return false;
-        this.cooldown = 1 / this.cfg.fireRate;
-        this.ammo--;
+        this.cooldown = 1 / this.activeDef.fireRate;
+        if (this.activeDef.model) this.equippedAmmo--;
+        else this.rifleAmmo--;
         this.flashTime = 0.05;
         this.flash.material.rotation = Math.random() * Math.PI;
-        this.flash.scale.setScalar(0.35 + Math.random() * 0.3);
-        // Tracer from the window to the target (or off into the distance ahead).
-        const from = this.muzzlePosition(_a);
-        const to = aim ? _b.copy(aim) : this.muzzle.parent!.localToWorld(_b.set(0, 1, 60));
-        this.tracerPos.set([from.x, from.y, from.z, to.x, to.y, to.z], this.nextTracer * 6);
-        this.tracerLife[this.nextTracer] = 0.06;
-        this.nextTracer = (this.nextTracer + 1) % TRACERS;
+        this.flash.scale.setScalar((this.activeDef.shot === 'bullet' ? 0.35 : 0.6) + Math.random() * 0.3);
+        if (this.activeDef.shot === 'bullet') {
+            // Tracer from the muzzle to the target (or off into the distance ahead).
+            const from = this.muzzlePosition(_a);
+            const to = aim ? _b.copy(aim) : this.muzzle.parent!.localToWorld(_b.set(0, 1, this.activeDef.range));
+            this.addTracer(from, to);
+        } else {
+            this.launch(this.activeDef, aim);
+        }
         return true;
     }
 
-    /** Throw a grenade from the gun mount to `target` (RENDER space). Returns false if none left. */
-    throw(target: THREE.Vector3): boolean {
+    private addTracer(from: THREE.Vector3, to: THREE.Vector3): void {
+        this.tracerPos.set([from.x, from.y, from.z, to.x, to.y, to.z], this.nextTracer * 6);
+        this.tracerLife[this.nextTracer] = 0.06;
+        this.nextTracer = (this.nextTracer + 1) % TRACERS;
+    }
+
+    /** Fire a grenade round or rocket from the window at `aim` (RENDER space). */
+    private launch(def: WeaponDef, aim: THREE.Vector3 | null): void {
+        const from = this.muzzlePosition(new THREE.Vector3());
+        const to = (aim ?? this.muzzle.parent!.localToWorld(new THREE.Vector3(0, 1, def.range))).clone();
+        const kind = def.shot === 'rocket' ? 'rocket' : 'grenade';
+        const mesh = new THREE.Mesh(kind === 'rocket' ? this.rocketGeo : this.grenadeGeo,
+            kind === 'rocket' ? rocketMaterial : propMaterial);
+        mesh.castShadow = true;
+        this.scene.add(mesh);
+        const dist = from.distanceTo(to);
+        const flight = kind === 'rocket' ? Math.max(0.1, dist / 70) : THREE.MathUtils.clamp(dist / 14, 0.45, 1.2);
+        this.flying.push({
+            kind, mesh, from, to, t: 0, flight,
+            fuse: kind === 'rocket' ? flight : flight,
+            radius: def.blastRadius ?? GameplayConfig.explosions.radius,
+        });
+    }
+
+    /** Throw a hand grenade from the window to `target` (RENDER space). Returns false if none left. */
+    throwGrenade(target: THREE.Vector3): boolean {
         if (this.grenades <= 0) return false;
         this.grenades--;
         const mesh = new THREE.Mesh(this.grenadeGeo, propMaterial);
@@ -142,49 +240,72 @@ export class Weapons {
         this.scene.add(mesh);
         const from = this.muzzle.getWorldPosition(new THREE.Vector3());
         const flight = THREE.MathUtils.clamp(from.distanceTo(target) / 14, 0.45, 1.2);
-        this.flying.push({ mesh, from, to: target.clone(), t: 0, flight, fuse: flight + this.cfg.grenadeFuse });
+        this.flying.push({
+            kind: 'grenade', mesh, from, to: target.clone(), t: 0, flight,
+            fuse: flight + GameplayConfig.weapons.grenadeFuse,
+            radius: GameplayConfig.explosions.radius,
+        });
         return true;
     }
+    throw(target: THREE.Vector3): boolean { return this.throwGrenade(target); }
 
-    /** Grenades in flight: move them; returns where any went off this frame (RENDER space). */
-    updateGrenades(dt: number, ground: (x: number, z: number) => number): THREE.Vector3[] {
-        const booms: THREE.Vector3[] = [];
+    /** Projectiles in flight: move them; returns where any went off this frame (RENDER space). */
+    updateProjectiles(dt: number, ground: (x: number, z: number) => number): WeaponBoom[] {
+        const booms: WeaponBoom[] = [];
         this.flying = this.flying.filter((g) => {
             g.t += dt;
             const f = Math.min(1, g.t / g.flight);
-            // A lob: straight line plus a parabola on top, landing on the ground at the target.
-            g.to.y = ground(g.to.x, g.to.z) + 0.1;
-            g.mesh.position.lerpVectors(g.from, g.to, f);
-            g.mesh.position.y += Math.sin(f * Math.PI) * Math.max(2, g.from.distanceTo(g.to) * 0.35);
-            g.mesh.rotation.x += dt * 10 * (1 - f);
-            if (g.t < g.fuse) return true;
-            booms.push(g.mesh.position.clone());
+            if (g.kind === 'rocket') {
+                g.mesh.position.lerpVectors(g.from, g.to, f);
+                g.mesh.lookAt(g.to);
+                if (g.t < g.fuse) return true;
+            } else {
+                // A lob: straight line plus a parabola on top, landing on the ground at the target.
+                g.to.y = ground(g.to.x, g.to.z) + 0.1;
+                g.mesh.position.lerpVectors(g.from, g.to, f);
+                g.mesh.position.y += Math.sin(f * Math.PI) * Math.max(2, g.from.distanceTo(g.to) * 0.35);
+                g.mesh.rotation.x += dt * 10 * (1 - f);
+                if (g.t < g.fuse) return true;
+            }
+            booms.push({ x: g.mesh.position.x, y: g.mesh.position.y, z: g.mesh.position.z, radius: g.radius, kind: g.kind });
             this.scene.remove(g.mesh);
             return false;
         });
         return booms;
     }
+    updateGrenades(dt: number, ground: (x: number, z: number) => number): WeaponBoom[] { return this.updateProjectiles(dt, ground); }
 
     shift(dx: number, dz: number): void {
         for (const g of this.flying) { g.from.x -= dx; g.from.z -= dz; g.to.x -= dx; g.to.z -= dz; g.mesh.position.x -= dx; g.mesh.position.z -= dz; }
         for (let i = 0; i < TRACERS; i++) { this.tracerPos[i * 6] -= dx; this.tracerPos[i * 6 + 2] -= dz; this.tracerPos[i * 6 + 3] -= dx; this.tracerPos[i * 6 + 5] -= dz; }
     }
 
-    /** New run: the rifle with `startAmmo` rounds (no gun if that's 0), no grenades. */
+    /** New run: selected weapon ammo plus a standard rifle as a fallback. */
     reset(): void {
-        this.hasGun = this.cfg.startAmmo > 0;
-        this.ammo = this.cfg.startAmmo;
+        this.hasGun = true;
+        const rifle = weaponDef('rifle');
+        this.rifleAmmo = rifle.ammo.start;
+        this.equippedAmmo = this.def.model ? this.def.ammo.start : 0;
+        this.activeDef = this.def.model ? this.def : rifle;
         this.grenades = 0;
+        this.cooldown = 0;
+        this.placeMuzzle();
         for (const g of this.flying) this.scene.remove(g.mesh);
         this.flying = [];
         this.tracerLife.fill(0);
     }
 
     /** Loading a saved game: the gun, rounds and grenades it had. */
-    restore(w: { hasGun: boolean; ammo: number; grenades: number }): void {
+    restore(w: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; equippedAmmo?: number; activeWeaponId?: WeaponId }): void {
         this.hasGun = w.hasGun;
-        this.ammo = w.ammo;
+        const rifle = weaponDef('rifle');
+        this.rifleAmmo = w.rifleAmmo ?? (this.def.model ? rifle.ammo.start : w.ammo);
+        this.equippedAmmo = w.equippedAmmo ?? (this.def.model ? w.ammo : 0);
+        this.activeDef = w.activeWeaponId === this.def.id && this.def.model && this.equippedAmmo > 0
+            ? this.def
+            : this.rifleAmmo > 0 ? rifle : this.def.model && this.equippedAmmo > 0 ? this.def : rifle;
         this.grenades = w.grenades;
+        this.placeMuzzle();
     }
 
     private drawTracers(): void {
@@ -199,6 +320,7 @@ export class Weapons {
     }
 }
 
+const rocketMaterial = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, metalness: 0.4, roughness: 0.5, emissive: 0x552200, emissiveIntensity: 0.5 });
 const _v = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();

@@ -43,6 +43,7 @@ import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type ZombieType } from '@/gameplay/zombies/ZombieManager';
 import { Explosions } from '@/gameplay/Explosions';
 import { Weapons } from '@/gameplay/Weapons';
+import { weaponDef, type WeaponId } from '@/config/WeaponDefs';
 import { propMaterial, type Props } from '@/gameplay/Props';
 import { Houses, type Obstacle } from '@/world/Houses';
 import { TreeField } from '@/world/TreeField';
@@ -78,6 +79,7 @@ export interface GameOptions {
     props?: Props;
     /** Which vehicle `vehicleModel` is (for saves). */
     vehicleId?: VehicleId;
+    weaponId?: WeaponId;
 }
 
 /** Items that go in the inventory (keys 1 / 2). */
@@ -271,7 +273,7 @@ export class Game {
             this.zombies.trees = (x, z, radius, out: Obstacle[]) => this.treeField?.near(x, z, radius, out);
         }
         this.explosions = new Explosions(this.scene);
-        this.weapons = new Weapons(this.scene, this.vehicle.root, o.props?.grenade);
+        this.weapons = new Weapons(this.scene, this.vehicle.root, o.props?.grenade, weaponDef(o.weaponId));
         // Rifle and grenade pickups use the real models (shown bigger than life so they're easy to spot).
         if (o.props) {
             this.houses = new Houses(this.scene, this.physics, this.world.generator, this.world.origin, o.props);
@@ -285,6 +287,10 @@ export class Game {
 
         this.followCam = new FollowCamera(this.camera, (x, z) => this.world.heightAt(x, z), this.renderer.domElement);
         if (this.settings.cameraViews) this.followCam.importViews(this.settings.cameraViews);
+        if (this._vehicleId !== 'drifter' && this.settings.cameraMode === 'cockpit') {
+            this.settings.cameraMode = 'chase';
+            saveSettings(this.settings);
+        }
         this.followCam.setMode(this.settings.cameraMode);
         // Remember where the player put the camera (drag / wheel) across runs.
         let saveTimer = 0;
@@ -485,12 +491,20 @@ export class Game {
         const p = this.vehicle.position;
         return {
             stats,
-            weapons: { hasGun: this.weapons.hasGun, ammo: this.weapons.ammo, grenades: this.weapons.grenades },
+            weapons: {
+                hasGun: this.weapons.hasGun,
+                ammo: this.weapons.ammo,
+                grenades: this.weapons.grenades,
+                rifleAmmo: this.weapons.rifleAmmoCount,
+                equippedAmmo: this.weapons.equippedAmmoCount,
+            },
             timeOfDay: this.dayNight.time,
             car: { x: this.world.origin.toWorldX(p.x), z: this.world.origin.toWorldZ(p.z), yaw: this.vehicle.yaw },
             collected: this.pickups.collectedIds,
             killsAtDusk: this.killsAtDusk,
             vehicleId: this._vehicleId,
+            weaponId: this.weapons.weaponId,
+            activeWeaponId: this.weapons.activeWeaponId,
         };
     }
 
@@ -524,7 +538,7 @@ export class Game {
         let wx = this.spawnWX, wz = this.spawnWZ, yaw = 0;
         if (saved) {
             Object.assign(this.stats, structuredClone(saved.stats), { inventory: Object.assign(inv, saved.stats.inventory) });
-            this.weapons.restore(saved.weapons);
+            this.weapons.restore({ ...saved.weapons, activeWeaponId: saved.activeWeaponId });
             this.dayNight.time = saved.timeOfDay;
             this.pickups.restoreCollected(saved.collected);
             this.killsAtDusk = saved.killsAtDusk;
@@ -553,7 +567,18 @@ export class Game {
         activateVehicle(vehicleConfig(def, data.measured));
         this.swapVehicle(data.model);
         this._vehicleId = def.id;
+        if (def.id !== 'drifter' && this.followCam.mode === 'cockpit') {
+            this.followCam.setMode('chase');
+            this.settings.cameraMode = 'chase';
+            saveSettings(this.settings);
+        }
         return true;
+    }
+
+    setWeapon(id: WeaponId): void {
+        if (this._state !== 'menu' && this._state !== 'gameOver') return;
+        this.weapons.setWeapon(weaponDef(id));
+        this.weapons.reset();
     }
 
     private swapVehicle(model: THREE.Group): void {
@@ -740,7 +765,7 @@ export class Game {
      * within the blast radius dies (crawlers caught in it go off too). A crawler going off
      * also hurts and shoves the truck if it's close; a grenade never does.
      */
-    private detonate(x: number, y: number, z: number, kind: 'crawler' | 'grenade'): void {
+    private detonate(x: number, y: number, z: number, kind: 'crawler' | 'grenade' | 'rocket', radius = GameplayConfig.explosions.radius): void {
         const ex = GameplayConfig.explosions;
         this.explosions.spawn(x, y, z, 1);
         this.audio?.explosion(x, y, z, 1);
@@ -751,11 +776,11 @@ export class Game {
         this.followCam.shake(Math.max(0, 0.9 * (1 - d / 40)));
         if (this.zombies && this.zctx) {
             const r = emptyReport();
-            this.zombies.blast(x, z, ex.radius, this.zctx, r);
+            this.zombies.blast(x, z, radius, this.zctx, r);
             this.handleZombieReport(r);
         }
-        if (kind === 'crawler' && d < ex.radius) {
-            const k = 1 - d / ex.radius;
+        if (kind === 'crawler' && d < radius) {
+            const k = 1 - d / radius;
             if (!this.cheats.invincible) {
                 const lost = applyDamage(this.stats, ex.crawlerDamage * k * VehicleConfig.durability.damageTaken);
                 if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
@@ -770,6 +795,11 @@ export class Game {
     /** Aim (auto or manual), fire while F is held, throw grenades with G, fly grenades. */
     private updateWeapons(dt: number): void {
         const w = GameplayConfig.weapons;
+        this.weapons.prepare();
+        if (this.input.consumePressed('switchWeapon')) {
+            if (this.weapons.switchWeapon()) this.hud.toast(`${this.weapons.weapon.name} selected`, 1.2, 'ammo');
+            else if (this.weapons.hasEquippedWeapon) this.hud.toast('That weapon has no ammo', 1.2, 'ammo');
+        }
         const car = this.vehicle.root.position;
         // On a touch screen both thumbs are driving: the gun always aims itself.
         const manual = this.settings.aimMode === 'manual' && !this.touch;
@@ -784,10 +814,10 @@ export class Game {
             } else {
                 dx = Math.sin(this.vehicle.yaw); dz = Math.cos(this.vehicle.yaw);
             }
-            this.aimHandle = this.zombies.findTarget(car.x, car.z, dx, dz, manual ? w.manualCone : w.autoCone, w.range);
+            this.aimHandle = this.zombies.findTarget(car.x, car.z, dx, dz, manual ? w.manualCone : w.autoCone, this.weapons.weapon.range);
             aim = this.aimHandle >= 0 ? this.zombies.targetPoint(this.aimHandle, this.aimTarget) : null;
             // Manual with nothing in the crosshair: shoot where the camera looks anyway (the tracer stops at the gun's range).
-            if (!aim && manual) aim = this.weapons.muzzlePosition(this.aimTarget).addScaledVector(this.bearingDir, w.range);
+            if (!aim && manual) aim = this.weapons.muzzlePosition(this.aimTarget).addScaledVector(this.bearingDir, this.weapons.weapon.range);
         }
         const pressed = this.input.consumePressed('fire');
         if (pressed && !this.weapons.hasGun) this.hud.toast('No gun yet — look for a rifle (blue beam)', 2, 'ammo');
@@ -798,7 +828,15 @@ export class Game {
             this.audio?.gunshot();
             if (this.aimHandle >= 0 && this.zombies && this.zctx) {
                 const r = emptyReport();
-                this.zombies.shoot(this.aimHandle, car.x, car.z, this.zctx, r);
+                const from = this.weapons.muzzlePosition(new THREE.Vector3());
+                const target = this.zombies.targetPoint(this.aimHandle, new THREE.Vector3());
+                const dx = target ? target.x - from.x : Math.sin(this.vehicle.yaw);
+                const dz = target ? target.z - from.z : Math.cos(this.vehicle.yaw);
+                const def = this.weapons.weapon;
+                const hits = this.zombies.findTargets(from.x, from.z, dx, dz, def.range, 1 + (def.pierce ?? 0));
+                for (const handle of hits) {
+                    for (let n = 0; n < Math.max(1, def.damage); n++) this.zombies.shoot(handle, car.x, car.z, this.zctx, r);
+                }
                 this.handleZombieReport(r);
             }
         }
@@ -813,7 +851,7 @@ export class Game {
             if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for red beams', 2, 'grenade');
             else this.weapons.throw(this.grenadeTarget());
         }
-        for (const p of this.weapons.updateGrenades(dt, (x, z) => this.world.heightAt(x, z))) this.detonate(p.x, p.y, p.z, 'grenade');
+        for (const p of this.weapons.updateGrenades(dt, (x, z) => this.world.heightAt(x, z))) this.detonate(p.x, p.y, p.z, p.kind, p.radius);
     }
 
     /** Where a grenade goes: right beside you when surrounded, else the biggest group nearby, else ahead. */
@@ -1225,7 +1263,12 @@ export class Game {
         }
 
         const gear = v.drivetrain.gear < 0 ? 'R' : Math.abs(v.speed) < 0.3 && this.controller.state.throttle < 0.05 ? 'N' : String(v.drivetrain.gear);
-        this.touch?.setWeapons(this.weapons.hasGun ? this.weapons.ammo : 0, this.weapons.grenades);
+        this.touch?.setWeapons(
+            this.weapons.hasGun ? this.weapons.ammo : 0,
+            this.weapons.rifleAmmoCount,
+            this.weapons.hasEquippedWeapon ? this.weapons.equippedAmmoCount : null,
+            this.weapons.grenades,
+        );
         this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
         if (this.hud.el.hidden === false) {
             this.camera.getWorldDirection(this.bearingDir);
@@ -1241,6 +1284,13 @@ export class Game {
                 nights: this.stats.nights,
                 goal: this.currentGoal(),
                 ammo: this.weapons.hasGun ? this.weapons.ammo : null,
+                rifleAmmo: this.weapons.rifleAmmoCount,
+                rifleName: 'Rifle',
+                equippedAmmo: this.weapons.hasEquippedWeapon ? this.weapons.equippedAmmoCount : null,
+                equippedName: this.weapons.hasEquippedWeapon ? this.weapons.equippedWeapon.name : null,
+                equippedIcon: this.weapons.hasEquippedWeapon ? this.weapons.equippedWeapon.icon : null,
+                activeWeapon: this.weapons.hasEquippedWeapon && this.weapons.activeWeaponId === this.weapons.weaponId ? 'equipped' : 'rifle',
+                switchKey: keyLabel(this.input.bindings.switchWeapon[0]),
                 grenades: this.weapons.grenades,
                 fireKey: keyLabel(this.input.bindings.fire[0]),
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
@@ -1313,7 +1363,8 @@ export class Game {
         if (this.input.consumePressed('useFuel')) this.useItem('fuel');
         if (this.input.consumePressed('useRepair')) this.useItem('repair');
         if (this.input.consumePressed('camera')) {
-            const next = CameraModes[(CameraModes.indexOf(this.followCam.mode) + 1) % CameraModes.length];
+            const modes = this._vehicleId === 'drifter' ? CameraModes : CameraModes.filter((mode) => mode !== 'cockpit');
+            const next = modes[(modes.indexOf(this.followCam.mode) + 1) % modes.length];
             this.followCam.setMode(next);
             this.settings.cameraMode = next;
             saveSettings(this.settings);

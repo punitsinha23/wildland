@@ -79,7 +79,7 @@ export const GameplayConfig = {
         /** Hitting one faster than this (m/s, ~16 km/h) kills it; slower just shoves it. */
         killSpeed: 4.5,
         /** A kill costs the truck a little health and speed. */
-        killDamage: 0.003,
+        killDamage: 0.005,
         killSlowdown: 0.04,
         /**
          * A body the truck hits is thrown with this share of the truck's speed forward, and
@@ -103,13 +103,12 @@ export const GameplayConfig = {
         shakeOffSpeed: 9,
         attackRange: 1.1,
         /**
-         * Drops are rare: about 1 kill in 10 leaves a pile of coins, 1 in 17 a weapon (a rifle or
-         * a grenade, half and half), 1 in 33 a fuel can. They lie where the zombie fell.
+         * Drops are scarce: about 1 kill in 20 leaves coins, 1 in 40 a weapon, and 1 in 67 a fuel can.
          */
-        coinDropChance: 0.1,
+        coinDropChance: 0.05,
         coinsPerDrop: 10,
-        weaponDropChance: 0.06,
-        fuelDropChance: 0.03,
+        weaponDropChance: 0.025,
+        fuelDropChance: 0.015,
         /** Bullets it takes to kill a runner or walker (picked per zombie), and a crawler. */
         bulletsMin: 2,
         bulletsMax: 3,

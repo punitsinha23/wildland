@@ -54,14 +54,14 @@ export class GuideScreen extends Layer {
         this.onClose = onClose;
         if (isTouchDevice()) {
             this.keys.replaceChildren(
-                'On-screen buttons: steer and pedal to drive, hold Shoot to fire, tap Grenade. ' +
+                'On-screen buttons: steer and pedal to drive, hold Shoot to fire, tap Grenade or Switch weapon. ' +
                 'Refuel and Repair are above the pedals (refuelling takes a few seconds, and the truck stops), drag the screen to look around, ' +
                 'and use the top-right button to pause.');
         } else {
             const k = (a: keyof Bindings) => keyLabel(bindings[a][0]);
             this.keys.replaceChildren(
                 'Drive ', h('kbd', {}, k('forward')), h('kbd', {}, k('left')), h('kbd', {}, k('back')), h('kbd', {}, k('right')),
-                '  ·  shoot ', h('kbd', {}, k('fire')), '  ·  grenade ', h('kbd', {}, k('grenade')),
+                '  ·  shoot ', h('kbd', {}, k('fire')), '  ·  switch weapon ', h('kbd', {}, k('switchWeapon')), '  ·  grenade ', h('kbd', {}, k('grenade')),
                 '  ·  boost ', h('kbd', {}, k('boost')), '  ·  pause ', h('kbd', {}, k('pause')));
         }
         this.action.replaceChildren(...(playing ? [icon('play'), 'Start'] : ['Back']));

@@ -1,5 +1,6 @@
 import { saves, type SaveService } from '@/core/SaveService';
 import { isVehicleId, type VehicleId } from '@/config/VehicleIds';
+import { isWeaponId, type WeaponId } from '@/config/WeaponIds';
 import { newRunStats, type RunStats } from '@/gameplay/RunStats';
 import {
     creditRunCoins,
@@ -20,7 +21,7 @@ import {
  */
 export interface RunSnapshot {
     stats: RunStats;
-    weapons: { hasGun: boolean; ammo: number; grenades: number };
+    weapons: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; equippedAmmo?: number };
     /** Hour of day (0–24). */
     timeOfDay: number;
     /** Truck position in WORLD coordinates and heading. */
@@ -31,6 +32,10 @@ export interface RunSnapshot {
     killsAtDusk: number;
     /** The vehicle this run is being driven in (GaragePlan.md phase 2). */
     vehicleId: VehicleId;
+    /** Weapon active when the run was saved. */
+    weaponId?: WeaponId;
+    /** Weapon selected for firing when the run was saved. */
+    activeWeaponId?: WeaponId;
 }
 
 export interface SavedRun extends RunSnapshot {
@@ -91,6 +96,8 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         hasGun: Boolean(rw.hasGun),
         ammo: nonNegInt(rw.ammo),
         grenades: nonNegInt(rw.grenades),
+        ...(rw.rifleAmmo !== undefined ? { rifleAmmo: nonNegInt(rw.rifleAmmo) } : {}),
+        ...(rw.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(rw.equippedAmmo) } : {}),
     };
 
     const tod = typeof raw.timeOfDay === 'number' && Number.isFinite(raw.timeOfDay)
@@ -106,6 +113,8 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         : -1;
 
     const vehicleId: VehicleId = isVehicleId(raw.vehicleId) ? raw.vehicleId : 'drifter';
+    const weaponId: WeaponId = isWeaponId(raw.weaponId) ? raw.weaponId : 'rifle';
+    const activeWeaponId: WeaponId = isWeaponId(raw.activeWeaponId) ? raw.activeWeaponId : weaponId;
 
     const savedAt = nonNegInt(raw.savedAt);
     const seed = raw.seed;
@@ -127,6 +136,8 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         collected,
         killsAtDusk,
         vehicleId,
+        weaponId,
+        activeWeaponId,
     };
 }
 
@@ -161,9 +172,13 @@ export function writeSavedRun(
             hasGun: Boolean(snap.weapons.hasGun),
             ammo: nonNegInt(snap.weapons.ammo),
             grenades: nonNegInt(snap.weapons.grenades),
+            ...(snap.weapons.rifleAmmo !== undefined ? { rifleAmmo: nonNegInt(snap.weapons.rifleAmmo) } : {}),
+            ...(snap.weapons.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(snap.weapons.equippedAmmo) } : {}),
         },
         collected: [...snap.collected],
         vehicleId: isVehicleId(snap.vehicleId) ? snap.vehicleId : 'drifter',
+        weaponId: isWeaponId(snap.weaponId) ? snap.weaponId : 'rifle',
+        activeWeaponId: isWeaponId(snap.activeWeaponId) ? snap.activeWeaponId : (isWeaponId(snap.weaponId) ? snap.weaponId : 'rifle'),
         version: 1,
         seed,
         savedAt: Date.now(),

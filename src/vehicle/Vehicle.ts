@@ -19,6 +19,8 @@ export class Vehicle {
     private lampMaterials: THREE.MeshStandardMaterial[] = [];
     private wheelPivots: THREE.Group[] = [];
     private wheelSpinners: THREE.Group[] = [];
+    private fallbackTireMaterial = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
+    private fallbackHubMaterial = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.4, metalness: 0.7 });
     // Physics transforms at the previous and current fixed step, for interpolation.
     private prevPos = new THREE.Vector3();
     private currPos = new THREE.Vector3();
@@ -200,6 +202,17 @@ export class Vehicle {
                 for (const mesh of parts) spinner.attach(mesh); // keeps each part exactly where it was
             } else {
                 pivot.position.copy(w.mountLocal);
+                // Some vehicle assets (including the Ural truck) contain no separate wheel
+                // meshes. Give those mounts visible, animated tires instead of leaving them bare.
+                const tireGeo = new THREE.CylinderGeometry(w.radius, w.radius, this.config.wheel.width, 24)
+                    .rotateZ(Math.PI / 2);
+                const tire = new THREE.Mesh(tireGeo, this.fallbackTireMaterial);
+                tire.castShadow = true;
+                tire.receiveShadow = true;
+                const hubGeo = new THREE.CylinderGeometry(w.radius * 0.42, w.radius * 0.42, this.config.wheel.width * 1.04, 16)
+                    .rotateZ(Math.PI / 2);
+                const hub = new THREE.Mesh(hubGeo, this.fallbackHubMaterial);
+                spinner.add(tire, hub);
             }
             this.wheelPivots.push(pivot);
             this.wheelSpinners.push(spinner);
