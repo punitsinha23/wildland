@@ -11,6 +11,7 @@ const SURFACE: Record<SurfaceType, { color: [number, number, number]; amount: nu
     grass: { color: [0.55, 0.56, 0.42], amount: 0.25, gravity: -0.3, size: 0.8 },
     rock: { color: [0.62, 0.61, 0.58], amount: 0.45, gravity: -0.1, size: 0.9 },
     water: { color: [0.68, 0.79, 0.84], amount: 0.45, gravity: -4.5, size: 1.1 }, // spray that falls back
+    asphalt: { color: [0.35, 0.36, 0.36], amount: 0.04, gravity: -0.1, size: 0.45 },
 };
 
 /**

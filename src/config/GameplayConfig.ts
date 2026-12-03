@@ -52,23 +52,22 @@ export const GameplayConfig = {
         /** Most zombies alive at once (the pool size). Lower on slow machines. */
         max: 60,
         /**
-         * How many zombies within `nearRadius` of the truck: by day a few stragglers, at night a
+         * How many zombies in the active spawn ring: by day a few stragglers, at night a
          * horde of `nightCount` that grows by `growthPerMinute` per minute survived, up to
          * `nightMax`. Kept well under what it takes to pin the truck (see Horde.test: ~20 hanging
          * on stall it or roll it), so a herd is dangerous but beatable if you keep moving.
          */
-        dayCount: 4,
+        dayCount: 2,
         nightCount: 30,
         growthPerMinute: 2,
         nightMax: 45,
-        nearRadius: 120,
         /** Most zombies hanging on the truck at once; the rest crowd round and block. */
         maxGrabbers: 12,
-        /** New zombies appear in this ring around the car (m), behind the camera when possible. */
-        spawnMin: 55,
-        spawnMax: 120,
+        /** Night spawn distance in metres; daytime uses a shorter 80–140 m ring. */
+        spawnMin: 100,
+        spawnMax: 300,
         /** Zombies further than this from the car are recycled. */
-        despawnDistance: 190,
+        despawnDistance: 340,
         /** Seconds between spawns while below the target (halved at night). */
         spawnInterval: 0.35,
         /** (Speeds, notice distances and patience are per kind: see zombieTypes.) By day a zombie that gives up… */

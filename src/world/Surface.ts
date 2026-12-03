@@ -1,5 +1,5 @@
 /** Ground surface types. The terrain reports one per point; tires read it for grip. */
-export type GroundSurface = 'grass' | 'dirt' | 'rock' | 'mud';
+export type GroundSurface = 'grass' | 'dirt' | 'rock' | 'mud' | 'asphalt';
 /** What the terrain reports: ground, or the water surface over a lake. */
 export type SurfaceType = GroundSurface | 'water';
 
@@ -11,6 +11,7 @@ export const SurfaceProperties: Record<SurfaceType, { friction: number; rolling:
     mud: { friction: 0.55, rolling: 0.16 },
     // Water: tires lose most of their grip and the water itself drags the truck to a crawl.
     water: { friction: 0.35, rolling: 0.55 },
+    asphalt: { friction: 1.24, rolling: 0.006 },
 };
 
 export interface SurfaceWeights {

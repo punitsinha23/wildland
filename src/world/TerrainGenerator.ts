@@ -18,6 +18,17 @@ export interface TerrainSample {
     valley: number;
     /** 0..1 — how mountainous this region is. */
     mountain: number;
+    /** 0..1 paved road coverage; road distance and centre-line phase feed terrain shading. */
+    road: number;
+    roadDistance: number;
+    roadPhaseSin: number;
+    roadPhaseCos: number;
+    roadTangentX: number;
+    roadTangentZ: number;
+}
+
+function newTerrainSample(): TerrainSample {
+    return { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1 };
 }
 
 /**
@@ -41,6 +52,11 @@ const TRAIL_HALF_WIDTH = 3.5;
 const TRAIL_EDGE = 3;
 /** Width (m) beyond the flat track over which the ground's bumps fade back in. */
 const TRAIL_VERGE = 14;
+/** Major paved routes use a broader, independent network than the dirt trails. */
+const ROAD_SCALE = 2400;
+const ROAD_HALF_WIDTH = 4.2;
+const ROAD_EDGE = 2.5;
+const ROAD_VERGE = 72;
 
 export class TerrainGenerator {
     private base: NoiseFunction2D;
@@ -50,13 +66,14 @@ export class TerrainGenerator {
     private mask: NoiseFunction2D;
     private valleyN: NoiseFunction2D;
     private trailN: NoiseFunction2D;
+    private roadN: NoiseFunction2D;
     private mudNoise: NoiseFunction2D;
     private forestNoise: NoiseFunction2D;
     private tintNoise: NoiseFunction2D;
     private patchNoise: NoiseFunction2D;
     /** Integer hash of the seed, for deterministic per-cell randomness (vegetation placement). */
     readonly seedHash: number;
-    private _s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 };
+    private _s: TerrainSample = newTerrainSample();
     private _n = { x: 0, y: 1, z: 0 };
     /** Lazily computed lakes per cell (see `cellLakes`). Deterministic, so caching is always safe. */
     private lakeCache = new Map<number, Map<number, LakeSpot[]>>();
@@ -77,6 +94,7 @@ export class TerrainGenerator {
         this.mask = n('mask');
         this.valleyN = n('valley');
         this.trailN = n('trail');
+        this.roadN = n('paved-road');
         this.mudNoise = n('mud');
         this.forestNoise = n('forest');
         this.tintNoise = n('tint');
@@ -90,7 +108,7 @@ export class TerrainGenerator {
      * The terrain before lakes. Lake placement calls this so it never re-enters the carve.
      * Pass `out` to avoid allocating in hot loops.
      */
-    baseSample(x: number, z: number, out: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 }): TerrainSample {
+    baseSample(x: number, z: number, out: TerrainSample = newTerrainSample()): TerrainSample {
         // Domain warp: bend the input so features don't line up.
         const wx = x + 140 * this.warpX(x / 1400, z / 1400);
         const wz = z + 140 * this.warpZ(x / 1400, z / 1400);
@@ -138,28 +156,54 @@ export class TerrainGenerator {
         const metresToCentre = (Math.abs(tn) / Math.max(Math.hypot(gx, gz), 0.2)) * TRAIL_SCALE;
         const trailLine = 1 - smoothstep(TRAIL_HALF_WIDTH, TRAIL_HALF_WIDTH + TRAIL_EDGE, metresToCentre);
         const allowed = (1 - smoothstep(0.05, 0.25, mountain)) * (1 - smoothstep(0.5, 0.8, valley));
-        const trail = trailLine * allowed;
+        // Separate, broad contour routes become paved roads. As with dirt trails, estimate
+        // distance in metres from the zero contour so the carriageway keeps a stable width.
+        const rx = wx / ROAD_SCALE, rz = wz / ROAD_SCALE;
+        const rn = this.roadN(rx, rz);
+        const rgx = (this.roadN(rx + e, rz) - rn) / e, rgz = (this.roadN(rx, rz + e) - rn) / e;
+        const roadGradient = Math.max(Math.hypot(rgx, rgz), 0.2);
+        const roadDistance = (Math.abs(rn) / roadGradient) * ROAD_SCALE;
+        // Dirt paths stop at paved roads, leaving a clear junction instead of drawing
+        // one track straight across the other.
+        const trailApproach = smoothstep(ROAD_HALF_WIDTH + ROAD_EDGE, ROAD_HALF_WIDTH + ROAD_EDGE + TRAIL_HALF_WIDTH + 2, roadDistance);
+        const trail = trailLine * allowed * trailApproach;
         // The ground is cleared over a wider band than the visible track, so the bumps return
         // gradually: gentle verges instead of steep banks the truck would roll off.
         const cleared = (1 - smoothstep(TRAIL_HALF_WIDTH, TRAIL_HALF_WIDTH + TRAIL_VERGE, metresToCentre)) * allowed;
+        const roadLine = 1 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + ROAD_EDGE, roadDistance);
+        const road = roadLine;
+        const roadCleared = 1 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + ROAD_VERGE, roadDistance);
+        const tangentX = -rgz / roadGradient, tangentZ = rgx / roadGradient;
+        const roadPhase = ((wx * tangentX + wz * tangentZ) / 12) * Math.PI * 2;
 
         const valleyDepth = 55 * (1 - maskT * 0.5);
         let h = base * 50 + mountain * 450 - valley * valleyDepth;
-        if (cleared > 0) {
-            // Clear the bumps along the trail: blend towards the smooth hills.
+        const flatten = Math.max(cleared, roadCleared);
+        if (flatten > 0) {
+            // Clear bumps along the tracks: smooth hills form the roadbed and gentle verges.
             const hSmooth = baseSmooth * 50 + mountain * 450 - valley * valleyDepth;
             h = lerp(h, hSmooth, cleared * 0.85);
+            // Main roads cut through ridges: remove the mountain component under
+            // the roadbed and fade the cut into the natural slope over a wide verge.
+            const roadBed = baseSmooth * 50 - valley * valleyDepth;
+            h = lerp(h, roadBed, roadCleared);
         }
 
         out.height = h;
-        out.trail = trail;
+        out.trail = Math.max(trail, road); // keep roads clear of lakes, houses and vegetation
         out.valley = valley;
         out.mountain = mountain;
+        out.road = road;
+        out.roadDistance = roadDistance;
+        out.roadPhaseSin = Math.sin(roadPhase);
+        out.roadPhaseCos = Math.cos(roadPhase);
+        out.roadTangentX = tangentX;
+        out.roadTangentZ = tangentZ;
         return out;
     }
 
     /** Full sample at world (x, z), including the lake basins carved into the valleys. */
-    sample(x: number, z: number, out: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 }): TerrainSample {
+    sample(x: number, z: number, out: TerrainSample = newTerrainSample()): TerrainSample {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
         return out;
@@ -202,6 +246,7 @@ export class TerrainGenerator {
         this.forEachLake(x, z, reach, (lake) => {
             const t = Math.hypot(x - lake.x, z - lake.z) / lake.radius;
             if (t >= LAKE_CARVE_REACH) return;
+            if (t < 1) out.road = 0; // the lake surface takes precedence over a road through its basin
             // Bowl: deepest in the middle, exactly at the water level on the shore ring.
             const bed = lake.level - lake.depth * (1 - t * t);
             if (bed >= out.height) return;
@@ -267,6 +312,26 @@ export class TerrainGenerator {
         return this.sample(x, z, this._s).height;
     }
 
+    /** Project a nearby point onto the closest paved-road centre line. */
+    nearestRoad(x: number, z: number, maxDistance = 24): { x: number; z: number } | null {
+        let px = x, pz = z;
+        const probe = newTerrainSample();
+        for (let i = 0; i < 8; i++) {
+            const distance = this.baseSample(px, pz, probe).roadDistance;
+            if (distance < 2) return { x: px, z: pz };
+            if (distance > maxDistance) return null;
+            const e = 4;
+            const gx = (this.baseSample(px + e, pz, probe).roadDistance - this.baseSample(px - e, pz, probe).roadDistance) / (2 * e);
+            const gz = (this.baseSample(px, pz + e, probe).roadDistance - this.baseSample(px, pz - e, probe).roadDistance) / (2 * e);
+            const magnitude = Math.hypot(gx, gz);
+            if (magnitude < 0.05) return null;
+            const step = Math.min(24, distance * 0.85);
+            px -= gx / magnitude * step;
+            pz -= gz / magnitude * step;
+        }
+        return this.baseSample(px, pz, probe).roadDistance < 3 ? { x: px, z: pz } : null;
+    }
+
     /** Surface normal from central differences of the height function (seam-free). */
     normal(x: number, z: number, out: { x: number; y: number; z: number }, eps = 0.75) {
         const dx = this.height(x + eps, z) - this.height(x - eps, z);
@@ -322,7 +387,7 @@ export class TerrainGenerator {
 
     /** How much of each surface is at (x, z), summing to 1. */
     surfaceWeights(x: number, z: number, out?: SurfaceWeights): SurfaceWeights {
-        const s = this.sample(x, z, { height: 0, trail: 0, valley: 0, mountain: 0 });
+        const s = this.sample(x, z, newTerrainSample());
         const n = this.normal(x, z, this._n);
         return this.surfaceWeightsFrom(s, n.y, x, z, out);
     }
@@ -330,7 +395,10 @@ export class TerrainGenerator {
     /** The main surface type at (x, z) — what the tires feel. Water covers the lake bed. */
     surface(x: number, z: number): SurfaceType {
         if (this.isUnderwater(x, z)) return 'water';
-        return dominantSurface(this.surfaceWeights(x, z));
+        const s = this.sample(x, z, this._s);
+        if (s.road > 0.75) return 'asphalt';
+        const n = this.normal(x, z, this._n);
+        return dominantSurface(this.surfaceWeightsFrom(s, n.y, x, z));
     }
 
     /** Slope in degrees at (x, z). */

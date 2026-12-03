@@ -40,13 +40,16 @@ export class TerrainMaterial {
                 .replace('#include <common>', `#include <common>
                     attribute vec4 surface;
                     attribute float trail;
+                    attribute vec4 roadInfo;
                     varying vec4 vSurface;
                     varying float vTrail;
+                    varying vec4 vRoadInfo;
                     varying vec3 vTerrainPos;
                     varying vec3 vTerrainNormal;`)
                 .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
                     vSurface = surface;
                     vTrail = trail;
+                    vRoadInfo = roadInfo;
                     vTerrainPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
                     vTerrainNormal = normalize(mat3(modelMatrix) * objectNormal);`);
             shader.fragmentShader = shader.fragmentShader
@@ -56,6 +59,7 @@ export class TerrainMaterial {
                     uniform vec3 uDirt, uTrail, uRock, uRockHigh, uMud;
                     varying vec4 vSurface;
                     varying float vTrail;
+                    varying vec4 vRoadInfo;
                     varying vec3 vTerrainPos;
                     varying vec3 vTerrainNormal;`)
                 .replace('#include <color_fragment>', `#include <color_fragment>
@@ -85,6 +89,18 @@ export class TerrainMaterial {
                         // 3. Gentle painterly detail.
                         float detail = dot(w, vec4(d.r, d.g, rockDetail, d.a));
                         col *= 0.8 + 0.4 * detail;
+
+                        // Asphalt follows the major road contours; fine aggregate keeps it
+                        // matte, with dashed yellow centre lines and solid pale edge lines.
+                        float paved = smoothstep(0.08, 0.88, vRoadInfo.y);
+                        float roadDist = abs(vRoadInfo.x);
+                        vec3 asphalt = vec3(0.065, 0.071, 0.074) * (0.82 + 0.28 * d.g);
+                        col = mix(col, asphalt, paved);
+                        float centre = 1.0 - smoothstep(0.055, 0.12, roadDist);
+                        float dash = smoothstep(-0.08, 0.08, vRoadInfo.w);
+                        float edgeLine = smoothstep(3.22, 3.42, roadDist) * (1.0 - smoothstep(3.62, 3.86, roadDist));
+                        col = mix(col, vec3(0.72, 0.59, 0.22), centre * dash * paved * 0.9);
+                        col = mix(col, vec3(0.72, 0.71, 0.62), edgeLine * paved * 0.78);
                         diffuseColor.rgb = col;
                     }`);
         };

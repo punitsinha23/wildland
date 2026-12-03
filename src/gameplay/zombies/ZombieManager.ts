@@ -121,6 +121,7 @@ export class ZombieManager {
      */
     private water: (worldX: number, worldZ: number) => boolean;
     private slope: (worldX: number, worldZ: number) => number;
+    private nearestRoad?: (worldX: number, worldZ: number, maxDistance?: number) => { x: number; z: number } | null;
     private spawnTimer = 0;
     /** Zombies in the 'attack' state (hanging on the truck), counted each update. */
     private grabbers = 0;
@@ -147,10 +148,11 @@ export class ZombieManager {
     private static readonly TREE_LOOKAHEAD = 9;
 
     constructor(scene: THREE.Scene, assets: Partial<Record<ZombieType, ZombieAsset>>,
-        terrain: { height: (x: number, z: number) => number; slope: (x: number, z: number) => number; water?: (x: number, z: number) => boolean }, seed: number) {
+        terrain: { height: (x: number, z: number) => number; slope: (x: number, z: number) => number; water?: (x: number, z: number) => boolean; nearestRoad?: (x: number, z: number, maxDistance?: number) => { x: number; z: number } | null }, seed: number) {
         this.height = terrain.height;
         this.slope = terrain.slope;
         this.water = terrain.water ?? (() => false);
+        this.nearestRoad = terrain.nearestRoad;
         this.rng = mulberry32(seed ^ 0x5eed2b1e);
         for (const t of ZOMBIE_TYPES) {
             const a = assets[t];
@@ -323,9 +325,9 @@ export class ZombieManager {
 
     // --- spawning ------------------------------------------------------------------------
 
-    /** Living zombies within nearRadius of the truck (the number the spawn target is about). */
+    /** Living zombies in the active spawn/despawn ring; distant night spawns count toward the cap. */
     private nearCount(ctx: ZombieContext): number {
-        const r2 = this.cfg.nearRadius ** 2;
+        const r2 = this.cfg.despawnDistance ** 2;
         let n = 0;
         for (const z of this.pool) {
             if (z.alive && z.state !== 'dying' && (z.x - ctx.car.x) ** 2 + (z.z - ctx.car.z) ** 2 < r2) n++;
@@ -362,16 +364,35 @@ export class ZombieManager {
         const z = this.pool.find((p) => !p.alive);
         const type = this.pickType(ctx.night);
         if (!z || !type) return;
-        // Behind or beside the camera, never straight ahead in view.
-        for (let attempt = 0; attempt < 6; attempt++) {
-            const a = ctx.viewYaw + Math.PI + (this.rng() - 0.5) * Math.PI * 1.3;
-            const r = c.spawnMin + this.rng() * (c.spawnMax - c.spawnMin);
-            const x = ctx.car.x + Math.sin(a) * r, zz = ctx.car.z + Math.cos(a) * r;
-            const wx = ctx.toWorldX(x), wz = ctx.toWorldZ(zz);
+        // Spawn behind or to either side of the car, never in its forward hemisphere.
+        const travelSpeed = Math.hypot(ctx.carVX, ctx.carVZ);
+        const heading = travelSpeed > 3 ? Math.atan2(ctx.carVX, ctx.carVZ) : ctx.carYaw;
+        const spawnMin = 80 + (c.spawnMin - 80) * ctx.night;
+        const spawnMax = 140 + (c.spawnMax - 140) * ctx.night;
+        for (let attempt = 0; attempt < 8; attempt++) {
+            const a = heading + Math.PI + (this.rng() - 0.5) * Math.PI;
+            const r = spawnMin + this.rng() * (spawnMax - spawnMin);
+            let x = ctx.car.x + Math.sin(a) * r, zz = ctx.car.z + Math.cos(a) * r;
+            let wx = ctx.toWorldX(x), wz = ctx.toWorldZ(zz);
+            // Put most new zombies on the road when one is nearby, so mountain cuts
+            // and tunnel approaches can turn into real blockades.
+            if (this.nearestRoad && this.rng() < 0.78) {
+                const road = this.nearestRoad(wx, wz, 96);
+                if (road) {
+                    x += road.x - wx;
+                    zz += road.z - wz;
+                    wx = road.x;
+                    wz = road.z;
+                }
+            }
+            const dx = x - ctx.car.x, dz = zz - ctx.car.z;
+            const distance = Math.hypot(dx, dz);
+            const forward = dx * Math.sin(heading) + dz * Math.cos(heading);
+            if (forward > 0 || distance < spawnMin || distance > spawnMax) continue;
             if (this.slope(wx, wz) > 35 || this.water(wx, wz)) continue; // not on cliffs or in lakes
             const crawler = type === 'crawler';
             Object.assign(z, blank(), {
-                alive: true, type, state: crawler ? 'wander' : this.rng() < 0.35 ? 'idle' : 'wander',
+                alive: true, type, state: ctx.night > 0.5 ? 'chase' : crawler ? 'wander' : this.rng() < 0.35 ? 'idle' : 'wander',
                 x, z: zz, y: this.height(wx, wz), yaw: this.rng() * Math.PI * 2,
                 speedMul: 0.8 + this.rng() * 0.4, scale: 0.92 + this.rng() * 0.16,
                 wanderYaw: this.rng() * Math.PI * 2, thinkTimer: 1 + this.rng() * 4,

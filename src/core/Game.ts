@@ -5,6 +5,7 @@ import { Debug } from '@/core/Debug';
 import { Sky } from '@/environment/Sky';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { World } from '@/world/World';
+import { TunnelEntrances } from '@/world/TunnelEntrances';
 import { isTouchDevice, keyLabel, type ControlState, type InputManager } from '@/input/InputManager';
 import { VehicleController } from '@/vehicle/VehicleController';
 import { Vehicle } from '@/vehicle/Vehicle';
@@ -95,6 +96,7 @@ export class Game {
 
     private physics = new PhysicsWorld(this.time.fixedDt);
     private world: World;
+    private tunnels: TunnelEntrances;
     private sky: Sky;
     private input: InputManager;
     private controller = new VehicleController(VehicleConfig);
@@ -234,6 +236,7 @@ export class Game {
 
         // The world: start on a gentle trail near the world origin, ground built right away.
         this.world = new World(this.scene, this.physics, { ...WorldConfig, seed: o.seed });
+        this.tunnels = new TunnelEntrances(this.scene, this.world.generator, this.world.origin);
         this.world.chunks.setViewRadius(this.settings.viewRadius);
         if (o.vegetationAssets) {
             const s = this.settings;
@@ -269,7 +272,7 @@ export class Game {
         if (o.zombieAssets && Object.keys(o.zombieAssets).length) {
             const gen = this.world.generator;
             this.zombies = new ZombieManager(this.scene, o.zombieAssets,
-                { height: (x, z) => gen.height(x, z), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z) }, gen.seedHash);
+                { height: (x, z) => gen.height(x, z), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z), nearestRoad: (x, z, r) => gen.nearestRoad(x, z, r) }, gen.seedHash);
             this.zombies.trees = (x, z, radius, out: Obstacle[]) => this.treeField?.near(x, z, radius, out);
         }
         this.explosions = new Explosions(this.scene);
@@ -1174,9 +1177,11 @@ export class Game {
             this.houses?.shift();
             this.explosions.shift(shift.dx, shift.dz);
             this.weapons.shift(shift.dx, shift.dz);
+            this.tunnels.shift(shift.dx, shift.dz);
         }
 
         const p = this.vehicle.position;
+        this.tunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z));
         if (playing) {
             // Fell through the ground somehow → put it back on top.
             if (p.y < this.world.heightAt(p.x, p.z) - 5) this.resetVehicle();

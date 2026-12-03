@@ -16,6 +16,8 @@ export interface ChunkData {
     surface: Uint8Array;
     /** Per vertex, 0..255: how much of a worn trail this is (lighter, packed earth). */
     trail: Uint8Array;
+    /** Per vertex road distance, road coverage and dashed centre-line phase (4 floats). */
+    roadInfo: Float32Array;
     /** Trees, rocks and logs in this chunk (see VegetationPlacement: 8 floats each). */
     vegetation: Float32Array;
     /** Heights for a Rapier heightfield, column-major (ix * (n + 1) + iz). Only for collider-resolution chunks. */
@@ -48,8 +50,9 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
     const colors = new Float32Array(vertCount * 3);
     const surface = new Uint8Array(vertCount * 4);
     const trail = new Uint8Array(vertCount);
+    const roadInfo = new Float32Array(vertCount * 4);
     const grass: [number, number, number] = [0, 0, 0];
-    const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0 };
+    const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1 };
     const nrm = { x: 0, y: 1, z: 0 };
     const w = { grass: 0, dirt: 0, rock: 0, mud: 0 };
     let minY = Infinity, maxY = -Infinity;
@@ -72,6 +75,11 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
             grassColor(gen.dryness(wx, wz, s.height, s.valley), grass);
             colors[v] = grass[0]; colors[v + 1] = grass[1]; colors[v + 2] = grass[2];
             trail[j * (n + 1) + i] = Math.round(s.trail * 255);
+            const ri = (j * (n + 1) + i) * 4;
+            roadInfo[ri] = s.roadDistance;
+            roadInfo[ri + 1] = s.road;
+            roadInfo[ri + 2] = s.roadPhaseSin;
+            roadInfo[ri + 3] = s.roadPhaseCos;
             const sv = (j * (n + 1) + i) * 4;
             surface[sv] = w.grass * 255; surface[sv + 1] = w.dirt * 255; surface[sv + 2] = w.rock * 255; surface[sv + 3] = w.mud * 255;
             if (s.height < minY) minY = s.height;
@@ -92,6 +100,7 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
         colors.copyWithin(dst, src, src + 3);
         surface.copyWithin(k * 4, (src / 3) * 4, (src / 3) * 4 + 4);
         trail[k] = trail[src / 3];
+        roadInfo.copyWithin(k * 4, (src / 3) * 4, (src / 3) * 4 + 4);
         k++;
     };
     for (let i = 0; i <= n; i++) edge(i, 0);   // north (z = 0)
@@ -111,7 +120,7 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
     }
 
     const vegetation = placeVegetation(gen, cx, cz, size);
-    return { cx, cz, segments: n, size, positions, normals, colors, surface, trail, vegetation, colliderHeights, minY: minY - depth, maxY };
+    return { cx, cz, segments: n, size, positions, normals, colors, surface, trail, roadInfo, vegetation, colliderHeights, minY: minY - depth, maxY };
 }
 
 /** Triangle indices for a chunk with `n` segments (grid + skirts). Same for every chunk of that LOD, so cache it. */

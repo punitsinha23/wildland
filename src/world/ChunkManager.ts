@@ -279,6 +279,7 @@ export class ChunkManager {
         geometry.setAttribute('color', new THREE.BufferAttribute(d.colors, 3));
         geometry.setAttribute('surface', new THREE.BufferAttribute(d.surface, 4, true));
         geometry.setAttribute('trail', new THREE.BufferAttribute(d.trail, 1, true));
+        geometry.setAttribute('roadInfo', new THREE.BufferAttribute(d.roadInfo, 4));
         geometry.setIndex(new THREE.BufferAttribute(this.indexFor(d.segments), 1));
         // Bounds from the known extents (cheaper than scanning every vertex).
         const s = d.size;
