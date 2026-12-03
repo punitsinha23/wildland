@@ -26,5 +26,6 @@ dist-ssr
 # Source asset archives (unpack what the game needs into public/)
 *.zip
 
-# Original sound downloads in the project root (the game uses the copies in public/audio/)
+# Original sound downloads and raw models in the project root (the game uses the copies in public/)
 /*.mp3
+/*.glb

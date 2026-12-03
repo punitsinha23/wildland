@@ -69,8 +69,9 @@ export class Vehicle {
 
         // Headlights: one spot light (cheaper than two) from the front bumper, aimed ahead and slightly down.
         this.headlight = new THREE.SpotLight(0xfff1d6, 0, 90, THREE.MathUtils.degToRad(32), 0.45, 1.6);
-        this.headlight.position.set(0, 0.35, c.halfLength * 0.85);
-        this.headlight.target.position.set(0, -1.6, c.halfLength + 18);
+        const lamp = config.layout.headlight;
+        this.headlight.position.set(0, lamp.y, lamp.z);
+        this.headlight.target.position.set(0, -1.6, lamp.z + 18);
         this.root.add(this.headlight, this.headlight.target);
         this.root.traverse((o) => {
             const mats = (o as THREE.Mesh).isMesh ? [(o as THREE.Mesh).material].flat() : [];
@@ -154,43 +155,55 @@ export class Vehicle {
     }
 
     /**
-     * Use a loaded model: body parts stay where they are; each wheel mesh is moved into
-     * a pivot (suspension + steering) → spinner (rolling) pair, keeping its exact placement.
+     * Use a loaded model: body parts stay where they are; every mesh of each wheel (tyre and
+     * rim together) is moved into that wheel's pivot (suspension + steering) → spinner (rolling),
+     * keeping its exact placement.
      */
     private useModel(model: THREE.Group): void {
         this.root.add(model);
         this.root.updateMatrixWorld(true);
 
+        const wheelPattern = new RegExp(this.config.model.wheels, 'i');
         const wheelMeshes: THREE.Object3D[] = [];
-        model.traverse((o) => { if (/wheel/i.test(o.name) && (o as THREE.Mesh).isMesh) wheelMeshes.push(o); });
+        model.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh && namedBy(o, wheelPattern)) wheelMeshes.push(o);
+        });
 
+        // Group the parts by their nearest physics wheel mount (tyre + rim of a corner together).
+        const groups = this.physics.wheels.map(() => [] as THREE.Object3D[]);
         const center = new THREE.Vector3();
-        for (const w of this.physics.wheels) {
+        for (const mesh of wheelMeshes) {
+            new THREE.Box3().setFromObject(mesh).getCenter(center);
+            this.root.worldToLocal(center);
+            let best = 0, bestDist = Infinity;
+            this.physics.wheels.forEach((w, i) => {
+                const d = Math.hypot(center.x - w.mountLocal.x, center.z - w.mountLocal.z);
+                if (d < bestDist) { bestDist = d; best = i; }
+            });
+            groups[best].push(mesh);
+        }
+
+        this.physics.wheels.forEach((w, i) => {
             const pivot = new THREE.Group();
             const spinner = new THREE.Group();
             pivot.add(spinner);
             this.root.add(pivot);
 
-            // Nearest model wheel to this mount (compare in chassis space, ignoring height).
-            let best: THREE.Object3D | undefined;
-            let bestDist = Infinity;
-            for (const mesh of wheelMeshes) {
-                new THREE.Box3().setFromObject(mesh).getCenter(center);
-                this.root.worldToLocal(center);
-                const d = Math.hypot(center.x - w.mountLocal.x, center.z - w.mountLocal.z);
-                if (d < bestDist) { bestDist = d; best = mesh; }
-            }
-            if (best) {
-                new THREE.Box3().setFromObject(best).getCenter(center);
+            const parts = groups[i];
+            if (parts.length) {
+                const box = new THREE.Box3();
+                for (const mesh of parts) box.union(new THREE.Box3().setFromObject(mesh));
+                box.getCenter(center);
                 this.root.worldToLocal(center);
                 pivot.position.copy(center);
                 pivot.updateMatrixWorld(true);
-                spinner.attach(best); // keeps the mesh exactly where it was, now relative to the spinner
-                wheelMeshes.splice(wheelMeshes.indexOf(best), 1);
+                for (const mesh of parts) spinner.attach(mesh); // keeps each part exactly where it was
+            } else {
+                pivot.position.copy(w.mountLocal);
             }
             this.wheelPivots.push(pivot);
             this.wheelSpinners.push(spinner);
-        }
+        });
     }
 
     /** Box-and-cylinder stand-in car. */
@@ -246,4 +259,10 @@ export class Vehicle {
             this.wheelSpinners.push(spinner);
         }
     }
+}
+
+/** A part matches when its own name or an ancestor's does (GLB nodes wrap their meshes). */
+function namedBy(o: THREE.Object3D, pattern: RegExp): boolean {
+    for (let p: THREE.Object3D | null = o; p; p = p.parent) if (pattern.test(p.name)) return true;
+    return false;
 }

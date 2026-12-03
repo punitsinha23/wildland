@@ -10,6 +10,8 @@ import { VehicleController } from '@/vehicle/VehicleController';
 import { Vehicle } from '@/vehicle/Vehicle';
 import { FollowCamera } from '@/camera/FollowCamera';
 import { VehicleConfig } from '@/config/VehicleConfig';
+import { activateVehicle, vehicleConfig, type VehicleDef } from '@/config/Vehicles';
+import { loadVehicleModel, type LoadedVehicleModel } from '@/vehicle/VehicleModel';
 import { WorldConfig } from '@/config/WorldConfig';
 import type { AudioManager } from '@/audio/AudioManager';
 import { FlipPrompt } from '@/ui/FlipPrompt';
@@ -526,6 +528,40 @@ export class Game {
         }
         this.resetVehicle(this.world.origin.toRenderX(wx), this.world.origin.toRenderZ(wz), yaw);
         this.setState(next);
+    }
+
+    /**
+     * Swap the parked car (GaragePlan.md §5.3). Only allowed in the menu, where it doubles as a
+     * free 3D preview: the old body and model are removed and disposed, then the new one is built.
+     * Pass an already-loaded model to avoid a second download (the boot path does).
+     */
+    async setVehicle(def: VehicleDef, loaded?: LoadedVehicleModel): Promise<void> {
+        if (this._state !== 'menu') return;
+        const data = loaded ?? await loadVehicleModel(def);
+        activateVehicle(vehicleConfig(def, data.measured));
+        this.swapVehicle(data.model);
+    }
+
+    private swapVehicle(model: THREE.Group): void {
+        const old = this.vehicle;
+        const p = old.position.clone();
+        const yaw = old.yaw;
+
+        // These live in the old root but are reused: take them out before disposing it.
+        this.dashboard.removeFromParent();
+        this.weapons.detachTruck();
+        old.root.removeFromParent();
+        this.physics.world.removeRigidBody(old.body);
+        disposeObject(old.root);
+
+        const spawn = new THREE.Vector3(p.x, this.world.heightAt(p.x, p.z) + 1.2, p.z);
+        this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z), model);
+        this.vehicle.root.add(this.dashboard);
+        this.scene.add(this.vehicle.root);
+        this.weapons.setTruck(this.vehicle.root);
+        this.followCam.syncVehicleLayout();
+        this.followCam.snap();
+        this.resetVehicle(p.x, p.z, yaw);
     }
 
     /** End the run (out of fuel, wrecked, …). */
@@ -1101,7 +1137,7 @@ export class Game {
         }
 
         this.vehicle.render(this.time.alpha);
-        this.dashboard.visible = this._state !== 'menu' && this.followCam.mode === 'cockpit';
+        this.dashboard.visible = this._state !== 'menu' && this.followCam.mode === 'cockpit' && VehicleConfig.layout.dashboard;
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
@@ -1293,4 +1329,14 @@ export class Game {
         this.lastWX = this.world.origin.toWorldX(this.vehicle.position.x);
         this.lastWZ = this.world.origin.toWorldZ(this.vehicle.position.z);
     }
+}
+
+/** Free the geometry and materials under an object that is no longer used. */
+function disposeObject(root: THREE.Object3D): void {
+    root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.geometry?.dispose();
+        for (const m of [mesh.material].flat()) m?.dispose();
+    });
 }

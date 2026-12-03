@@ -9,6 +9,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { Vehicle } from '@/vehicle/Vehicle';
 import { VehicleConfig } from '@/config/VehicleConfig';
+import { vehicleConfig, Vehicles } from '@/config/Vehicles';
 import type { ControlState } from '@/input/InputManager';
 import type { SurfaceType } from '@/world/Surface';
 
@@ -27,9 +28,9 @@ function world(opts: { slopeDeg?: number; surface?: SurfaceType } = {}) {
     const normal = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
     const uphill = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
 
-    const spawn = (along = 0, height = 0.95, rot = q) => {
+    const spawn = (along = 0, height = 0.95, rot = q, config = VehicleConfig) => {
         const p = uphill.clone().multiplyScalar(along).addScaledVector(normal, 1 + height);
-        const car = new Vehicle(physics, structuredClone(VehicleConfig), p, () => opts.surface ?? 'dirt');
+        const car = new Vehicle(physics, structuredClone(config), p, () => opts.surface ?? 'dirt');
         car.body.setRotation(rot, true);
         car.resetAt(p.x, p.y, p.z, 0);
         car.body.setRotation(rot, true);
@@ -233,4 +234,25 @@ describe('M2 handling checklist', () => {
         console.log(`slalom at 80 km/h: min uprightness ${minUp.toFixed(2)}`);
         expect(minUp).toBeGreaterThan(0.8);
     });
+});
+
+/**
+ * Every vehicle must still pass the basic handling checks. These run on the tuned config
+ * (without a loaded model, so the Drifter's wheel positions stand in for auto-fit numbers):
+ * enough to catch a mass/torque/suspension tune that cannot climb or stay upright.
+ */
+describe('every vehicle drives', () => {
+    for (const def of Vehicles) {
+        it(`${def.name} climbs a 30° slope without tipping`, () => {
+            const w = world({ slopeDeg: 30 });
+            const car = w.spawn(-100, 0.95, w.q, vehicleConfig(def));
+            w.run(car, 1.5, input());
+            const start = along(car, w.uphill);
+            w.run(car, 6, input({ throttle: 1 }));
+            const climbed = along(car, w.uphill) - start;
+            console.log(`${def.id}: 30° climb ${climbed.toFixed(1)} m in 6 s, ${(car.physics.speed * 3.6).toFixed(0)} km/h`);
+            expect(climbed).toBeGreaterThan(15);
+            expect(car.physics.uprightness).toBeGreaterThan(0.8);
+        });
+    }
 });

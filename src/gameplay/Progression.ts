@@ -246,7 +246,25 @@ const targets: Record<string, object> = { vehicle: VehicleConfig, zombies: Gamep
 
 /** Every upgradeable value as it was before any upgrade (taken once, at load). */
 const base = new Map<string, number>();
-for (const u of Upgrades) for (const e of u.effects) base.set(e.path, readPath(e.path));
+/** The upgrade levels currently applied to the live configs (so a vehicle swap can re-apply them). */
+let appliedLevels: Progress['upgrades'] = {};
+
+/** Re-read every upgradeable value from the active configs (after switching vehicle). */
+export function snapshotBase(): void {
+    base.clear();
+    for (const u of Upgrades) for (const e of u.effects) base.set(e.path, readPath(e.path));
+}
+
+/**
+ * Re-snapshot the stock values after the active vehicle changed, then re-apply the levels
+ * already bought. This keeps upgrades as a percentage of each vehicle's own stock numbers.
+ */
+export function refreshUpgradeBase(): void {
+    snapshotBase();
+    applyUpgrades(appliedLevels);
+}
+
+snapshotBase();
 
 /** The original (un-upgraded) value of a config path, e.g. the stock fuel tank size. */
 export function baseValue(path: string): number {
@@ -258,6 +276,7 @@ export function baseValue(path: string): number {
  * times (it always starts from the originals), e.g. after each purchase.
  */
 export function applyUpgrades(levels: Progress['upgrades']): void {
+    appliedLevels = structuredClone(levels);
     const factor = new Map<string, number>();
     for (const u of Upgrades) {
         const level = levels[u.id] ?? 0;

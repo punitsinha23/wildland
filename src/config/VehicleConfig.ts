@@ -13,6 +13,26 @@ export const VehicleConfig = {
         url: 'models/jeep.fbx',
         scale: 0.0085,          // 85% of the original 5.7 m truck
         offset: { x: 0, y: -0.51, z: -0.115 },
+        /** Parts that are wheels (RegExp source, case-insensitive): they spin, steer and follow the suspension. */
+        wheels: 'wheel',
+    },
+
+    /**
+     * Where things sit on this vehicle (chassis space, metres; +x = left, +z = forward).
+     * Hand-tuned for the jeep; other vehicles get theirs from the model (vehicle/AutoFit.ts).
+     */
+    layout: {
+        /** The box zombies collide with: half-width, front and back. */
+        hitBox: { halfWidth: 1.05, front: 2.25, back: -2.9 },
+        /** Hood camera and first-person eye. */
+        hoodCamera: { x: 0, y: 1.5, z: 0.4 },
+        cockpitCamera: { x: 0.24, y: 0.97, z: -0.45 },
+        /** The model has no interior: add the simple first-person dashboard. */
+        dashboard: true,
+        /** Where the rifle fires from: the front side windows (half-width, height, forward). */
+        window: { side: 1.02, height: 1.05, forward: 0.35 },
+        /** Headlight position (front bumper). */
+        headlight: { y: 0.35, z: 2.04 },
     },
 
     mass: 2600,                              // kg — heavy: carries momentum, ploughs through bodies

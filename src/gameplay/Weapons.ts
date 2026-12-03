@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GameplayConfig } from '@/config/GameplayConfig';
+import { VehicleConfig } from '@/config/VehicleConfig';
 import { propMaterial } from '@/gameplay/Props';
 
 const TRACERS = 12;
@@ -45,8 +46,7 @@ export class Weapons {
     /** `truck`: the vehicle's root (shots leave from its windows). */
     constructor(scene: THREE.Scene, truck: THREE.Object3D, grenade: { geometry: THREE.BufferGeometry } | undefined) {
         this.scene = scene;
-        this.muzzle.position.set(-this.cfg.windowSide, this.cfg.windowHeight, this.cfg.windowForward);
-        truck.add(this.muzzle);
+        this.setTruck(truck);
         this.flash = new THREE.Sprite(new THREE.SpriteMaterial({
             color: 0xffd080, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
         }));
@@ -63,6 +63,19 @@ export class Weapons {
         // Thrown grenades are shown larger than life so you can follow them.
         this.grenadeGeo = grenade ? grenade.geometry.clone().scale(2.5, 2.5, 2.5) : new THREE.SphereGeometry(0.15, 8, 6);
         this.reset();
+    }
+
+    /** Move the firing point onto a new vehicle and take its window position from the layout. */
+    setTruck(truck: THREE.Object3D): void {
+        const window = VehicleConfig.layout.window;
+        this.muzzle.removeFromParent();
+        this.muzzle.position.set(-window.side, window.height, window.forward);
+        truck.add(this.muzzle);
+    }
+
+    /** Take the muzzle off the current vehicle (before its model is disposed). */
+    detachTruck(): void {
+        this.muzzle.removeFromParent();
     }
 
     /** Pick up a rifle (or more ammo if you already have one). Returns rounds added. */
@@ -102,7 +115,7 @@ export class Weapons {
         // Fire from the side the target is on (+x is the truck's left).
         if (aim) {
             const local = this.muzzle.parent!.worldToLocal(_v.copy(aim));
-            this.muzzle.position.x = (local.x >= 0 ? 1 : -1) * this.cfg.windowSide;
+            this.muzzle.position.x = (local.x >= 0 ? 1 : -1) * VehicleConfig.layout.window.side;
         }
 
         if (!trigger || this.cooldown > 0 || this.ammo <= 0) return false;

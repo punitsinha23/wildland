@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CameraMode } from '@/config/Settings';
+import { VehicleConfig } from '@/config/VehicleConfig';
 
 /** A camera mode's framing. `pitch` is the player's own tilt on top of the default angle (mouse drag). */
 export interface ModeView { distance: number; height: number; lookAhead: number; speedFov: number; pitch: number }
@@ -80,6 +81,14 @@ export class FollowCamera {
         this.camera = camera;
         this.groundHeight = groundHeight;
         this.bindMouse(element);
+        this.syncVehicleLayout();
+    }
+
+    /** Take the hood/cockpit seats from the active vehicle (chassis-space, per VehicleConfig.layout). */
+    syncVehicleLayout(): void {
+        const l = VehicleConfig.layout;
+        this.settings.hoodOffset.set(l.hoodCamera.x, l.hoodCamera.y, l.hoodCamera.z);
+        this.settings.cockpitOffset.set(l.cockpitCamera.x, l.cockpitCamera.y, l.cockpitCamera.z);
     }
 
     get mode(): CameraMode { return this._mode; }

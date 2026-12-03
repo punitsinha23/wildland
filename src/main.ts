@@ -2,7 +2,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import "@/ui/ui.css";
 import { App, type Assets } from "@/core/App";
 import { installErrorLogging } from "@/core/ErrorLog";
-import { VehicleConfig } from "@/config/VehicleConfig";
+import { activateVehicle, vehicleConfig, vehicleDef } from "@/config/Vehicles";
 import { loadVehicleModel } from "@/vehicle/VehicleModel";
 import { AudioManager } from "@/audio/AudioManager";
 import { loadVegetationAssets } from "@/world/VegetationAssets";
@@ -19,12 +19,22 @@ function boot() {
     // Capture uncaught errors before anything heavy starts loading.
     installErrorLogging();
     const audio = new AudioManager();
+    // Temporary Phase 1 picker: ?vehicle=ferrari (unknown ids fall back to the Drifter).
+    const def = vehicleDef(new URLSearchParams(location.search).get("vehicle"));
+    const vehicle = (async () => {
+        try {
+            const loaded = await loadVehicleModel(def);
+            activateVehicle(vehicleConfig(def, loaded.measured));
+            return loaded.model;
+        } catch (err) {
+            console.warn("Vehicle model failed to load, using placeholder:", err);
+            activateVehicle(vehicleConfig(def));
+            return undefined;
+        }
+    })();
     const assets: Promise<Assets> = Promise.all([
         RAPIER.init(),
-        loadVehicleModel(VehicleConfig).catch((err) => {
-            console.warn("Vehicle model failed to load, using placeholder:", err);
-            return undefined;
-        }),
+        vehicle,
         audio.load().catch((err) => console.warn("Sound failed to load, continuing without it:", err)),
         loadVegetationAssets().catch((err) => {
             console.warn("Trees and rocks failed to load, continuing without them:", err);

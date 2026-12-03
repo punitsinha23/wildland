@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GameplayConfig } from '@/config/GameplayConfig';
+import { VehicleConfig } from '@/config/VehicleConfig';
 import type { ClipName, ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieRenderer } from '@/gameplay/zombies/ZombieRenderer';
 import type { HordeContact } from '@/gameplay/zombies/HordePhysics';
@@ -96,10 +97,6 @@ export interface ZombieContext {
     toWorldZ: (z: number) => number;
 }
 
-/** Truck collision box (car space, metres) — matches VehicleConfig.chassis roughly, plus bumpers. */
-const CAR_HALF_WIDTH = 1.05;
-const CAR_FRONT = 2.25;
-const CAR_BACK = -2.9;
 const FADE_TIME = 0.25;
 const UP = new THREE.Vector3(0, 1, 0);
 const CHAIN_DELAY = 0.15; // s between a blast and the crawlers it sets off
@@ -532,9 +529,11 @@ export class ZombieManager {
         const lz = dx * sinY + dz * cosY;   // along the truck
         const lx = dx * cosY - dz * sinY;   // across it
         const r = t.radius;
+        // The truck's hit box comes from the active vehicle (chassis space: x across, z along).
+        const box = VehicleConfig.layout.hitBox;
         // Distance from the zombie to the box (0 = touching or inside).
-        const ox = Math.max(0, Math.abs(lx) - CAR_HALF_WIDTH);
-        const oz = Math.max(0, lz - CAR_FRONT, CAR_BACK - lz);
+        const ox = Math.max(0, Math.abs(lx) - box.halfWidth);
+        const oz = Math.max(0, lz - box.front, box.back - lz);
         const gap = Math.hypot(ox, oz) - r;
 
         if (t.explodes) {
@@ -565,8 +564,8 @@ export class ZombieManager {
                 return;
             }
             // Push it out through the nearest side of the box.
-            const px = CAR_HALF_WIDTH + r - Math.abs(lx);
-            const pf = CAR_FRONT + r - lz, pb = lz - (CAR_BACK - r);
+            const px = box.halfWidth + r - Math.abs(lx);
+            const pf = box.front + r - lz, pb = lz - (box.back - r);
             if (px < pf && px < pb) {
                 const s = Math.sign(lx) || 1;
                 z.x += cosY * px * s; z.z -= sinY * px * s;
