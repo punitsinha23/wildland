@@ -5,7 +5,8 @@ import type { LakeSpot } from '@/world/LakePlacement';
 import { WaterMaterial } from '@/world/WaterMaterial';
 
 const RESCAN = 60;    // metres of driving between rescans of the lake list
-const LIFT = 0.03;    // metres above the water level, against z-fighting with the shore
+const LIFT = 0.03;
+const RINGS = 28;     // radial rows of the lake mesh (denser toward the shore)    // metres above the water level, against z-fighting with the shore
 
 /**
  * Draws the lakes as flat, slightly transparent discs: one shared unit circle, one mesh per
@@ -21,7 +22,6 @@ export class Water {
     private origin: FloatingOrigin;
     private group = new THREE.Group();
     private material = new WaterMaterial();
-    private geometry = new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2);
     private meshes = new Map<string, THREE.Mesh>();
     private range: number;
     private lastX = NaN;
@@ -53,18 +53,63 @@ export class Water {
         for (const [id, mesh] of this.meshes) {
             if (want.has(id)) continue;
             this.group.remove(mesh);
+            mesh.geometry.dispose();
             this.meshes.delete(id);
         }
         for (const [id, lake] of want) {
             if (this.meshes.has(id)) continue;
-            const mesh = new THREE.Mesh(this.geometry, this.material.material);
-            mesh.scale.set(lake.radius, 1, lake.radius);
+            const mesh = new THREE.Mesh(this.buildGeometry(lake), this.material.material);
             mesh.position.set(this.origin.toRenderX(lake.x), lake.level + LIFT, this.origin.toRenderZ(lake.z));
             mesh.renderOrder = 2;
             mesh.receiveShadow = true;
             this.group.add(mesh);
             this.meshes.set(id, mesh);
         }
+    }
+
+    /**
+     * A flat polar grid over the lake (local metres, centred on the lake), each vertex tagged
+     * with how far the bed is below the water there (`aDepth`, negative on dry ground). The
+     * shader uses that for clarity, colour and the foam line. Rings bunch up toward the rim,
+     * where the shoreline is, so the foam follows the real edge of the water.
+     */
+    private buildGeometry(lake: LakeSpot): THREE.BufferGeometry {
+        const rings = RINGS;
+        const segs = Math.round(THREE.MathUtils.clamp(lake.radius * 0.7, 40, 128));
+        const verts = 1 + rings * segs;
+        const pos = new Float32Array(verts * 3);
+        const depth = new Float32Array(verts);
+        const level = lake.level;
+        depth[0] = level - this.gen.height(lake.x, lake.z);
+        let v = 1;
+        for (let k = 1; k <= rings; k++) {
+            const r = lake.radius * (1 - Math.pow(1 - k / rings, 1.6));
+            for (let j = 0; j < segs; j++, v++) {
+                const a = (j / segs) * Math.PI * 2;
+                const x = Math.cos(a) * r, z = Math.sin(a) * r;
+                pos[v * 3] = x;
+                pos[v * 3 + 2] = z;
+                depth[v] = level - this.gen.height(lake.x + x, lake.z + z);
+            }
+        }
+        const index: number[] = [];
+        for (let j = 0; j < segs; j++) index.push(0, 1 + ((j + 1) % segs), 1 + j);
+        for (let k = 1; k < rings; k++) {
+            const a0 = 1 + (k - 1) * segs, b0 = 1 + k * segs;
+            for (let j = 0; j < segs; j++) {
+                const j1 = (j + 1) % segs;
+                index.push(a0 + j, a0 + j1, b0 + j, a0 + j1, b0 + j1, b0 + j);
+            }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('aDepth', new THREE.BufferAttribute(depth, 1));
+        const normals = new Float32Array(verts * 3);
+        for (let i = 0; i < verts; i++) normals[i * 3 + 1] = 1;
+        geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        geo.setIndex(index);
+        geo.computeBoundingSphere();
+        return geo;
     }
 
     /** Floating-origin shift: move the discs back exactly like the terrain chunks. */
@@ -84,10 +129,12 @@ export class Water {
     get count(): number { return this.meshes.size; }
 
     dispose(): void {
-        for (const mesh of this.meshes.values()) this.group.remove(mesh);
+        for (const mesh of this.meshes.values()) {
+            this.group.remove(mesh);
+            mesh.geometry.dispose();
+        }
         this.meshes.clear();
         this.scene.remove(this.group);
-        this.geometry.dispose();
         this.material.dispose();
     }
 }

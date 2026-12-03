@@ -62,7 +62,11 @@ export const Vehicles: VehicleDef[] = [
             // The jeep FBX is in centimetres and faces +X; its exhaust smoke is baked in.
             yaw: -Math.PI / 2, scale: STOCK.model.scale, offset: STOCK.model.offset, drop: '^smoke',
         },
-        tune: { steering: { maxAngle: 34, speedFalloff: 0.055 }, tire: { friction: 0.98, grip: 0.72, maxLateralAccel: 5.6 } },
+        tune: {
+            steering: { maxAngle: 38, speedFalloff: 0.045 },
+            tire: { friction: 0.98, grip: 0.72, maxLateralAccel: 5.9 },
+            controls: { steerSpeed: 4.5 },
+        },
     },
     {
         id: 'rangerover', name: 'Range Rover Classic', price: 1200,
