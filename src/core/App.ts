@@ -2,7 +2,11 @@ import { installRotateCover, isPortraitPhone, onPortrait } from '@/ui/Screen';
 import { Garage } from '@/ui/Garage';
 import { saves } from '@/core/SaveService';
 import { clearSavedRun, describeRun, loadSavedRun, SAVED_RUN_KEY, saveRunAndBank, type SavedRun } from '@/gameplay/SaveGame';
-import { applyUpgrades, finalizeAndSaveRun, loadProgress, newRunId, PROGRESS_KEY, purchaseUpgrade, type BestKey, type Progress } from '@/gameplay/Progression';
+import {
+    applyUpgrades, equipVehicleAndSave, finalizeAndSaveRun, loadProgress, newRunId, PROGRESS_KEY,
+    purchaseUpgrade, purchaseVehicle, type BestKey, type Progress,
+} from '@/gameplay/Progression';
+import { vehicleDef, type VehicleId } from '@/config/Vehicles';
 import type { UpgradeId } from '@/config/UpgradeConfig';
 import type * as THREE from 'three';
 import { Game } from '@/core/Game';
@@ -24,6 +28,7 @@ import { keyLabel } from '@/input/InputManager';
 
 export interface Assets {
     vehicleModel?: THREE.Group;
+    vehicleId?: VehicleId;
     vegetationAssets?: VegetationAsset[];
     zombieAssets?: Partial<Record<ZombieType, ZombieAsset>>;
     props?: Props;
@@ -66,7 +71,11 @@ export class App {
     private guide = new GuideScreen();
     /** Coins, upgrades and personal bests kept between runs (M8). */
     private progress: Progress = loadProgress();
-    private garage = new Garage((id) => this.buy(id));
+    private garage: Garage;
+    /** The vehicle currently built in the world (booted with the equipped one). */
+    private activeVehicle: VehicleId = this.progress.equipped;
+    /** Serialises vehicle swaps: loading two models at once would race. */
+    private vehicleSwap: Promise<void> = Promise.resolve();
     /** Unique ID for the current active run (prevents double-banking across saves/continues/tabs). */
     private runId = newRunId();
     /** True once the current run has been finalized (or when sitting on the main menu). */
@@ -83,9 +92,15 @@ export class App {
         installRotateCover();
         // Upgrades bought in earlier sessions change the truck before anything is built.
         applyUpgrades(this.progress.upgrades);
+        this.garage = new Garage({
+            buyUpgrade: (id) => this.buy(id),
+            buyVehicle: (id) => this.buyNewVehicle(id),
+            equipVehicle: (id) => this.equip(id),
+        });
         this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.continueRun(), () => this.openGarage(),
             () => this.openSettings(), () => this.credits.open(() => {}), () => this.guide.open(this.input.bindings, false, () => {}));
         this.mainMenu.setBank(this.progress.bank);
+        this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
         this.mainMenu.setSaved(this.saved && describeRun(this.saved));
         this.pauseMenu = new PauseMenu({
             resume: () => this.resume(),
@@ -127,8 +142,10 @@ export class App {
                 this.progress = loadProgress();
                 if (!this.game || this.game.state === 'menu' || this.game.state === 'gameOver') {
                     applyUpgrades(this.progress.upgrades);
+                    void this.showVehicle(this.progress.equipped);
                 }
                 this.mainMenu.setBank(this.progress.bank);
+                this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
                 if (this.garage.visible) this.garage.render(this.progress);
             }
             if (e.key === saves.storageKey(SAVED_RUN_KEY) || e.key === null) {
@@ -185,7 +202,7 @@ export class App {
         const pending = this.pending;
         this.pending = null;
         if (pending === 'play') this.enter();
-        else if (pending === 'continue') this.enterSaved();
+        else if (pending === 'continue') void this.enterSaved();
     }
 
     /** Settings changed (menu, keys): save and push them everywhere. */
@@ -232,6 +249,16 @@ export class App {
     /** From the menu into the game (only waits if terrain is still building). */
     private enter(): void {
         if (isPortraitPhone()) return; // the rotate cover is up; Play can be pressed again once it's sideways
+        void this.startRun();
+    }
+
+    /** Put the equipped vehicle in the world, then start a fresh run. */
+    private async startRun(): Promise<void> {
+        if (isPortraitPhone()) return;
+        await this.showVehicle(this.progress.equipped).catch((err) => {
+            console.warn('Could not load the equipped vehicle; driving the current one:', err);
+        });
+        if (isPortraitPhone()) return;
         applyUpgrades(this.progress.upgrades);
         this.runId = newRunId();
         this.runSaved = false;
@@ -259,18 +286,28 @@ export class App {
             this.loading.show();
             return;
         }
-        this.enterSaved();
+        void this.enterSaved();
     }
 
-    /** Put the saved run back (stats, weapons, time of day, place) and drive on. */
-    private enterSaved(): void {
+    /** Put the saved run back (stats, weapons, time of day, place, vehicle) and drive on. */
+    private async enterSaved(): Promise<void> {
+        const s = this.saved;
+        if (isPortraitPhone() || !s || !this.game) return;
+        // The saved run keeps the car it was saved in, even if the garage has equipped another.
+        if (this.activeVehicle !== s.vehicleId) {
+            this.loading.set(0.1, `Loading ${vehicleDef(s.vehicleId).name}…`);
+            this.loading.show();
+        }
+        await this.showVehicle(s.vehicleId).catch((err) => {
+            console.warn('Could not load the saved vehicle; continuing in the current one:', err);
+        });
         if (isPortraitPhone() || !this.saved || !this.game) return;
         applyUpgrades(this.progress.upgrades);
-        this.runId = this.saved.runId;
+        this.runId = s.runId;
         this.runSaved = true;
         this.runFinished = false;
         this.mainMenu.hide();
-        this.game.restart('loading', this.saved);
+        this.game.restart('loading', s);
         this.waitForWorld();
         this.game.hud.toast('Saved game loaded', 2.2, 'save');
     }
@@ -427,6 +464,72 @@ export class App {
         this.audio?.coin();
     }
 
+    /** Buy a vehicle (buying also equips it) and show it behind the menu. */
+    private buyNewVehicle(id: VehicleId): void {
+        const def = vehicleDef(id);
+        const res = purchaseVehicle(id, def.price);
+        this.progress = res.progress;
+        this.mainMenu.setBank(this.progress.bank);
+        this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
+        if (!res.ok) {
+            this.garage.setError('Could not save purchase — browser storage is blocked or full.');
+            this.garage.render(this.progress);
+            return;
+        }
+        if (!res.bought) {
+            this.garage.render(this.progress);
+            return;
+        }
+        this.garage.setError(null);
+        this.garage.render(this.progress);
+        this.audio?.coin();
+        void this.equipInWorld(id);
+    }
+
+    /** Equip a vehicle you own, for the next run and as the menu preview. */
+    private equip(id: VehicleId): void {
+        const res = equipVehicleAndSave(id);
+        this.progress = res.progress;
+        this.mainMenu.setBank(this.progress.bank);
+        this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
+        if (!res.ok) {
+            this.garage.setError('Could not save the vehicle choice — browser storage is blocked or full.');
+            this.garage.render(this.progress);
+            return;
+        }
+        this.garage.setError(null);
+        this.garage.render(this.progress);
+        if (res.equipped) void this.equipInWorld(id);
+    }
+
+    /** Swap the chosen vehicle into the parked car, with a Loading state on its garage card. */
+    private async equipInWorld(id: VehicleId): Promise<void> {
+        this.garage.setLoading(id, true);
+        try {
+            await this.showVehicle(id);
+        } catch (err) {
+            console.warn('Could not load the vehicle model:', err);
+            this.garage.setError(`${vehicleDef(id).name} was bought, but its model could not be loaded. Try reloading.`);
+        } finally {
+            this.garage.setLoading(id, false);
+            this.garage.render(this.progress);
+        }
+    }
+
+    /**
+     * Put `id` in the parked car (menu or game-over only). Swaps are serialised so two quick
+     * clicks can't load and build two models at once.
+     */
+    private showVehicle(id: VehicleId): Promise<void> {
+        const swap = async () => {
+            if (!this.game || this.activeVehicle === id) return;
+            if (await this.game.setVehicle(vehicleDef(id))) this.activeVehicle = id;
+        };
+        const task = this.vehicleSwap.then(swap, swap);
+        this.vehicleSwap = task.catch(() => {});
+        return task;
+    }
+
     private openSettings(): void {
         // Settings sits on top of the menu that opened it; Back returns there with focus restored.
         const from = document.activeElement as HTMLElement | null;
@@ -435,9 +538,19 @@ export class App {
 
     /** A fresh run (pause → Restart run, or game over → Try again): ends this run and its save. */
     private restart(): void {
+        void this.restartRun();
+    }
+
+    private async restartRun(): Promise<void> {
         if (!this.game) return;
         this.finalizeCurrentRun(); // restarting from pause still keeps the coins collected so far
         this.discardSave();
+        // The next run uses whatever the garage has equipped (buying/equipping on the game-over
+        // screen can change it without a live preview).
+        if (this.game.state === 'paused') this.game.setState('menu');
+        await this.showVehicle(this.progress.equipped).catch((err) => {
+            console.warn('Could not load the equipped vehicle; restarting in the current one:', err);
+        });
         this.runId = newRunId();
         this.runSaved = false;
         this.runFinished = false;
@@ -459,7 +572,12 @@ export class App {
         this.gameOver.hide();
         this.game.restart('menu');
         this.mainMenu.setBank(this.progress.bank);
+        this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
         this.mainMenu.open(this.input.bindings);
+        // The menu always shows the equipped car, not the one the finished run used.
+        void this.showVehicle(this.progress.equipped).catch((err) => {
+            console.warn('Could not load the equipped vehicle; the menu keeps the last one:', err);
+        });
     }
 }
 

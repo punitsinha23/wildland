@@ -1,4 +1,5 @@
 import { saves, type SaveService } from '@/core/SaveService';
+import { isVehicleId, type VehicleId } from '@/config/VehicleIds';
 import { newRunStats, type RunStats } from '@/gameplay/RunStats';
 import {
     creditRunCoins,
@@ -28,6 +29,8 @@ export interface RunSnapshot {
     collected: string[];
     /** Kills when tonight began (-1 by day), for the dawn summary. */
     killsAtDusk: number;
+    /** The vehicle this run is being driven in (GaragePlan.md phase 2). */
+    vehicleId: VehicleId;
 }
 
 export interface SavedRun extends RunSnapshot {
@@ -102,6 +105,8 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         ? Math.floor(raw.killsAtDusk)
         : -1;
 
+    const vehicleId: VehicleId = isVehicleId(raw.vehicleId) ? raw.vehicleId : 'drifter';
+
     const savedAt = nonNegInt(raw.savedAt);
     const seed = raw.seed;
     const runId = typeof raw.runId === 'string' && raw.runId.length > 0
@@ -121,6 +126,7 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         car: { x: cx, z: cz, yaw: cyaw },
         collected,
         killsAtDusk,
+        vehicleId,
     };
 }
 
@@ -157,6 +163,7 @@ export function writeSavedRun(
             grenades: nonNegInt(snap.weapons.grenades),
         },
         collected: [...snap.collected],
+        vehicleId: isVehicleId(snap.vehicleId) ? snap.vehicleId : 'drifter',
         version: 1,
         seed,
         savedAt: Date.now(),

@@ -1,5 +1,8 @@
 import { VehicleConfig, type VehicleConfigType } from '@/config/VehicleConfig';
+import { VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { refreshUpgradeBase } from '@/gameplay/Progression';
+
+export { VEHICLE_IDS, type VehicleId };
 
 /**
  * The vehicles you can drive (GaragePlan.md §4.1, §5.4). Each is the stock Drifter config with
@@ -9,8 +12,6 @@ import { refreshUpgradeBase } from '@/gameplay/Progression';
  * The chosen vehicle is written INTO the live `VehicleConfig` object (`activateVehicle`), so
  * physics, fuel, damage, upgrades and the debug panel keep reading the one config they know.
  */
-export type VehicleId = 'drifter' | 'rangerover' | 'ferrari';
-
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
 
 export interface VehicleModelDef {

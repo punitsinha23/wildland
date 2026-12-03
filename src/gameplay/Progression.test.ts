@@ -8,7 +8,10 @@ import {
     bankRun,
     baseValue,
     buyUpgrade,
+    buyVehicle,
     creditRunCoins,
+    equipVehicle,
+    equipVehicleAndSave,
     finalizeAndSaveRun,
     finalizeRun,
     loadProgress,
@@ -16,6 +19,7 @@ import {
     nextCost,
     PROGRESS_KEY,
     purchaseUpgrade,
+    purchaseVehicle,
     sanitizeProgress,
     saveProgress,
     upgradeLevel,
@@ -67,6 +71,7 @@ function makeSnapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
         car: { x: 120, z: -80, yaw: 1.2 },
         collected: ['0,0:fuel'],
         killsAtDusk: -1,
+        vehicleId: 'drifter',
         ...overrides,
     };
 }
@@ -98,6 +103,57 @@ describe('progression (M8)', () => {
         expect(nextCost(p, tank)).toBeNull();
         expect(buyUpgrade(p, 'tank')).toBe(false); // maxed
         expect(p.bank).toBe(10_000 - tank.costs.reduce((a, b) => a + b, 0));
+    });
+
+    it('buys a vehicle once, only when affordable, and equips what you own', () => {
+        const p = newProgress();
+        expect(p.owned).toEqual(['drifter']);
+        expect(p.equipped).toBe('drifter');
+        expect(buyVehicle(p, 'rangerover', 1200)).toBe(false); // broke
+        p.bank = 3000;
+        expect(buyVehicle(p, 'rangerover', 1200)).toBe(true);
+        expect(p.bank).toBe(1800);
+        expect(p.owned).toContain('rangerover');
+        expect(p.equipped).toBe('rangerover'); // buying selects it
+        expect(buyVehicle(p, 'rangerover', 1200)).toBe(false); // never charge twice
+        expect(p.bank).toBe(1800);
+        expect(buyVehicle(p, 'drifter', 0)).toBe(false); // already owned
+        expect(equipVehicle(p, 'ferrari')).toBe(false); // not owned
+        expect(p.equipped).toBe('rangerover');
+        expect(equipVehicle(p, 'drifter')).toBe(true);
+        expect(p.equipped).toBe('drifter');
+    });
+
+    it('records vehicle ownership and equipment in saved progress (and defaults old files)', () => {
+        const store = new MemorySaveService();
+        const bought = purchaseVehicle('ferrari', 2500, store);
+        expect(bought.ok).toBe(true);
+        expect(bought.bought).toBe(false); // fresh store: no coins
+
+        saveProgress(Object.assign(newProgress(), {
+            bank: 5000,
+            owned: ['drifter'],
+            equipped: 'drifter',
+        }), store);
+        const buy = purchaseVehicle('ferrari', 2500, store);
+        expect(buy.ok).toBe(true);
+        expect(buy.bought).toBe(true);
+        expect(loadProgress(store).equipped).toBe('ferrari');
+        expect(loadProgress(store).bank).toBe(2500);
+
+        const equip = equipVehicleAndSave('drifter', store);
+        expect(equip.ok).toBe(true);
+        expect(equip.equipped).toBe(true);
+        expect(loadProgress(store).equipped).toBe('drifter');
+
+        // An old progress file has no vehicle fields: the Drifter is owned and equipped.
+        const old = sanitizeProgress({ bank: 40, upgrades: { tank: 1 } });
+        expect(old.owned).toEqual(['drifter']);
+        expect(old.equipped).toBe('drifter');
+        // Unknown/tampered ids are ignored; an unowned equipped car falls back.
+        const tampered = sanitizeProgress({ owned: ['rangerover', 'nope', 'rangerover'], equipped: 'ferrari' });
+        expect(tampered.owned).toEqual(['drifter', 'rangerover']);
+        expect(tampered.equipped).toBe('drifter');
     });
 
     it('applies levels from the original values, without compounding', () => {
@@ -217,6 +273,11 @@ describe('coin system validation & anti-exploit guarantees', () => {
         expect(legacy!.weapons).toEqual({ hasGun: true, ammo: 50, grenades: 0 });
         expect(legacy!.timeOfDay).toBe(2);
         expect(legacy!.collected).toEqual(['a']);
+        expect(legacy!.vehicleId).toBe('drifter'); // old saves had no vehicle
+
+        // A saved run keeps the vehicle it was saved in.
+        const saved = writeSavedRun('seed', { ...makeSnapshot(), vehicleId: 'rangerover' }, 'r1', 0, new MemorySaveService());
+        expect(saved.saved.vehicleId).toBe('rangerover');
 
         // NaN car coordinates must be rejected
         expect(sanitizeSavedRun({

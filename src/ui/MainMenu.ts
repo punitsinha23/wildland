@@ -14,6 +14,8 @@ export class MainMenu extends Layer {
     private side = h('div', { class: 'menu-controls' });
     private status = h('div', { class: 'hint menu-status' });
     private bankAmount = h('span');
+    /** The equipped vehicle's name, next to the Garage button's coins. */
+    private equippedName = h('span', { class: 'equipped-name' });
     /** The saved run, described ("2 nights survived · …"), or null. */
     private saved: string | null = null;
     private continueInfo = h('span', { class: 'continue-info' });
@@ -52,6 +54,7 @@ export class MainMenu extends Layer {
                     h('div', { class: 'hint' }, 'Same seed, same world. Share it with friends.'),
                     h('div', { class: 'menu-gap' }),
                     h('button', { class: 'btn wide garage-btn', onclick: onGarage }, icon('garage'), 'Garage',
+                        this.equippedName,
                         h('span', { class: 'bank-chip', title: 'Coins in the bank' }, icon('coin'), this.bankAmount)),
                     h('button', { class: 'btn wide', onclick: onSettings }, icon('gear'), 'Settings'),
                     h('button', { class: 'btn wide', onclick: onGuide }, icon('skull'), 'How to survive'),
@@ -84,6 +87,11 @@ export class MainMenu extends Layer {
     /** Coins in the bank, shown on the Garage button. */
     setBank(coins: number): void {
         this.bankAmount.textContent = String(coins);
+    }
+
+    /** The car the next run starts in, shown on the Garage button. */
+    setEquipped(name: string): void {
+        this.equippedName.textContent = name;
     }
 
     /** Small line under the buttons ("Preparing the world…"); empty hides it. */

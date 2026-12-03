@@ -2,12 +2,13 @@
 
 Turn the garage from an upgrades-only screen into the game's long-term goal: **buy new vehicles**, **buy shop-only weapons**, and **equip them for every run**. Coins already bank when you save or when a run ends (see `gameplay/Progression.ts`), so everything here is bought from the same bank.
 
-Status: **Phase 1 complete; Phase 2 next** (as of 2026-12-03; see the checklist in §8). Builds on M8 (Progression & Upgrades) in `Plan.md`.
+Status: **Phase 2 complete; Phase 3 next** (as of 2026-12-03; see the checklist in §8). Builds on M8 (Progression & Upgrades) in `Plan.md`.
 
 > **Where the code differs from this plan so far:**
 > - `selectVehicle(def, fit)` (§4.1) is split in two in `config/Vehicles.ts`: `vehicleConfig(def, measured)` builds the config and `activateVehicle(cfg)` writes it into the live `VehicleConfig`.
 > - `VehicleModelDef` uses `front` (a regex naming a front wheel; the model is turned so it faces +Z) and `autoFit: boolean`. A model with no named `front` part can set `yaw` instead (the Drifter's jeep FBX).
 > - Per-vehicle positions (zombie hit box, hood and cockpit cameras, dashboard, rifle window, headlight) live in a new `VehicleConfig.layout` block.
+> - `Progress.owned` is a list of vehicle ids (the Drifter is always in it) and buying a vehicle equips it immediately; `SavedRun.vehicleId` lets Continue restore the car the run was saved in.
 
 ---
 
@@ -246,11 +247,11 @@ Each phase ends playable and is committed and pushed on its own.
 - **Done when:** you can drive the Range Rover and the Ferrari via `?vehicle=`, the wheels sit in their arches, spin and steer, and each feels different.
 
 ### Phase 2: Vehicles tab
-- [ ] `Progress.owned` / `equipped`, with defaults for old saves; `buyVehicle()` / `equipVehicle()` (atomic, like `purchaseUpgrade`).
-- [ ] Tabs in `Garage.ts`; vehicle cards with stat bars and Buy / Equip / Equipped / Loading.
-- [ ] Preview swap behind the menu; boot loads only the equipped vehicle.
-- [ ] `SavedRun.vehicleId`; Continue uses it.
-- [ ] Tests: can't buy without coins, buying twice doesn't charge twice, equip persists, old progress files load.
+- [x] `Progress.owned` / `equipped`, with defaults for old saves; `buyVehicle()` / `equipVehicle()` (atomic, like `purchaseUpgrade`). Buying also equips.
+- [x] Tabs in `Garage.ts`; vehicle cards with stat bars and Buy / Equip / Equipped / Loading.
+- [x] Preview swap behind the menu; boot loads only the equipped vehicle.
+- [x] `SavedRun.vehicleId`; Continue uses it (even if the garage has equipped another car since).
+- [x] Tests: can't buy without coins, buying twice doesn't charge twice, equip persists, old progress files load.
 - **Done when:** you buy the Range Rover in the garage, drive it, save, quit, and Continue in it.
 
 ### Phase 3: Armory

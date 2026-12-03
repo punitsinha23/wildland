@@ -11,6 +11,7 @@ import { Vehicle } from '@/vehicle/Vehicle';
 import { FollowCamera } from '@/camera/FollowCamera';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { activateVehicle, vehicleConfig, type VehicleDef } from '@/config/Vehicles';
+import type { VehicleId } from '@/config/VehicleIds';
 import { loadVehicleModel, type LoadedVehicleModel } from '@/vehicle/VehicleModel';
 import { WorldConfig } from '@/config/WorldConfig';
 import type { AudioManager } from '@/audio/AudioManager';
@@ -75,6 +76,8 @@ export interface GameOptions {
     vegetationAssets?: VegetationAsset[];
     zombieAssets?: Partial<Record<ZombieType, ZombieAsset>>;
     props?: Props;
+    /** Which vehicle `vehicleModel` is (for saves). */
+    vehicleId?: VehicleId;
 }
 
 /** Items that go in the inventory (keys 1 / 2). */
@@ -204,10 +207,13 @@ export class Game {
     /** Seeded PRNG for zombie coin/item drops so drops match the world seed. */
     private dropRng: () => number;
     readonly seed: string;
+    /** The vehicle currently built (save files and the garage both need it). */
+    private _vehicleId: VehicleId;
 
     constructor(o: GameOptions) {
         this.settings = o.settings;
         this.seed = o.seed;
+        this._vehicleId = o.vehicleId ?? 'drifter';
         this.dropRng = alea(`${o.seed}:drops`);
         this.input = o.input;
         if (isTouchDevice()) this.touch = new TouchControls(this.input);
@@ -300,6 +306,9 @@ export class Game {
     }
 
     get state(): RunState { return this._state; }
+
+    /** Which vehicle is in the world right now. */
+    get vehicleId(): VehicleId { return this._vehicleId; }
 
     setState(s: RunState): void {
         if (s === this._state) return;
@@ -481,6 +490,7 @@ export class Game {
             car: { x: this.world.origin.toWorldX(p.x), z: this.world.origin.toWorldZ(p.z), yaw: this.vehicle.yaw },
             collected: this.pickups.collectedIds,
             killsAtDusk: this.killsAtDusk,
+            vehicleId: this._vehicleId,
         };
     }
 
@@ -518,6 +528,7 @@ export class Game {
             this.dayNight.time = saved.timeOfDay;
             this.pickups.restoreCollected(saved.collected);
             this.killsAtDusk = saved.killsAtDusk;
+            this._vehicleId = saved.vehicleId;
             this.freshRun = false; // no "Gather while it's light" banner on a continued run
             ({ x: wx, z: wz, yaw } = saved.car);
             // Terrain can change between versions: never resume a run inside a lake.
@@ -531,15 +542,18 @@ export class Game {
     }
 
     /**
-     * Swap the parked car (GaragePlan.md §5.3). Only allowed in the menu, where it doubles as a
-     * free 3D preview: the old body and model are removed and disposed, then the new one is built.
+     * Swap the parked car (GaragePlan.md §5.3). Allowed in the menu (a free 3D preview) and on
+     * the game-over screen (the next run starts in it); never mid-run. Returns false if the game
+     * is in a state where swapping isn't safe.
      * Pass an already-loaded model to avoid a second download (the boot path does).
      */
-    async setVehicle(def: VehicleDef, loaded?: LoadedVehicleModel): Promise<void> {
-        if (this._state !== 'menu') return;
+    async setVehicle(def: VehicleDef, loaded?: LoadedVehicleModel): Promise<boolean> {
+        if (this._state !== 'menu' && this._state !== 'gameOver') return false;
         const data = loaded ?? await loadVehicleModel(def);
         activateVehicle(vehicleConfig(def, data.measured));
         this.swapVehicle(data.model);
+        this._vehicleId = def.id;
+        return true;
     }
 
     private swapVehicle(model: THREE.Group): void {

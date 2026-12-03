@@ -1,6 +1,7 @@
 import { Upgrades, type UpgradeDef, type UpgradeId } from '@/config/UpgradeConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
+import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { saves, type SaveService } from '@/core/SaveService';
 import type { RunStats } from '@/gameplay/RunStats';
 
@@ -34,11 +35,16 @@ export interface Progress {
     credited: Record<string, number>;
     /** Run IDs whose completion (`runs++` and `best` records) was already recorded. */
     finalized: string[];
+    /** Vehicles bought (the Drifter is always owned). */
+    owned: VehicleId[];
+    /** The vehicle the next run starts in. */
+    equipped: VehicleId;
 }
 
 export const PROGRESS_KEY = 'progress.v1';
 const MAX_RUN_HISTORY = 24;
 const UPGRADE_MAX = new Map<UpgradeId, number>(Upgrades.map((u) => [u.id, u.costs.length]));
+const STARTER_VEHICLE: VehicleId = VEHICLE_IDS[0];
 
 export function newProgress(): Progress {
     return {
@@ -48,6 +54,8 @@ export function newProgress(): Progress {
         runs: 0,
         credited: {},
         finalized: [],
+        owned: [STARTER_VEHICLE],
+        equipped: STARTER_VEHICLE,
     };
 }
 
@@ -111,6 +119,15 @@ export function sanitizeProgress(raw: unknown): Progress {
         }
     }
 
+    // Vehicles: old progress files have neither field, so they get the starter car.
+    if (Array.isArray(raw.owned)) {
+        for (const item of raw.owned) {
+            if (isVehicleId(item) && !p.owned.includes(item)) p.owned.push(item);
+        }
+    }
+    if (isVehicleId(raw.equipped) && p.owned.includes(raw.equipped)) p.equipped = raw.equipped;
+    else p.equipped = STARTER_VEHICLE;
+
     return p;
 }
 
@@ -147,6 +164,29 @@ export function buyUpgrade(p: Progress, id: UpgradeId): boolean {
     if (cost === null || bank < cost) return false;
     p.bank = bank - cost;
     p.upgrades[id] = upgradeLevel(p, id) + 1;
+    return true;
+}
+
+export function ownsVehicle(p: Progress, id: VehicleId): boolean {
+    return p.owned.includes(id);
+}
+
+/** Buy a vehicle if it's affordable and not already owned; buying also equips it. */
+export function buyVehicle(p: Progress, id: VehicleId, price: number): boolean {
+    if (ownsVehicle(p, id)) return false;
+    const cost = nonNegInt(price);
+    const bank = nonNegInt(p.bank);
+    if (bank < cost) return false;
+    p.bank = bank - cost;
+    p.owned.push(id);
+    p.equipped = id;
+    return true;
+}
+
+/** Choose a vehicle for the next run. Only one you own can be equipped. */
+export function equipVehicle(p: Progress, id: VehicleId): boolean {
+    if (!ownsVehicle(p, id)) return false;
+    p.equipped = id;
     return true;
 }
 
@@ -225,6 +265,22 @@ export function purchaseUpgrade(id: UpgradeId, store: SaveService = saves): { ok
     if (!buyUpgrade(latest, id)) return { ok: true, bought: false, progress: latest };
     const ok = saveProgress(latest, store);
     return { ok, bought: ok, progress: ok ? latest : loadProgress(store) };
+}
+
+/** Reload latest progress, buy a vehicle if affordable, and persist atomically. */
+export function purchaseVehicle(id: VehicleId, price: number, store: SaveService = saves): { ok: boolean; bought: boolean; progress: Progress } {
+    const latest = loadProgress(store);
+    if (!buyVehicle(latest, id, price)) return { ok: true, bought: false, progress: latest };
+    const ok = saveProgress(latest, store);
+    return { ok, bought: ok, progress: ok ? latest : loadProgress(store) };
+}
+
+/** Reload latest progress, equip an owned vehicle, and persist atomically. */
+export function equipVehicleAndSave(id: VehicleId, store: SaveService = saves): { ok: boolean; equipped: boolean; progress: Progress } {
+    const latest = loadProgress(store);
+    if (!equipVehicle(latest, id)) return { ok: true, equipped: false, progress: latest };
+    const ok = saveProgress(latest, store);
+    return { ok, equipped: ok, progress: ok ? latest : loadProgress(store) };
 }
 
 /** Reload latest progress, finalize a run (idempotently by runId), and persist. */

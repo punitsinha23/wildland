@@ -378,6 +378,21 @@ kbd {
 .bank .icon, .bank-chip .icon, .cost .icon, .earned .icon { color: #ffc83d; }
 .garage-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 900px) and (min-height: 521px) { .garage-cards { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
+.vehicle-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.vehicle-card { gap: 10px; cursor: pointer; }
+.vehicle-card.locked { cursor: default; }
+.vehicle-card.equipped { border-color: rgba(226, 112, 45, 0.8); background: rgba(226, 112, 45, 0.1); }
+.vehicle-card .vehicle-name { font: 700 18px var(--ui-font); }
+.vehicle-stats { display: flex; flex-direction: column; gap: 5px; flex: 1; }
+.vehicle-stat { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 8px; }
+.vehicle-stat .stat-name { font: 600 10px var(--ui-font); text-transform: uppercase; letter-spacing: 0.07em; color: var(--ui-dim); }
+.vehicle-bar { display: flex; gap: 3px; }
+.vehicle-bar span { flex: 1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); }
+.vehicle-bar span.on { background: var(--ui-accent); }
+.vehicle-card.equipped .vehicle-bar span.on { background: var(--ui-accent-hi); }
+.vehicle-card .vehicle-buy { margin-top: 2px; }
+.vehicle-card .vehicle-buy.equipped { opacity: 1; color: var(--ui-accent-hi); border-color: rgba(226, 112, 45, 0.6); }
+.vehicle-card .vehicle-buy[disabled]:not(.equipped) { opacity: 0.55; cursor: default; }
 .upgrade-card { display: flex; flex-direction: column; gap: 6px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--ui-line);
     border-radius: 11px; padding: 12px; }
 .upgrade-card.maxed { border-color: rgba(127, 194, 90, 0.45); }
@@ -407,6 +422,7 @@ kbd {
 .bank-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; font: 700 13px var(--ui-font); padding: 3px 8px;
     border-radius: 999px; background: rgba(255, 200, 61, 0.14); color: #ffe39a; font-variant-numeric: tabular-nums; }
 .bank-chip .icon { margin: 0 !important; width: 14px; height: 14px; }
+.equipped-name { margin-left: 8px; font: 600 12px var(--ui-font); color: var(--ui-dim); }
 /* Game over: coins banked, and personal bests broken. */
 .game-over .earned { display: flex; align-items: center; justify-content: center; gap: 6px; font: 600 15px var(--ui-font); color: #ffe39a; margin: -8px 0 16px; }
 .stat.record { border: 1px solid rgba(255, 200, 61, 0.6); background: rgba(255, 200, 61, 0.1); }
@@ -522,6 +538,12 @@ kbd {
     .garage-head { margin-bottom: 8px; }
     .bank { font-size: 17px; padding: 4px 12px; }
     .garage-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+    .vehicle-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .vehicle-card { padding: 8px; gap: 5px; }
+    .vehicle-card .vehicle-name { font-size: 14px; }
+    .vehicle-stat { grid-template-columns: 46px 1fr; gap: 5px; }
+    .vehicle-stat .stat-name { font-size: 9px; }
+    .vehicle-bar span { height: 4px; }
     .upgrade-card { padding: 8px; gap: 4px; }
     .upgrade-top { flex-direction: column; align-items: flex-start; gap: 4px; }
     .upgrade-icon { width: 30px; height: 30px; }

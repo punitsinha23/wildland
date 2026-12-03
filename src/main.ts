@@ -3,6 +3,7 @@ import "@/ui/ui.css";
 import { App, type Assets } from "@/core/App";
 import { installErrorLogging } from "@/core/ErrorLog";
 import { activateVehicle, vehicleConfig, vehicleDef } from "@/config/Vehicles";
+import { loadProgress } from "@/gameplay/Progression";
 import { loadVehicleModel } from "@/vehicle/VehicleModel";
 import { AudioManager } from "@/audio/AudioManager";
 import { loadVegetationAssets } from "@/world/VegetationAssets";
@@ -19,8 +20,8 @@ function boot() {
     // Capture uncaught errors before anything heavy starts loading.
     installErrorLogging();
     const audio = new AudioManager();
-    // Temporary Phase 1 picker: ?vehicle=ferrari (unknown ids fall back to the Drifter).
-    const def = vehicleDef(new URLSearchParams(location.search).get("vehicle"));
+    // Load only the vehicle the garage has equipped (GaragePlan.md §5.1).
+    const def = vehicleDef(loadProgress().equipped);
     const vehicle = (async () => {
         try {
             const loaded = await loadVehicleModel(def);
@@ -51,7 +52,9 @@ function boot() {
             console.warn("Houses, rifle and grenade models failed to load, continuing without them:", err);
             return undefined;
         }),
-    ]).then(([, vehicleModel, , vegetationAssets, zombieAssets, props]) => ({ vehicleModel, vegetationAssets, zombieAssets, props }));
+    ]).then(([, vehicleModel, , vegetationAssets, zombieAssets, props]) => ({
+        vehicleModel, vehicleId: def.id, vegetationAssets, zombieAssets, props,
+    }));
 
     const app = new App(assets, audio);
     // Dev only: poke at the game from the browser console (window.app).

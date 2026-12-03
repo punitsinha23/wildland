@@ -50,7 +50,7 @@ menu ──Play──▶ (loading) ──▶ playing ⇄ paused (Esc)
 
 App owns:
 - All menu screens (MainMenu, PauseMenu, SettingsMenu, Garage, GameOver, Credits, Guide, LoadingScreen).
-- Long-term progress (`gameplay/Progression.ts`): coin bank, upgrades, personal bests.
+- Long-term progress (`gameplay/Progression.ts`): coin bank, upgrades, owned/equipped vehicle, personal bests.
 - The saved run (`gameplay/SaveGame.ts`).
 - Global listeners: pause on blur / tab switch / phone turned upright, bank coins on page close, sync between browser tabs (`storage` event).
 - Listens to `game.events.on('runOver')` to show Game Over and bank coins.
@@ -146,7 +146,7 @@ Everything is a deterministic function of `(seed, x, z)`.
 | Pickups | [PickupPlacement.ts](src/gameplay/PickupPlacement.ts) (seeded spots), [PickupField.ts](src/gameplay/PickupField.ts) (draw + collect) |
 | Zombies | [ZombieManager.ts](src/gameplay/zombies/ZombieManager.ts) (spawn, AI, attacks, deaths → `ZombieReport`), [ZombieRenderer.ts](src/gameplay/zombies/ZombieRenderer.ts) (GPU-instanced skinning), [ZombieAsset.ts](src/gameplay/zombies/ZombieAsset.ts) (loads baked animation assets), [HordePhysics.ts](src/gameplay/zombies/HordePhysics.ts) (grab/push forces on the truck), [BloodFX.ts](src/gameplay/zombies/BloodFX.ts) |
 | Combat | [Weapons.ts](src/gameplay/Weapons.ts) (roof gun, grenades), [Explosions.ts](src/gameplay/Explosions.ts), [Props.ts](src/gameplay/Props.ts) (loads houses/rifle/grenade) |
-| Persistence | [SaveGame.ts](src/gameplay/SaveGame.ts) (the single saved run), [Progression.ts](src/gameplay/Progression.ts) (bank, upgrades, bests; `applyUpgrades` mutates `VehicleConfig`) |
+| Persistence | [SaveGame.ts](src/gameplay/SaveGame.ts) (the single saved run), [Progression.ts](src/gameplay/Progression.ts) (bank, upgrades, vehicles, bests; `applyUpgrades` mutates `VehicleConfig`) |
 | Messaging | [Events.ts](src/gameplay/Events.ts) (typed `EventBus`) |
 
 ### `src/config/` — data and tuning
@@ -196,7 +196,7 @@ Audio lives in `public/audio/`, textures in `public/textures/`.
 
 ## 9. Work in progress
 
-`Vehicles.ts`, `AutoFit.ts` and `decimate-vehicle.mjs` belong to the garage expansion and are **not yet wired in**: nothing in `App`, `Game` or `main.ts` imports them. The next step is calling `activateVehicle` and loading the selected vehicle's model at boot.
+The garage expansion is in progress (Phase 2 of 4 complete): vehicles boot from the equipped choice, can be bought/equipped from the Vehicles tab and are kept in the saved run. Next is the Armory (`Weapons.ts` data, roof mounts and the Armory tab), then the tank and buggy.
 
 ## 10. Commands
 
