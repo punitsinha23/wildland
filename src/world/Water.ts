@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { LakeSpot } from '@/world/LakePlacement';
+import { isTouchDevice } from '@/input/InputManager';
 import { WaterMaterial } from '@/world/WaterMaterial';
 
 const RESCAN = 60;    // metres of driving between rescans of the lake list
-const LIFT = 0.03;
-const RINGS = 28;     // radial rows of the lake mesh (denser toward the shore)    // metres above the water level, against z-fighting with the shore
+const LIFT = 0.03;    // metres above the water level, against z-fighting with the shore
+const RINGS = 28;     // radial rows of the desktop lake mesh (denser toward the shore)
+const PHONE_RINGS = 16;
 
 /**
  * Draws the lakes as flat, slightly transparent discs: one shared unit circle, one mesh per
@@ -21,7 +23,8 @@ export class Water {
     private gen: TerrainGenerator;
     private origin: FloatingOrigin;
     private group = new THREE.Group();
-    private material = new WaterMaterial();
+    private lowPower = isTouchDevice();
+    private material = new WaterMaterial(this.lowPower);
     private meshes = new Map<string, THREE.Mesh>();
     private range: number;
     private lastX = NaN;
@@ -61,7 +64,7 @@ export class Water {
             const mesh = new THREE.Mesh(this.buildGeometry(lake), this.material.material);
             mesh.position.set(this.origin.toRenderX(lake.x), lake.level + LIFT, this.origin.toRenderZ(lake.z));
             mesh.renderOrder = 2;
-            mesh.receiveShadow = true;
+            mesh.receiveShadow = !this.lowPower;
             this.group.add(mesh);
             this.meshes.set(id, mesh);
         }
@@ -74,8 +77,10 @@ export class Water {
      * where the shoreline is, so the foam follows the real edge of the water.
      */
     private buildGeometry(lake: LakeSpot): THREE.BufferGeometry {
-        const rings = RINGS;
-        const segs = Math.round(THREE.MathUtils.clamp(lake.radius * 0.7, 40, 128));
+        const rings = this.lowPower ? PHONE_RINGS : RINGS;
+        const segs = this.lowPower
+            ? Math.round(THREE.MathUtils.clamp(lake.radius * 0.45, 32, 72))
+            : Math.round(THREE.MathUtils.clamp(lake.radius * 0.7, 40, 128));
         const verts = 1 + rings * segs;
         const pos = new Float32Array(verts * 3);
         const depth = new Float32Array(verts);

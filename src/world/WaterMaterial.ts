@@ -17,12 +17,14 @@ import * as THREE from 'three';
  */
 export class WaterMaterial {
     readonly material: THREE.MeshStandardMaterial;
+    private lowPower: boolean;
     private uniforms = {
         uTime: { value: 0 },
         uOrigin: { value: new THREE.Vector2() },
     };
 
-    constructor() {
+    constructor(lowPower = false) {
+        this.lowPower = lowPower;
         this.material = new THREE.MeshStandardMaterial({
             color: 0xffffff, // the real colour comes from depth, below
             transparent: true,
@@ -34,6 +36,62 @@ export class WaterMaterial {
         });
         this.material.onBeforeCompile = (shader) => {
             Object.assign(shader.uniforms, this.uniforms);
+            const noiseHelpers = this.lowPower ? '' : `
+                    float wHash(vec2 p) {
+                        p = mod(p, 289.0);
+                        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+                    }
+                    // Value noise with its analytic derivative: (value, d/dx, d/dy).
+                    vec3 wNoise(vec2 x) {
+                        vec2 i = floor(x);
+                        vec2 f = fract(x);
+                        vec2 u = f * f * (3.0 - 2.0 * f);
+                        vec2 du = 6.0 * f * (1.0 - f);
+                        float a = wHash(i);
+                        float b = wHash(i + vec2(1.0, 0.0));
+                        float c = wHash(i + vec2(0.0, 1.0));
+                        float d = wHash(i + vec2(1.0, 1.0));
+                        float k = a - b - c + d;
+                        return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y,
+                                    du * (vec2(b - a, c - a) + k * u.yx));
+                    }`;
+            const foamShader = this.lowPower
+                ? `float edge = 1.0 - smoothstep(0.0, 0.22, vWaterDepth);
+                        float foamWave = sin(vWaterWorld.x * 1.7 + sin(vWaterWorld.z * 1.3 + uTime * 0.5));
+                        float foam = edge * smoothstep(-0.35, 0.45, foamWave);
+                        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.88, 0.85), foam * 0.55);
+                        diffuseColor.a = max(diffuseColor.a, foam * 0.7);`
+                : `vec3 fn = wNoise(vWaterWorld.xz * 0.9 + vec2(uTime * 0.08, -uTime * 0.05));
+                        vec3 fn2 = wNoise(vWaterWorld.xz * 2.7 - vec2(uTime * 0.11, uTime * 0.06));
+                        float edge = 1.0 - smoothstep(0.0, 0.28 + 0.12 * sin(uTime * 0.9 + fn.x * 6.0), vWaterDepth);
+                        float foam = edge * smoothstep(0.35, 0.75, fn.x * 0.6 + fn2.x * 0.55);
+                        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.9, 0.88), foam * 0.75);
+                        diffuseColor.a = max(diffuseColor.a, foam * 0.85);`;
+            const slopeFunction = this.lowPower
+                ? `vec2 wSlope(vec2 p, float t, float calm) {
+                        float a = dot(p, vec2(0.8, 0.6)) * 0.7 + t * 0.6;
+                        float b = dot(p, vec2(-0.6, 0.8)) * 1.1 - t * 0.45;
+                        return vec2(cos(a) * 0.07 + sin(b) * 0.025,
+                                    sin(a) * 0.06 + cos(b) * 0.025);
+                    }`
+                : `// Slope (dh/dx, dh/dz) of several scrolling noise octaves.
+                    vec2 wSlope(vec2 p, float t, float calm) {
+                        vec2 s = vec2(0.0);
+                        float sw = dot(p, vec2(0.6, 0.8)) * 0.35 + t * 0.55;
+                        s += vec2(0.6, 0.8) * 0.35 * cos(sw) * 0.10;
+                        float freq = 0.55, amp = 0.22;
+                        mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+                        vec2 dir = vec2(0.7, 0.3);
+                        for (int i = 0; i < 4; i++) {
+                            vec3 n1 = wNoise(p * freq + dir * t * 0.9);
+                            vec3 n2 = wNoise(rot * p * freq * 1.3 - dir.yx * t * 0.7 + 17.0);
+                            s += (n1.yz * freq + (rot * n2.yz) * freq * 1.3) * amp * 0.5;
+                            freq *= 2.1;
+                            amp *= 0.5 * calm;
+                            dir = rot * dir;
+                        }
+                        return s;
+                    }`;
             shader.vertexShader = shader.vertexShader
                 .replace('#include <common>', `#include <common>
                     uniform vec2 uOrigin;
@@ -52,45 +110,8 @@ export class WaterMaterial {
                     varying vec3 vWaterWorld;
                     varying vec3 vWaterRender;
                     varying float vWaterDepth;
-
-                    float wHash(vec2 p) {
-                        p = mod(p, 289.0);
-                        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-                    }
-                    // Value noise with its analytic derivative: (value, d/dx, d/dy).
-                    vec3 wNoise(vec2 x) {
-                        vec2 i = floor(x);
-                        vec2 f = fract(x);
-                        vec2 u = f * f * (3.0 - 2.0 * f);
-                        vec2 du = 6.0 * f * (1.0 - f);
-                        float a = wHash(i);
-                        float b = wHash(i + vec2(1.0, 0.0));
-                        float c = wHash(i + vec2(0.0, 1.0));
-                        float d = wHash(i + vec2(1.0, 1.0));
-                        float k = a - b - c + d;
-                        return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y,
-                                    du * (vec2(b - a, c - a) + k * u.yx));
-                    }
-                    // Slope (dh/dx, dh/dz) of the water surface: a gentle swell plus scrolling
-                    // noise octaves going different ways, so it never reads as one sliding texture.
-                    vec2 wSlope(vec2 p, float t, float calm) {
-                        vec2 s = vec2(0.0);
-                        // Long, soft swell.
-                        float sw = dot(p, vec2(0.6, 0.8)) * 0.35 + t * 0.55;
-                        s += vec2(0.6, 0.8) * 0.35 * cos(sw) * 0.10;
-                        float freq = 0.55, amp = 0.22;
-                        mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
-                        vec2 dir = vec2(0.7, 0.3);
-                        for (int i = 0; i < 4; i++) {
-                            vec3 n1 = wNoise(p * freq + dir * t * 0.9);
-                            vec3 n2 = wNoise(rot * p * freq * 1.3 - dir.yx * t * 0.7 + 17.0);
-                            s += (n1.yz * freq + (rot * n2.yz) * freq * 1.3) * amp * 0.5;
-                            freq *= 2.1;
-                            amp *= 0.5 * calm;
-                            dir = rot * dir;
-                        }
-                        return s;
-                    }`)
+                    ${noiseHelpers}
+                    ${slopeFunction}`)
                 .replace('#include <color_fragment>', `#include <color_fragment>
                     // Light travels further through the water when looking across it.
                     vec3 wView = normalize(cameraPosition - vWaterRender);
@@ -104,12 +125,7 @@ export class WaterMaterial {
                         diffuseColor.a = clamp(1.0 - exp(-wPath * 0.9), 0.08, 0.96);
 
                         // Broken foam where the water meets the bed.
-                        vec3 fn = wNoise(vWaterWorld.xz * 0.9 + vec2(uTime * 0.08, -uTime * 0.05));
-                        vec3 fn2 = wNoise(vWaterWorld.xz * 2.7 - vec2(uTime * 0.11, uTime * 0.06));
-                        float edge = 1.0 - smoothstep(0.0, 0.28 + 0.12 * sin(uTime * 0.9 + fn.x * 6.0), vWaterDepth);
-                        float foam = edge * smoothstep(0.35, 0.75, fn.x * 0.6 + fn2.x * 0.55);
-                        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.9, 0.88), foam * 0.75);
-                        diffuseColor.a = max(diffuseColor.a, foam * 0.85);
+                        ${foamShader}
                     }`)
                 .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
                     vec3 wNormal;
