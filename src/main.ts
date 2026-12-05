@@ -1,6 +1,6 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import "@/ui/ui.css";
-import { App, type Assets } from "@/core/App";
+import { App, type Assets } from "@/core/app/App";
 import { installErrorLogging } from "@/core/ErrorLog";
 import { activateVehicle, vehicleConfig, vehicleDef } from "@/config/Vehicles";
 import { loadProgress } from "@/gameplay/Progression";

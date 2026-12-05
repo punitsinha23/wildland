@@ -1,4 +1,5 @@
-import { installRotateCover, isPortraitPhone, onPortrait } from '@/ui/Screen';
+import { installRotateCover, isPortraitPhone} from '@/ui/Screen';
+import { BrowserManager } from './BrowserManager';
 import { Garage } from '@/ui/Garage';
 import { saves } from '@/core/SaveService';
 import { clearSavedRun, describeRun, loadSavedRun, SAVED_RUN_KEY, saveRunAndBank, type SavedRun } from '@/gameplay/SaveGame';
@@ -26,6 +27,7 @@ import { GameOverScreen } from '@/ui/GameOver';
 import { BestScreen } from '@/ui/BestScreen';
 import { GuideScreen } from '@/ui/GuideScreen';
 import { keyLabel } from '@/input/InputManager';
+
 
 export interface Assets {
     vehicleModel?: THREE.Group;
@@ -118,46 +120,17 @@ export class App {
         this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings());
         this.gameOver = new GameOverScreen(() => this.restart(), () => this.openGarage(), () => this.toMenu());
         this.applySettings();
-
+        
         // Registered after InputManager's listener, which swallows keys while a rebind is waiting.
-        addEventListener('keydown', (e) => {
-            if (e.repeat || !this.input.bindings.pause.includes(e.code)) return;
-            const typing = e.target instanceof HTMLInputElement && e.target.type === 'text';
-            if (typing && e.code !== 'Escape') return;
-            this.onPauseKey();
-        });
-        // Menu buttons click (every menu, the rotate screen and the HUD's pause / full-screen buttons;
-        // not the touch driving controls). Disabled buttons don't fire clicks.
-        document.addEventListener('click', (e) => {
-            if ((e.target as Element | null)?.closest?.('.layer button, #rotate-cover button, .hud .pause-btn')) this.audio?.click();
-        }, true);
-        // Turning the phone upright mid-run pauses (the rotate cover then blocks everything).
-        onPortrait(() => this.pause());
-        // Alt-tab / switching browser tabs pauses the game.
-        document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
-        addEventListener('blur', () => this.pause());
-        // Closing or refreshing mid-run banks unsaved runs so earned coins aren't lost.
-        const flushUnsaved = () => this.bankOnUnload();
-        addEventListener('pagehide', flushUnsaved);
-        addEventListener('beforeunload', flushUnsaved);
-        // Keep bank, upgrades and save status in sync across open browser tabs.
-        addEventListener('storage', (e) => {
-            if (e.key === saves.storageKey(PROGRESS_KEY) || e.key === null) {
-                this.progress = loadProgress();
-                if (!this.game || this.game.state === 'menu' || this.game.state === 'gameOver') {
-                    applyUpgrades(this.progress.upgrades);
-                    void this.showVehicle(this.progress.equipped);
-                }
-                this.mainMenu.setBank(this.progress.bank);
-                this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
-                if (this.garage.visible) this.garage.render(this.progress);
-            }
-            if (e.key === saves.storageKey(SAVED_RUN_KEY) || e.key === null) {
-                this.saved = loadSavedRun();
-                this.mainMenu.setSaved(this.saved && describeRun(this.saved));
-                if (!this.saved || this.saved.runId !== this.runId) this.runSaved = false;
-                if (this.game?.state === 'paused') this.pauseMenu.setSaveStatus(this.saveStatus());
-            }
+        new BrowserManager({
+            getPauseKeys: () => this.input.bindings.pause,
+            onPauseKey: () => this.onPauseKey(),
+            onClick: () => this.audio?.click(),
+            onHidden: () => this.pause(),
+            onBlur: () => this.pause(),
+            onPortrait: () => this.pause(),
+            onFlushUnsaved: () => this.bankOnUnload(),
+            onStorageChange: (e) => this.onStorageChange(e),
         });
 
         // After a reload into another world (see play / continueRun): go straight in.
@@ -441,6 +414,26 @@ export class App {
         if (this.game.state !== 'playing' && this.game.state !== 'paused') return;
         if (this.runSaved && this.saved) return;
         this.finalizeCurrentRun();
+    }
+
+    private onStorageChange(e: StorageEvent): void {
+        if(e.key === saves.storageKey(PROGRESS_KEY) || e.key === null){
+            this.progress = loadProgress();
+            if(!this.game || this.game.state === 'menu' || this.game.state === 'gameOver'){
+                applyUpgrades(this.progress.upgrades);
+                void this.showVehicle(this.progress.equipped);
+            }
+            this.mainMenu.setBank(this.progress.bank);
+            this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
+            if( this.garage.visible) this.garage.render(this.progress);
+        }
+
+        if(e.key === saves.storageKey(SAVED_RUN_KEY) || e.key === null){
+            this.saved = loadSavedRun();
+            this.mainMenu.setSaved(this.saved && describeRun(this.saved));
+            if(!this.saved || this.saved.runId !== this.runId) this.runSaved = false;
+            if(this.game?.state === 'paused') this.pauseMenu.setSaveStatus(this.saveStatus())
+        }
     }
 
     private openGarage(): void {
