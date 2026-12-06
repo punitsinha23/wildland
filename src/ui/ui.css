@@ -401,7 +401,7 @@ kbd {
 }
 
 /* ---------- garage (M8) ---------- */
-.garage .garage-panel { width: min(1000px, calc(100vw - 32px)); max-width: none; height: min(760px, calc(100vh - 32px)); height: min(760px, calc(100dvh - 32px)); display: flex; flex-direction: column; overflow: hidden;
+.garage .garage-panel { width: min(1280px, calc(100vw - 32px)); max-width: none; height: min(920px, calc(100vh - 32px)); height: min(920px, calc(100dvh - 32px)); max-height: none; display: flex; flex-direction: column; overflow: hidden;
     background: linear-gradient(155deg, rgba(28, 37, 30, 0.97), rgba(18, 23, 20, 0.97) 56%, rgba(20, 25, 23, 0.97)); border-color: rgba(180, 205, 166, 0.2); }
 .garage .panel-scroll {
     overflow-x: hidden;
@@ -423,9 +423,9 @@ kbd {
 .bank { display: flex; align-items: center; gap: 8px; font: 800 22px var(--ui-font); background: rgba(255, 200, 61, 0.1);
     border: 1px solid rgba(255, 200, 61, 0.35); border-radius: 999px; padding: 6px 14px; font-variant-numeric: tabular-nums; }
 .bank .icon, .bank-chip .icon, .cost .icon, .earned .icon { color: #ffc83d; }
-.garage-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
-@media (max-width: 900px) and (min-height: 521px) { .garage-cards { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }
-.vehicle-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.garage-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; }
+.vehicle-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+.garage-cards, .vehicle-cards { padding-top: 4px; } /* room for a card to lift on hover */
 .vehicle-card { gap: 10px; cursor: pointer; min-width: 0; transition: transform 160ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease; }
 .vehicle-card.locked { cursor: default; }
 .garage-preview { height: 180px; width: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 8px;
@@ -547,18 +547,6 @@ kbd {
     .row label { font-size: 13px; }
     .tab { padding: 8px 10px; font-size: 14px; }
     .settings-footer .hint { font-size: 12px; }
-    .garage .garage-panel { width: min(1000px, calc(100vw - 20px)); }
-    .garage-head { gap: 8px; }
-    .garage-head h2 { font-size: 21px; }
-    .garage .tabs { gap: 2px; }
-    .garage .tab { padding: 8px 9px; font-size: 13px; }
-    .garage .settings-footer { align-items: center; margin-top: 10px; }
-    .garage .settings-footer .hint { flex: 1; min-width: 0; font-size: 10px; line-height: 1.3; }
-    .garage .settings-footer .btn { flex: none; padding: 9px 13px; }
-    .vehicle-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
-    .vehicle-card { min-width: 0; }
-    .garage-preview { height: 124px; }
-    .weapon-cards .garage-preview { height: 100px; }
 }
 
 /* Landscape phones: the screen is short, so menus go wide instead of tall. */
@@ -593,20 +581,6 @@ kbd {
     .settings-footer { margin-top: 8px; align-items: center; }
     .settings-footer .hint { display: none; }
 
-    /* Guide: always three across, with smaller pictures. */
-    .guide .guide-panel { width: min(820px, calc(100vw - 24px)); }
-    .guide-goal { font-size: 15px; margin: 0 0 10px; }
-    .guide-kinds, .guide-save { grid-template-columns: repeat(3, 1fr); gap: 8px; }
-    .guide-rules:not(.guide-save) { grid-template-columns: 1fr 1fr; }
-    .guide-kind { display: block; }
-    .guide-portrait { aspect-ratio: auto; height: 84px; }
-    .guide-kind-text { padding: 8px 10px; }
-    .guide-kind h3 { font-size: 14px; }
-    .guide-kind p, .guide-rule p { font-size: 12px; line-height: 1.35; }
-    .guide-tag { font-size: 9px; padding: 2px 5px; }
-    .guide-rule { font-size: 13px; }
-    .guide-keys { font-size: 12px; margin-top: 6px; }
-
     /* Pause and game over: buttons in a 2 × 2 grid, stats in one row. */
     .pause .panel, .game-over .panel { width: min(520px, calc(100vw - 24px)); }
     .pause .stack { display: grid; grid-template-columns: 1fr 1fr; }
@@ -620,33 +594,97 @@ kbd {
     .game-over .stack { display: grid; grid-template-columns: 1fr 1fr; }
     .credits .panel { width: min(720px, calc(100vw - 24px)); }
 
-    /* Garage: keep the panel steady and give upgrade cards room in two columns. */
-    .garage .garage-panel { width: min(820px, calc(100vw - 24px)); }
-    .garage-head { margin-bottom: 8px; }
-    .bank { font-size: 17px; padding: 4px 12px; }
-    .garage .garage-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .vehicle-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 6px; }
-    .vehicle-card { padding: 8px; gap: 5px; }
-    .garage-preview { height: 135px; }
-    .weapon-cards .garage-preview { height: 112px; }
-    .vehicle-card .vehicle-name { font-size: 14px; }
-    .vehicle-stat { grid-template-columns: 46px 1fr; gap: 5px; }
-    .vehicle-stat .stat-name { font-size: 9px; }
-    .vehicle-bar span { height: 4px; }
-    .upgrade-card { padding: 8px; gap: 4px; }
-    .upgrade-top { flex-direction: column; align-items: flex-start; gap: 4px; }
-    .upgrade-icon { width: 30px; height: 30px; }
-    .upgrade-icon .icon { width: 20px; height: 20px; }
-    .upgrade-name { font-size: 13px; }
-    .pip { width: 10px; }
-    .upgrade-blurb { font-size: 11px; }
-    .upgrade-effect { font-size: 10.5px; }
-    .upgrade-buy { padding: 6px 4px; font-size: 12px; gap: 4px; }
-    .upgrade-buy .buy-word { display: none; } /* just the price: "Upgrade" doesn't fit */
-    .garage-sub { margin: 10px 0 6px; font-size: 12px; }
-    .garage-records { grid-template-columns: repeat(6, 1fr); gap: 6px; }
-    .garage-records .stat { padding: 5px; }
-    .garage-records .stat b { font-size: 14px; }
     .game-over .earned { margin: -4px 0 10px; font-size: 13px; }
     .game-over .stack { grid-template-columns: 1fr 1fr 1fr; }
+}
+
+/* ---------- responsive garage and guide ---------- */
+
+/* Touch: no hover lift (it sticks after a tap). */
+@media (hover: none) {
+    .vehicle-card:hover, .upgrade-card:not(.vehicle-card):hover { transform: none; }
+}
+
+/* Short laptop windows: tighten up so more fits without scrolling. */
+@media (max-height: 800px) {
+    .garage .garage-panel, .guide .guide-panel { padding: 18px 26px; }
+    .guide .guide-panel h2 { margin-bottom: 8px; }
+    .guide-portrait { aspect-ratio: 2 / 1; }
+    .garage .settings-footer, .guide .settings-footer { margin-top: 10px; align-items: center; }
+    .guide .settings-footer .btn { padding: 11px 22px; font-size: 16px; }
+    .garage .tabs { margin-bottom: 8px; }
+    .garage-preview { height: 150px; }
+    .weapon-cards .garage-preview { height: 120px; }
+}
+
+/* Narrow windows and landscape phones: each vehicle or weapon lies on its side, picture on the left. */
+@media (max-width: 480px), (max-height: 520px) and (orientation: landscape) {
+    .vehicle-card { display: grid; grid-template-columns: 42% minmax(0, 1fr); gap: 5px 12px; padding: 10px; align-content: center; }
+    .vehicle-card .garage-preview { position: relative; grid-row: 1 / span 6; height: 100%; min-height: 104px; }
+    .vehicle-card .garage-preview img { position: absolute; inset: 0; transform: scale(1.3); } /* the pictures have wide margins */
+    .vehicle-card > :not(.garage-preview) { grid-column: 2; }
+    .vehicle-card .vehicle-name { font-size: 15px; }
+    .vehicle-card .weapon-name .icon { width: 18px; height: 18px; }
+    .vehicle-card .upgrade-blurb { font-size: 12px; }
+    .vehicle-stat { grid-template-columns: 52px 1fr; }
+    .vehicle-card .vehicle-buy { padding: 10px 8px; }
+    .coming-soon-card { min-height: 110px; gap: 5px; }
+}
+
+@media (max-width: 480px) {
+    .garage .garage-panel { width: calc(100vw - 16px); height: calc(100vh - 16px); height: calc(100dvh - 16px); padding: 14px 12px; }
+    .guide .guide-panel { width: calc(100vw - 16px); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); padding: 16px 14px; }
+    .garage-head { margin-bottom: 6px; }
+    .bank { font-size: 17px; padding: 4px 12px; }
+    .garage .tab { flex: 1; padding: 10px 4px; }
+    .garage .settings-footer .hint { flex: 1; min-width: 0; font-size: 11px; line-height: 1.3; }
+    .garage .settings-footer .btn, .guide .settings-footer .btn { flex: none; padding: 10px 18px; font-size: 15px; }
+    .guide-kind { grid-template-columns: 32% minmax(0, 1fr); }
+}
+
+/* Landscape phones: full screen, with the title, tabs, coins and Back all in one bar. */
+@media (max-height: 520px) and (orientation: landscape) {
+    .layer.garage, .layer.guide { box-sizing: border-box; padding: 6px max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
+    .garage .garage-panel, .guide .guide-panel { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px 12px; align-items: center;
+        width: 100%; height: 100%; max-height: none; padding: 8px 12px; }
+    .garage .garage-panel { grid-template-columns: auto 1fr auto auto; grid-template-rows: auto minmax(0, 1fr) auto; }
+    .guide .guide-panel { grid-template-columns: 1fr auto; }
+    .garage .panel-scroll, .guide .panel-scroll { grid-row: 2; grid-column: 1 / -1; align-self: stretch; }
+    .garage .garage-panel h2, .guide .guide-panel h2 { margin: 0; font-size: 18px; }
+    .garage-head, .garage .settings-footer, .guide .settings-footer { display: contents; }
+    .garage-head h2 { grid-area: 1 / 1; }
+    .garage .tabs { grid-area: 1 / 2; margin: 0; border: none; }
+    .garage .tab { padding: 10px 12px; }
+    .bank { grid-area: 1 / 3; font-size: 15px; padding: 4px 10px; }
+    .garage .settings-footer .btn { grid-area: 1 / 4; }
+    .guide .settings-footer .btn { grid-area: 1 / 2; }
+    .garage .settings-footer .btn, .guide .settings-footer .btn { padding: 10px 18px; font-size: 14px; }
+    .guide .settings-footer > span { display: none; }
+    /* The footer hint is hidden here, but an error still has to show. */
+    .garage .settings-footer .hint.garage-error { display: block; grid-row: 3; grid-column: 1 / -1; }
+
+    .vehicle-cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+    .vehicle-card .upgrade-blurb { display: none; }
+    .garage-cards { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+    .upgrade-card { padding: 10px; }
+    .upgrade-icon { width: 32px; height: 32px; }
+    .upgrade-icon .icon { width: 20px; height: 20px; }
+    .upgrade-name { font-size: 14px; }
+    .upgrade-blurb { font-size: 12px; }
+    .upgrade-effect { font-size: 11px; }
+
+    .guide-goal { font-size: 14px; margin: 0 0 8px; }
+    .guide-kinds, .guide-save { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .guide-rules:not(.guide-save) { grid-template-columns: 1fr 1fr; }
+    .guide-kind { display: block; }
+    .guide-portrait { aspect-ratio: auto; height: clamp(84px, 30vh, 130px); }
+    .guide-portrait img { position: static; object-fit: contain; object-position: 50% 100%; }
+    .guide-kind-text { padding: 6px 10px 8px; }
+    .guide-kind h3 { font-size: 14px; }
+    .guide-kind p, .guide-rule p { font-size: 12px; line-height: 1.35; }
+    .guide-tag { font-size: 9px; padding: 2px 5px; }
+    .guide-rules { margin-top: 8px; gap: 8px 14px; }
+    .guide-save { padding: 10px; }
+    .guide-rule { font-size: 13px; gap: 8px; }
+    .guide-keys { font-size: 12px; margin-top: 8px; }
 }

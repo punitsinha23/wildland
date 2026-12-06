@@ -16,7 +16,7 @@ export interface GarageActions {
 
 type Tab = 'vehicles' | 'armory' | 'upgrades';
 
-const FOOTER = 'Coins from every run go to the bank. Vehicles and upgrades last for good.';
+const FOOTER = 'Save your run to bank its coins. Vehicles and upgrades last for good.';
 
 /**
  * Garage: buy and equip vehicles, spend banked coins on upgrades, and see your personal bests.
