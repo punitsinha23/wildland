@@ -11,7 +11,7 @@ import type { TerrainSample } from '@/world/TerrainGenerator';
  *  - bored (between `u0` and `u1`), where the mountain stays on top and a concrete tube
  *    forms the inside.
  *
- * `u` is the distance along the tunnel from A, `v` the sideways offset from the centre line
+ * `u` is the distance along the tunnel from A, `v` the sideways offset fronpm the centre line
  * (positive to the left of A→B, along n = (−dz, dx)).
  */
 export interface TunnelSpot {

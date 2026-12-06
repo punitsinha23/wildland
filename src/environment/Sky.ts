@@ -197,6 +197,12 @@ export class Sky {
         u.uOpacity.value = Math.min(1, rain * 1.3) * 0.92;
         u.uColor.value.copy(fog.color);
     }
+
+    /** Inside a tunnel (0..1): black air that swallows the headlights. Call after setRain. */
+    setGloom(gloom: number): void {
+        const fog = this.scene.fog as THREE.FogExp2;
+        fog.density = THREE.MathUtils.lerp(fog.density, 0.014, gloom);
+    }
     private baseFog = 0.0022;
     private rain = 0;
 

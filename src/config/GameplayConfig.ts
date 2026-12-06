@@ -120,6 +120,20 @@ export const GameplayConfig = {
         mixDay: { runner: 1, walker: 0, crawler: 0 },
         mixNight: { runner: 0.62, walker: 0.25, crawler: 0.13 },
         maxCrawlers: 4,
+        /**
+         * Tunnels are always night: zombies lurk in them at any hour, with night senses, speed and
+         * herding, for as long as they're inside. One per `metresEach` of bore, up to `max`.
+         */
+        tunnel: {
+            max: 16,
+            metresEach: 9,
+            /** Seconds between spawns. */
+            interval: 0.7,
+            /** Spawn this far from the truck (m): closer behind it than ahead, where you'd see them pop in. */
+            minAhead: 70,
+            minBehind: 35,
+            maxDistance: 150,
+        },
     },
 
     /**

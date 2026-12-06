@@ -70,12 +70,15 @@ export class PostProcessing {
     }
 
     /** Warm at sunrise/sunset, neutral by day, cool and slightly desaturated at night. */
-    setTimeOfDay(daylight: number, golden: number): void {
+    setTimeOfDay(daylight: number, golden: number, gloom = 0): void {
         const tint = this.grade.uniforms.uTint.value as THREE.Color;
         tint.setRGB(1, 1, 1)
             .lerp(_c.setRGB(1.06, 0.98, 0.9), golden)
-            .lerp(_c.setRGB(0.88, 0.95, 1.1), 1 - daylight);
-        this.grade.uniforms.uSaturation.value = 0.9 + 0.22 * daylight;
+            .lerp(_c.setRGB(0.88, 0.95, 1.1), 1 - daylight)
+            .lerp(_c.setRGB(0.9, 0.98, 0.88), gloom);
+        // In a tunnel: sickly, drained colours, and the dark closing in from the edges.
+        this.grade.uniforms.uSaturation.value = (0.9 + 0.22 * daylight) * (1 - 0.3 * gloom);
+        this.grade.uniforms.uVignette.value = 0.28 + 0.3 * gloom;
         // The sky is very bright in HDR (≈ 2–8× white towards the sun; the disc is capped at 24),
         // the ground ≈ 0.25. By day only the sun and its tight halo bloom — a soft glare, not a
         // white-out; at night headlights, lamps and stars do.

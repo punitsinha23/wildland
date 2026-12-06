@@ -5,6 +5,8 @@ import type { ClipName, ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieRenderer } from '@/gameplay/zombies/ZombieRenderer';
 import type { HordeContact } from '@/gameplay/zombies/HordePhysics';
 import type { Obstacle } from '@/world/Houses';
+import type { TunnelHit } from '@/world/TerrainGenerator';
+import { TunnelConfig, floorAt, tunnelPoint, type TunnelSpot } from '@/world/TunnelPlacement';
 
 export type ZombieType = 'runner' | 'walker' | 'crawler';
 export const ZOMBIE_TYPES: ZombieType[] = ['runner', 'walker', 'crawler'];
@@ -114,7 +116,11 @@ const BODY_GRAVITY = 15; // m/s², for thrown bodies
 export class ZombieManager {
     private pool: Zombie[] = [];
     private renderers = new Map<ZombieType, ZombieRenderer>();
-    private height: (worldX: number, worldZ: number) => number;
+    /** Ground height; `y` is where the asker is now, to tell a tunnel floor from the mountain above. */
+    private height: (worldX: number, worldZ: number, y?: number) => number;
+    private tunnelAt?: (worldX: number, worldZ: number) => TunnelHit | null;
+    private tunnelsNear?: (worldX: number, worldZ: number, range: number) => TunnelSpot[];
+    private tunnelTimer = 0;
     /**
      * Lakes: zombies never spawn in water and stop at the shore. Under the water they'd be
      * invisible, and an unseen zombie grabbing or blocking the truck feels like hitting a ghost.
@@ -148,11 +154,13 @@ export class ZombieManager {
     private static readonly TREE_LOOKAHEAD = 9;
 
     constructor(scene: THREE.Scene, assets: Partial<Record<ZombieType, ZombieAsset>>,
-        terrain: { height: (x: number, z: number) => number; slope: (x: number, z: number) => number; water?: (x: number, z: number) => boolean; nearestRoad?: (x: number, z: number, maxDistance?: number) => { x: number; z: number } | null }, seed: number) {
+        terrain: { height: (x: number, z: number, y?: number) => number; tunnelAt?: (x: number, z: number) => TunnelHit | null; tunnelsNear?: (x: number, z: number, range: number) => TunnelSpot[]; slope: (x: number, z: number) => number; water?: (x: number, z: number) => boolean; nearestRoad?: (x: number, z: number, maxDistance?: number) => { x: number; z: number } | null }, seed: number) {
         this.height = terrain.height;
         this.slope = terrain.slope;
         this.water = terrain.water ?? (() => false);
         this.nearestRoad = terrain.nearestRoad;
+        this.tunnelAt = terrain.tunnelAt;
+        this.tunnelsNear = terrain.tunnelsNear;
         this.rng = mulberry32(seed ^ 0x5eed2b1e);
         for (const t of ZOMBIE_TYPES) {
             const a = assets[t];
@@ -192,6 +200,7 @@ export class ZombieManager {
         for (const z of this.pool) if (z.alive && z.state === 'attack') this.grabbers++;
         if (dt > 0) {
             this.spawn(dt, ctx);
+            this.spawnInTunnels(dt, ctx);
             // Crawlers set off by an earlier blast.
             this.chained = this.chained.filter((c) => {
                 c.t -= dt;
@@ -390,21 +399,81 @@ export class ZombieManager {
             const forward = dx * Math.sin(heading) + dz * Math.cos(heading);
             if (forward > 0 || distance < spawnMin || distance > spawnMax) continue;
             if (this.slope(wx, wz) > 35 || this.water(wx, wz)) continue; // not on cliffs or in lakes
-            const crawler = type === 'crawler';
-            Object.assign(z, blank(), {
-                alive: true, type, state: ctx.night > 0.5 ? 'chase' : crawler ? 'wander' : this.rng() < 0.35 ? 'idle' : 'wander',
-                x, z: zz, y: this.height(wx, wz), yaw: this.rng() * Math.PI * 2,
-                speedMul: 0.8 + this.rng() * 0.4, scale: 0.92 + this.rng() * 0.16,
-                wanderYaw: this.rng() * Math.PI * 2, thinkTimer: 1 + this.rng() * 4,
-                voiceTimer: 2 + this.rng() * 10,
-                hp: crawler ? c.crawlerBullets : c.bulletsMin + Math.floor(this.rng() * (c.bulletsMax - c.bulletsMin + 1)),
-            });
-            if (type === 'runner') z.tint.setHSL(0.08 + this.rng() * 0.25, 0.1 + this.rng() * 0.15, 0.85 + this.rng() * 0.15);
-            else z.tint.setScalar(0.85 + this.rng() * 0.2); // the other models have their own colouring
-            z.clip = z.fromClip = z.state === 'idle' ? 'idle' : 'walk';
-            z.time = this.rng() * 2; // don't all step in sync
+            const lurk = this.rng() < 0.35 ? 'idle' : 'wander';
+            this.place(z, type, x, this.height(wx, wz), zz, ctx.night > 0.5 ? 'chase' : type === 'crawler' ? 'wander' : lurk);
             return;
         }
+    }
+
+    /** Tunnels near the truck fill with lurking zombies, day or night. */
+    private spawnInTunnels(dt: number, ctx: ZombieContext): void {
+        if (!this.spawning || !this.tunnelsNear) return;
+        this.tunnelTimer -= dt;
+        if (this.tunnelTimer > 0) return;
+        const c = this.cfg.tunnel;
+        this.tunnelTimer = c.interval;
+        const cwx = ctx.toWorldX(ctx.car.x), cwz = ctx.toWorldZ(ctx.car.z);
+        const spots = this.tunnelsNear(cwx, cwz, c.maxDistance);
+        if (!spots.length) return;
+        const t = spots[Math.floor(this.rng() * spots.length)];
+        const margin = 12; // stay out of the daylight at the portals
+        const bore = t.u1 - t.u0 - 2 * margin;
+        if (bore <= 0) return;
+        let inside = 0;
+        for (const o of this.pool) if (o.alive && o.state !== 'dying' && this.tunnelOf(o, ctx)?.spot === t) inside++;
+        if (inside >= Math.min(c.max, Math.ceil(bore / c.metresEach))) return;
+        const z = this.pool.find((p) => !p.alive);
+        const type = this.pickType(1);
+        if (!z || !type) return;
+        for (let attempt = 0; attempt < 8; attempt++) {
+            const u = t.u0 + margin + this.rng() * bore;
+            const v = (this.rng() * 2 - 1) * (TunnelConfig.halfWidth - 2);
+            const p = tunnelPoint(t, u, v), y = floorAt(t, u);
+            const dx = p.x - cwx, dz = p.z - cwz, d = Math.hypot(dx, dz);
+            const ahead = dx * Math.sin(ctx.viewYaw) + dz * Math.cos(ctx.viewYaw) > 0;
+            if (d < (ahead ? c.minAhead : c.minBehind) || d > c.maxDistance) continue;
+            if (Math.abs(y - ctx.car.y) > 14) continue; // the truck is on the mountain above
+            this.place(z, type, ctx.car.x + dx, y, ctx.car.z + dz, this.rng() < 0.6 ? 'idle' : 'wander');
+            return;
+        }
+    }
+
+    /** Bring a pooled zombie to life at a RENDER-space point. */
+    private place(z: Zombie, type: ZombieType, x: number, y: number, zz: number, state: ZState): void {
+        const c = this.cfg;
+        const crawler = type === 'crawler';
+        Object.assign(z, blank(), {
+            alive: true, type, state, x, y, z: zz, yaw: this.rng() * Math.PI * 2,
+            speedMul: 0.8 + this.rng() * 0.4, scale: 0.92 + this.rng() * 0.16,
+            wanderYaw: this.rng() * Math.PI * 2, thinkTimer: 1 + this.rng() * 4,
+            voiceTimer: 2 + this.rng() * 10,
+            hp: crawler ? c.crawlerBullets : c.bulletsMin + Math.floor(this.rng() * (c.bulletsMax - c.bulletsMin + 1)),
+        });
+        if (type === 'runner') z.tint.setHSL(0.08 + this.rng() * 0.25, 0.1 + this.rng() * 0.15, 0.85 + this.rng() * 0.15);
+        else z.tint.setScalar(0.85 + this.rng() * 0.2); // the other models have their own colouring
+        z.clip = z.fromClip = z.state === 'idle' ? 'idle' : 'walk';
+        z.time = this.rng() * 2; // don't all step in sync
+    }
+
+    /** The tunnel a zombie is inside (not on the mountain above it), if any. */
+    private tunnelOf(z: Zombie, ctx: ZombieContext): TunnelHit | null {
+        const hit = this.tunnelAt?.(ctx.toWorldX(z.x), ctx.toWorldZ(z.z));
+        return hit && z.y < hit.floor + TunnelConfig.height ? hit : null;
+    }
+
+    /** How night-like a zombie behaves: the hour outside, always full night in a tunnel. */
+    private nightFor(z: Zombie, ctx: ZombieContext): number {
+        return this.tunnelOf(z, ctx) ? 1 : ctx.night;
+    }
+
+    /** Keep a zombie in a tunnel between its walls. */
+    private keepInTunnel(z: Zombie, ctx: ZombieContext): void {
+        const hit = this.tunnelOf(z, ctx);
+        if (!hit) return;
+        const max = TunnelConfig.halfWidth - 0.6;
+        const push = Math.min(max, Math.max(-max, hit.v)) - hit.v;
+        z.x -= hit.spot.dz * push;
+        z.z += hit.spot.dx * push;
     }
 
     // --- behaviour -----------------------------------------------------------------------
@@ -428,7 +497,7 @@ export class ZombieManager {
         }
 
         // Day ↔ night personality: 0 = lone, easily bored stragglers; 1 = relentless horde.
-        const night = ctx.night;
+        const night = this.nightFor(z, ctx);
         const notice = t.noticeDay + (t.noticeNight - t.noticeDay) * night;
         z.calm = Math.max(0, z.calm - dt);
         if ((z.state === 'wander' || z.state === 'idle') && dist < notice && z.calm <= 0) this.startChase(z, ctx);
@@ -480,7 +549,8 @@ export class ZombieManager {
         if (this.water(ctx.toWorldX(z.x), ctx.toWorldZ(z.z))) { z.x = ox; z.z = oz; z.speed *= 0.5; }
         this.keepOut(z, this.obstacles);
         this.keepOut(z, nearby);
-        z.y = this.height(ctx.toWorldX(z.x), ctx.toWorldZ(z.z));
+        this.keepInTunnel(z, ctx);
+        z.y = this.height(ctx.toWorldX(z.x), ctx.toWorldZ(z.z), z.y);
     }
 
     /** Tree trunks near the zombie, reused across zombies to avoid per-frame allocation. */
@@ -544,7 +614,7 @@ export class ZombieManager {
     private startChase(z: Zombie, ctx: ZombieContext): void {
         z.state = 'chase';
         z.chaseTime = 0;
-        if (ctx.night <= 0.5 || !this.types[z.type].herds) return;
+        if (this.nightFor(z, ctx) <= 0.5 || !this.types[z.type].herds) return;
         const r2 = this.cfg.herdRadius ** 2;
         for (const o of this.pool) {
             if (!o.alive || o === z || (o.state !== 'wander' && o.state !== 'idle')) continue;
@@ -560,7 +630,8 @@ export class ZombieManager {
     private hitTest(z: Zombie, dt: number, ctx: ZombieContext, cosY: number, sinY: number, report: ZombieReport): void {
         const c = this.cfg, t = this.types[z.type];
         const dx = z.x - ctx.car.x, dz = z.z - ctx.car.z;
-        if (dx * dx + dz * dz > 36) { if (z.state === 'attack') z.state = 'chase'; return; }
+        // Out of reach, or with rock between them (one in a tunnel, the other on the mountain).
+        if (dx * dx + dz * dz > 36 || Math.abs(z.y - ctx.car.y) > 8) { if (z.state === 'attack') z.state = 'chase'; return; }
         const lz = dx * sinY + dz * cosY;   // along the truck
         const lx = dx * cosY - dz * sinY;   // across it
         const r = t.radius;
@@ -650,8 +721,9 @@ export class ZombieManager {
      */
     private fly(z: Zombie, dt: number, ctx: ZombieContext): void {
         z.deadTime += dt;
+        this.keepInTunnel(z, ctx);
         const wx = ctx.toWorldX(z.x), wz = ctx.toWorldZ(z.z);
-        const ground = this.height(wx, wz);
+        const ground = this.height(wx, wz, z.y);
         if (z.y > ground + 0.01 || z.vy > 0) {
             z.vy -= BODY_GRAVITY * dt;
             z.x += z.vx * dt; z.y += z.vy * dt; z.z += z.vz * dt;
@@ -666,8 +738,8 @@ export class ZombieManager {
         } else {
             // Ground slope (rise per metre) and the gravity pull down it, against Coulomb friction.
             const e = 0.5;
-            const gx = (this.height(wx + e, wz) - this.height(wx - e, wz)) / (2 * e);
-            const gz = (this.height(wx, wz + e) - this.height(wx, wz - e)) / (2 * e);
+            const gx = (this.height(wx + e, wz, z.y) - this.height(wx - e, wz, z.y)) / (2 * e);
+            const gz = (this.height(wx, wz + e, z.y) - this.height(wx, wz - e, z.y)) / (2 * e);
             const k = BODY_GRAVITY / (1 + gx * gx + gz * gz); // g·cos²θ: horizontal share of both forces
             const pull = Math.hypot(gx, gz) * k, friction = this.cfg.bodyFriction * k;
             const speed = Math.hypot(z.vx, z.vz);

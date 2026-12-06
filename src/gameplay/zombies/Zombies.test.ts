@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { ZombieManager, emptyReport, type ZombieContext, type ZombieType } from '@/gameplay/zombies/ZombieManager';
+import type { TunnelSpot } from '@/world/TunnelPlacement';
 import { GameplayConfig } from '@/config/GameplayConfig';
 
 /** A manager on flat ground with no models (nothing is drawn), spawning off; zombies placed by hand. */
@@ -112,5 +113,44 @@ describe('zombie kinds, guns and blasts', () => {
         report = zm.update(1 / 60, ctx(0, 15)); // truck at 54 km/h into it
         expect(report.explosions.length).toBe(1);
         expect(pool[run].alive).toBe(false);
+    });
+});
+
+describe('tunnel zombies', () => {
+    // A straight, level 200 m bore along +Z, under a mountain.
+    const spot: TunnelSpot = {
+        id: 't', ax: 0, ay: 0, az: 0, bx: 0, by: 0, bz: 200, dx: 0, dz: 1, length: 200, u0: 0, u1: 200,
+        cover: new Float32Array(51).fill(40), minX: -40, maxX: 40, minZ: 0, maxZ: 200,
+    };
+    const tunnelAt = (x: number, z: number) => (Math.abs(x) < 11 && z > 0 && z < 200 ? { spot, u: z, v: -x, floor: 0 } : null);
+    const setupTunnel = () => {
+        const zm = new ZombieManager(new THREE.Scene(), {}, { height: () => 0, slope: () => 0, tunnelAt, tunnelsNear: () => [spot] }, 1);
+        (zm as unknown as { pickType: () => string }).pickType = () => 'runner'; // no models loaded here
+        return { zm, pool: (zm as unknown as { pool: Record<string, number | string | boolean>[] }).pool };
+    };
+    const ctx = (z: number, y = 0): ZombieContext => ({
+        car: new THREE.Vector3(0, y, z), carYaw: 0, carVX: 0, carVZ: 0, viewYaw: 0, night: 0, runTime: 0,
+        toWorldX: (x) => x, toWorldZ: (v) => v,
+    });
+
+    it('spawn inside at noon, but not under a truck on the mountain above', () => {
+        const { zm, pool } = setupTunnel();
+        for (let i = 0; i < 30; i++) (zm as unknown as { spawnInTunnels: (dt: number, c: ZombieContext) => void }).spawnInTunnels(1, ctx(100, 40));
+        expect(zm.active).toBe(0);
+        for (let i = 0; i < 60; i++) (zm as unknown as { spawnInTunnels: (dt: number, c: ZombieContext) => void }).spawnInTunnels(1, ctx(100));
+        expect(zm.active).toBe(GameplayConfig.zombies.tunnel.max);
+        for (const z of pool) if (z.alive) expect(tunnelAt(z.x as number, z.z as number)).not.toBeNull();
+    });
+
+    it('hunt by night rules at noon inside, stay between the walls, and not outside', () => {
+        const { zm, pool } = setupTunnel();
+        zm.spawning = false;
+        const base = { alive: true, type: 'runner', state: 'idle', y: 0, yaw: 0, speed: 0, thinkTimer: 99, calm: 0, voiceTimer: 99 };
+        Object.assign(pool[0], base, { x: 7.9, z: 80 });  // 70 m: beyond day sight, within night sight
+        Object.assign(pool[1], base, { x: 60, z: 45 });   // 69 m away, outside
+        for (let i = 0; i < 8; i++) zm.update(1 / 60, ctx(10));
+        expect(pool[0].state).toBe('chase');
+        expect(Math.abs(pool[0].x as number)).toBeLessThanOrEqual(7.4 + 1e-6);
+        expect(pool[1].state).toBe('idle');
     });
 });

@@ -278,7 +278,9 @@ export class Game {
             const gen = this.world.generator;
             this.zombies = new ZombieManager(this.scene, o.zombieAssets,
                 // Near a car in a tunnel, zombies walk its floor, not the mountain above it.
-                { height: (x, z) => gen.groundAt(x, this.vehicle.position.y + 3, z), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z), nearestRoad: (x, z, r) => gen.nearestRoad(x, z, r) }, gen.seedHash);
+                // (`y`, the zombie's own height, keeps it on a floor that runs well below the car.)
+                { height: (x, z, y = Infinity) => gen.groundAt(x, Math.min(y + 1, this.vehicle.position.y + 3), z),
+                    tunnelAt: (x, z) => gen.tunnelAt(x, z), tunnelsNear: (x, z, r) => gen.tunnelsInRange(x, z, r, 1), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z), nearestRoad: (x, z, r) => gen.nearestRoad(x, z, r) }, gen.seedHash);
             this.zombies.trees = (x, z, radius, out: Obstacle[]) => this.treeField?.near(x, z, radius, out);
         }
         this.explosions = new Explosions(this.scene);
@@ -1190,7 +1192,9 @@ export class Game {
 
         const p = this.vehicle.position;
         this.tunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z));
-        this.mountainTunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z));
+        this.mountainTunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z), this.camera.position, this.time.elapsedReal);
+        // Tunnels are dark whatever the hour: light, sound and colour follow this, the clock doesn't.
+        const gloom = this.mountainTunnels.darkness(p.x, p.y, p.z);
         if (playing) {
             // Fell through the ground somehow → put it back on top.
             if (p.y < this.world.groundAt(p.x, p.y, p.z) - 5) this.resetVehicle();
@@ -1222,7 +1226,7 @@ export class Game {
         this.grass?.update(dt, carWX, carWZ);
         this.water?.update(dt, carWX, carWZ);
         this.dust.update(dt, this.vehicle.physics, this.controller.state.throttle,
-            this.dayNight.state.daylight, this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))));
+            this.dayNight.state.daylight * (1 - gloom), this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))));
         this.dayNight.update(playing ? dt : 0);
         // Dusk and dawn: tell the player the rules are changing.
         const light = this.dayNight.state.daylight;
@@ -1243,16 +1247,22 @@ export class Game {
         const strike = this.weather.lightning(playing ? dt : 0);
         if (strike !== null) this.audio?.thunder(strike);
         this.weather.tint(this.dayNight.state);
+        this.dayNight.darken(gloom);
         this.sky.setRain(this.weather.rain);
+        this.sky.setGloom(gloom);
         this.audio?.setRain(this.weather.rain);
         this.lakeSounds(playing ? dt : 0);
-        this.audio?.setAmbience(light, this.weather.rain, this.nearWater);
+        this.audio?.setAmbience(light * (1 - gloom), this.weather.rain, this.nearWater);
         this.vehicle.physics.gripScale = this.weather.grip;
-        this.rain.update(this.time.elapsedReal, this.camera.position, this.weather.rain, light);
-        // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk.
-        this.audio?.setMusicDaylight(this.dayNight.state.daylight);
+        this.rain.update(this.time.elapsedReal, this.camera.position, this.weather.rain * (1 - gloom), light);
+        // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk
+        // and in tunnels.
+        this.audio?.setMusicDaylight(light * (1 - gloom));
         this.sky.apply(this.dayNight, this.time.elapsedReal);
-        this.vehicle.setHeadlights(this.dayNight.state.headlights);
+        // While loading, draw some frames with headlights and some without: switching a light on
+        // recompiles shaders, which would otherwise stutter at the first tunnel.
+        const warmUp = this._state === 'loading' && this.loadingFrames % 30 < 15;
+        this.vehicle.setHeadlights(warmUp ? 1 : this.dayNight.state.headlights);
         this.sky.follow(this.vehicle.root.position);
         this.sky.centerOn(this.camera.position);
         this.camera.getWorldDirection(this.bearingDir);
@@ -1342,8 +1352,8 @@ export class Game {
             );
         }
 
-        this.post.setTimeOfDay(this.dayNight.state.daylight, this.dayNight.state.golden);
-        this.vegetation?.setDaylight(this.dayNight.state.daylight);
+        this.post.setTimeOfDay(light, this.dayNight.state.golden, gloom);
+        this.vegetation?.setDaylight(light * (1 - gloom));
         this.birds.update(dt, this.camera.position, this.dayNight.state.daylight);
         // Behind the loading screen nobody sees the frame: draw only now and then (compiles shaders,
         // uploads buffers) and give the rest of the time to building terrain.

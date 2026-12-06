@@ -78,6 +78,18 @@ export class DayNight {
         s.exposure = 1 + 0.35 * (1 - s.daylight); // let the eye adapt a little at night
     }
 
+    /** Inside a tunnel (0..1): no sun or sky light, black fog, headlights on. After `update`, which resets it. */
+    darken(gloom: number): void {
+        if (gloom <= 0) return;
+        const s = this.state;
+        // Sun and moon alike, so the sky doesn't mistake day for night.
+        s.sunIntensity *= 1 - 0.97 * gloom;
+        s.moonIntensity *= 1 - 0.97 * gloom;
+        s.hemiIntensity *= 1 - 0.55 * gloom;
+        s.fogColor.lerp(_tmp.setRGB(0.003, 0.003, 0.004), gloom);
+        s.headlights = Math.max(s.headlights, Math.min(1, gloom * 2));
+    }
+
     /** "15:30" style label. */
     get clock(): string {
         const h = Math.floor(this.time), m = Math.floor((this.time - h) * 60);

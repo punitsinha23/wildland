@@ -15,6 +15,16 @@ export interface ShaderTunnel {
     uStart: number; uEnd: number;
 }
 
+/** Paved road colours (linear RGB), shared with the road inside tunnels so the two match. */
+export const RoadColors = {
+    asphalt: [0.065, 0.071, 0.074],
+    yellow: [0.72, 0.59, 0.22],
+    white: [0.72, 0.71, 0.62],
+} as const;
+/** How opaquely the painted lines cover the asphalt. */
+export const RoadPaint = { yellow: 0.9, white: 0.78 } as const;
+const vec3 = (c: readonly number[]) => `vec3(${c.join(', ')})`;
+
 /** Metres per repeat of the detail texture. */
 const TILE = 6;
 /** Floating-origin offsets are wrapped to this period so the pattern never jumps (multiple of TILE·8). */
@@ -129,13 +139,13 @@ export class TerrainMaterial {
                         // matte, with dashed yellow centre lines and solid pale edge lines.
                         float paved = smoothstep(0.08, 0.88, vRoadInfo.y);
                         float roadDist = abs(vRoadInfo.x);
-                        vec3 asphalt = vec3(0.065, 0.071, 0.074) * (0.82 + 0.28 * d.g);
+                        vec3 asphalt = ${vec3(RoadColors.asphalt)} * (0.82 + 0.28 * d.g);
                         col = mix(col, asphalt, paved);
                         float centre = 1.0 - smoothstep(0.055, 0.12, roadDist);
                         float dash = smoothstep(-0.08, 0.08, vRoadInfo.w);
                         float edgeLine = smoothstep(3.22, 3.42, roadDist) * (1.0 - smoothstep(3.62, 3.86, roadDist));
-                        col = mix(col, vec3(0.72, 0.59, 0.22), centre * dash * paved * 0.9);
-                        col = mix(col, vec3(0.72, 0.71, 0.62), edgeLine * paved * 0.78);
+                        col = mix(col, ${vec3(RoadColors.yellow)}, centre * dash * paved * ${RoadPaint.yellow});
+                        col = mix(col, ${vec3(RoadColors.white)}, edgeLine * paved * ${RoadPaint.white});
                         diffuseColor.rgb = col;
                     }`);
         };
