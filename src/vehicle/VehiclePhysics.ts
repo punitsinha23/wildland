@@ -25,6 +25,7 @@ const _tSide = new THREE.Vector3();
 const _pv = new THREE.Vector3();
 const _imp = new THREE.Vector3();
 const _point = new THREE.Vector3();
+const _normal = new THREE.Vector3();
 
 /**
  * Custom raycast vehicle. All forces are applied as impulses (force · dt) so
@@ -84,6 +85,35 @@ export class VehiclePhysics {
     shift(dx: number, dz: number): void {
         if (this.parkAnchor) { this.parkAnchor.x -= dx; this.parkAnchor.z -= dz; }
         for (const w of this.wheels) { w.contactPoint.x -= dx; w.contactPoint.z -= dz; }
+    }
+
+    /**
+     * Roll assist (config.stability): with wheels on the ground and the car moving fast, push the
+     * body's roll back towards the ground's tilt and damp the roll rate. Only roll (about the
+     * car's forward axis): pitch and yaw are left alone. Uses _up/_fwd/_right from this step.
+     */
+    private applyRollAssist(speed: number, dt: number): void {
+        const st = this.config.stability;
+        const fade = THREE.MathUtils.clamp((speed - st.minSpeed) / Math.max(0.1, st.fullSpeed - st.minSpeed), 0, 1);
+        if (fade <= 0 || this.groundedWheels === 0) return;
+
+        // The ground's tilt: average normal under the grounded wheels.
+        _normal.set(0, 0, 0);
+        for (const w of this.wheels) if (w.grounded) _normal.add(w.contactNormal);
+        _normal.normalize();
+        // Upside down or on its side already: leave it to the flip prompt, don't fight physics.
+        if (_up.dot(_normal) < 0.3) return;
+
+        // Positive roll error = the ground normal sits to the car's right: lean the body right.
+        const rollErr = Math.asin(THREE.MathUtils.clamp(_normal.dot(_right), -1, 1));
+        const av = this.body.angvel();
+        const rollRate = av.x * _fwd.x + av.y * _fwd.y + av.z * _fwd.z;
+        const c = this.config.chassis, m = this.config.mass;
+        const w = c.halfWidth * 2, h = c.halfHeight * 2;
+        const rollInertia = (m / 12) * (w * w + h * h) * this.config.inertiaScale;
+        const accel = st.rollStiffness * rollErr - st.rollDamping * rollRate;
+        // Torque about +forward tips the roof towards the car's right.
+        this.body.applyTorqueImpulse(_imp.copy(_fwd).multiplyScalar(accel * rollInertia * fade * dt), true);
     }
 
     /** Whether the weakest tire's friction can hold the car on the current slope. */
@@ -269,6 +299,8 @@ export class VehiclePhysics {
         if (this.groundedWheels >= 2) {
             body.applyImpulse(_imp.copy(_down).multiplyScalar(cfg.air.downforce * speedMag * speedMag * dt), true);
         }
+
+        this.applyRollAssist(speedMag, dt);
 
         // In the air: extra rotational damping plus a little arcade control.
         const airborne = this.groundedWheels === 0;

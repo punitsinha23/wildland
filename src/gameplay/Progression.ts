@@ -4,6 +4,7 @@ import { GameplayConfig } from '@/config/GameplayConfig';
 import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, WEAPON_IDS, type WeaponId } from '@/config/WeaponIds';
 import { saves, type SaveService } from '@/core/SaveService';
+import { TESTING, TESTING_COINS } from '@/config/Testing';
 import type { RunStats } from '@/gameplay/RunStats';
 
 /**
@@ -90,7 +91,8 @@ export function sanitizeProgress(raw: unknown): Progress {
     const rawOwned = raw.owned;
     const rawOwnedWeapons = raw.ownedWeapons;
     const rawUpgrades = raw.upgrades;
-    const playtestUnlockSave = Array.isArray(rawOwned) && Array.isArray(rawOwnedWeapons) && isRecord(rawUpgrades)
+    // (Not in testing mode: there an all-unlocked save is expected, and it lives in its own slot.)
+    const playtestUnlockSave = !TESTING && Array.isArray(rawOwned) && Array.isArray(rawOwnedWeapons) && isRecord(rawUpgrades)
         && VEHICLE_IDS.every((id) => rawOwned.includes(id))
         && WEAPON_IDS.every((id) => rawOwnedWeapons.includes(id))
         && Upgrades.every((u) => u.id === 'impact'
@@ -156,7 +158,16 @@ export function sanitizeProgress(raw: unknown): Progress {
 }
 
 export function loadProgress(store: SaveService = saves): Progress {
-    return sanitizeProgress(store.load<unknown>(PROGRESS_KEY));
+    const p = sanitizeProgress(store.load<unknown>(PROGRESS_KEY));
+    return TESTING ? unlockEverything(p) : p;
+}
+
+/** Testing mode (config/Testing.ts): own every vehicle and weapon, and keep the bank full. */
+export function unlockEverything(p: Progress): Progress {
+    for (const id of VEHICLE_IDS) if (!p.owned.includes(id)) p.owned.push(id);
+    for (const id of WEAPON_IDS) if (!p.ownedWeapons.includes(id)) p.ownedWeapons.push(id);
+    p.bank = Math.max(p.bank, TESTING_COINS);
+    return p;
 }
 
 export function saveProgress(p: Progress, store: SaveService = saves): boolean {

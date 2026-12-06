@@ -4,6 +4,7 @@ import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { VehicleConfigType } from '@/config/VehicleConfig';
 import type { ControlState } from '@/input/InputManager';
 import { VehiclePhysics, type SurfaceQuery } from '@/vehicle/VehiclePhysics';
+import { generatedWheel, tyreOffsets } from '@/vehicle/GeneratedWheel';
 
 /** Rounding (m) of the chassis collision box's edges and corners. */
 const CHASSIS_ROUNDING = 0.25;
@@ -18,9 +19,8 @@ export class Vehicle {
     private headlight: THREE.SpotLight;
     private lampMaterials: THREE.MeshStandardMaterial[] = [];
     private wheelPivots: THREE.Group[] = [];
-    private wheelSpinners: THREE.Group[] = [];
-    private fallbackTireMaterial = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
-    private fallbackHubMaterial = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, roughness: 0.4, metalness: 0.7 });
+    /** Per physics wheel, the groups that roll with it (two for a generated rear tandem). */
+    private wheelSpinners: THREE.Group[][] = [];
     // Physics transforms at the previous and current fixed step, for interpolation.
     private prevPos = new THREE.Vector3();
     private currPos = new THREE.Vector3();
@@ -104,7 +104,7 @@ export class Vehicle {
             pivot.position.copy(w.mountLocal);
             pivot.position.y -= w.suspensionLength;
             pivot.rotation.y = w.steerAngle;
-            this.wheelSpinners[i].rotation.x = w.spinAngle;
+            for (const s of this.wheelSpinners[i]) s.rotation.x = w.spinAngle;
         });
     }
 
@@ -201,21 +201,24 @@ export class Vehicle {
                 pivot.updateMatrixWorld(true);
                 for (const mesh of parts) spinner.attach(mesh); // keeps each part exactly where it was
             } else {
+                // Some vehicle assets (the Ural truck) have no wheel meshes: draw generated
+                // ones. A rear tandem gets two tyres per side around the one physics wheel.
                 pivot.position.copy(w.mountLocal);
-                // Some vehicle assets (including the Ural truck) contain no separate wheel
-                // meshes. Give those mounts visible, animated tires instead of leaving them bare.
-                const tireGeo = new THREE.CylinderGeometry(w.radius, w.radius, this.config.wheel.width, 24)
-                    .rotateZ(Math.PI / 2);
-                const tire = new THREE.Mesh(tireGeo, this.fallbackTireMaterial);
-                tire.castShadow = true;
-                tire.receiveShadow = true;
-                const hubGeo = new THREE.CylinderGeometry(w.radius * 0.42, w.radius * 0.42, this.config.wheel.width * 1.04, 16)
-                    .rotateZ(Math.PI / 2);
-                const hub = new THREE.Mesh(hubGeo, this.fallbackHubMaterial);
-                spinner.add(tire, hub);
+                pivot.remove(spinner);
+                const { width } = this.config.wheel;
+                const spinners = tyreOffsets(this.config, w.isFront).map((dz) => {
+                    const s = new THREE.Group();
+                    s.position.z = dz;
+                    s.add(generatedWheel(w.radius, width, this.config.model.rimColor));
+                    pivot.add(s);
+                    return s;
+                });
+                this.wheelPivots.push(pivot);
+                this.wheelSpinners.push(spinners);
+                return;
             }
             this.wheelPivots.push(pivot);
-            this.wheelSpinners.push(spinner);
+            this.wheelSpinners.push([spinner]);
         });
     }
 
@@ -269,7 +272,7 @@ export class Vehicle {
             pivot.position.copy(w.mountLocal);
             this.root.add(pivot);
             this.wheelPivots.push(pivot);
-            this.wheelSpinners.push(spinner);
+            this.wheelSpinners.push([spinner]);
         }
     }
 }

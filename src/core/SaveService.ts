@@ -1,3 +1,5 @@
+import { TESTING } from '@/config/Testing';
+
 /**
  * Everything the game saves goes through this interface, so the storage can later be
  * swapped for a backend (accounts, cloud saves, leaderboards) without touching game code.
@@ -50,5 +52,5 @@ export class LocalSaveService implements SaveService {
     }
 }
 
-/** The one save service the game uses. */
-export const saves: SaveService = new LocalSaveService();
+/** The one save service the game uses. Testing mode keeps its own saves apart from the real ones. */
+export const saves: SaveService = new LocalSaveService(TESTING ? 'wildlands.testing.' : 'wildlands.');

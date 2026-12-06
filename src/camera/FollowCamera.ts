@@ -3,6 +3,9 @@ import type { CameraMode } from '@/config/Settings';
 import { VehicleConfig } from '@/config/VehicleConfig';
 
 /** A camera mode's framing. `pitch` is the player's own tilt on top of the default angle (mouse drag). */
+/** Vehicles up to this long (m) fit the chase views as tuned; longer ones (the Ural) pull the camera back. */
+const CHASE_FIT_LENGTH = 6.1;
+
 export interface ModeView { distance: number; height: number; lookAhead: number; speedFov: number; pitch: number }
 
 /**
@@ -77,6 +80,9 @@ export class FollowCamera {
     private dragging = false;
     private idleTime = Infinity; // seconds since the mouse last moved the camera
 
+    /** Chase distance multiplier for vehicles longer than the Drifter. */
+    private sizeScale = 1;
+
     constructor(camera: THREE.PerspectiveCamera, groundHeight: (x: number, z: number) => number, element: HTMLElement) {
         this.camera = camera;
         this.groundHeight = groundHeight;
@@ -89,6 +95,8 @@ export class FollowCamera {
         const l = VehicleConfig.layout;
         this.settings.hoodOffset.set(l.hoodCamera.x, l.hoodCamera.y, l.hoodCamera.z);
         this.settings.cockpitOffset.set(l.cockpitCamera.x, l.cockpitCamera.y, l.cockpitCamera.z);
+        // The chase views frame a car comfortably; pull back for anything longer (the Ural).
+        this.sizeScale = Math.max(1, (l.hitBox.front - l.hitBox.back) / CHASE_FIT_LENGTH);
     }
 
     get mode(): CameraMode { return this._mode; }
@@ -191,7 +199,7 @@ export class FollowCamera {
     private updateChase(dt: number, target: THREE.Vector3): void {
         const s = this.settings;
         // Spherical offset around the car: default angle from distance/height, plus the mouse orbit.
-        const radius = Math.hypot(s.distance, s.height);
+        const radius = Math.hypot(s.distance, s.height) * this.sizeScale;
         const basePitch = Math.atan2(s.height, s.distance);
         const pitch = THREE.MathUtils.clamp(basePitch + this.orbitPitch, -0.05, 1.35);
         this.orbitDir.copy(this.heading).applyAxisAngle(UP, this.orbitYaw);

@@ -5,12 +5,14 @@ import { vehicleConfig } from '@/config/Vehicles';
 import { loadWeaponModel, weaponMaterial } from '@/gameplay/WeaponModels';
 import { loadProps, propMaterial } from '@/gameplay/Props';
 import { loadVehicleModel } from '@/vehicle/VehicleModel';
+import { generatedWheel, restWheelCentres, tyreOffsets } from '@/vehicle/GeneratedWheel';
+import type { VehicleConfigType } from '@/config/VehicleConfig';
 
 const WIDTH = 480;
 const HEIGHT = 256;
 // Bump when preview framing or generated geometry changes so hot-reloaded pages
 // cannot keep displaying a thumbnail rendered with the previous setup.
-const PREVIEW_REVISION = 2;
+const PREVIEW_REVISION = 3;
 const vehicleImages = new Map<string, Promise<string | null>>();
 const weaponImages = new Map<string, Promise<string | null>>();
 let renderer: THREE.WebGLRenderer | null = null;
@@ -30,7 +32,7 @@ function getRenderer(): THREE.WebGLRenderer {
     return renderer;
 }
 
-function renderObject(object: THREE.Object3D, vehicleId?: string): string | null {
+function renderObject(object: THREE.Object3D, vehicle = false): string | null {
     try {
         const r = getRenderer();
         const scene = new THREE.Scene();
@@ -67,11 +69,8 @@ function renderObject(object: THREE.Object3D, vehicleId?: string): string | null
         floor.receiveShadow = true;
         scene.add(floor);
 
-        const camera = new THREE.PerspectiveCamera(32, WIDTH / HEIGHT, 0.01, largest * 30);
-        if (vehicleId === 'ural') camera.position.set(largest * 1.0, largest * 0.42, largest * 0.78);
-        else camera.position.set(largest * 1.05, largest * 0.7, largest * 1.9);
-        camera.lookAt(0, 0, 0);
-        camera.updateProjectionMatrix();
+        const camera = new THREE.PerspectiveCamera(30, WIDTH / HEIGHT, 0.01, largest * 30);
+        frameBox(camera, new THREE.Box3().setFromObject(preview), vehicle ? VEHICLE_VIEW : OBJECT_VIEW);
         r.render(scene, camera);
         const image = r.domElement.toDataURL('image/png');
         scene.remove(preview);
@@ -94,8 +93,7 @@ export function vehiclePreview(def: VehicleDef): Promise<string | null> {
             model.traverse((o) => {
                 if ((o as THREE.Mesh).isMesh && namedBy(o, wheelPattern)) hasModelWheels = true;
             });
-            if (!hasModelWheels) addPreviewWheels(model, vehicleConfig(def, measured));
-            return renderObject(model, def.id);
+            return renderObject(withWheels(model, vehicleConfig(def, measured), hasModelWheels), true);
         }).catch((err) => {
             console.warn(`Could not load ${def.name} preview:`, err);
             return null;
@@ -105,31 +103,59 @@ export function vehiclePreview(def: VehicleDef): Promise<string | null> {
     return image;
 }
 
-/** Add a static wheel set to previews for assets that contain no wheel meshes (such as Ural). */
-function addPreviewWheels(model: THREE.Group, config: ReturnType<typeof vehicleConfig>): void {
-    const tireMaterial = new THREE.MeshStandardMaterial({ color: 0x191919, roughness: 0.92 });
-    const hubMaterial = new THREE.MeshStandardMaterial({ color: 0x777b7d, roughness: 0.42, metalness: 0.65 });
-    const { wheel } = config;
-    for (const [x, y, z, radius] of [
-        [wheel.x, wheel.frontY, wheel.frontZ, wheel.radiusFront],
-        [-wheel.x, wheel.frontY, wheel.frontZ, wheel.radiusFront],
-        [wheel.x, wheel.rearY, wheel.rearZ, wheel.radiusRear],
-        [-wheel.x, wheel.rearY, wheel.rearZ, wheel.radiusRear],
-    ]) {
-        const tire = new THREE.Mesh(
-            new THREE.CylinderGeometry(radius, radius, wheel.width, 24).rotateZ(Math.PI / 2),
-            tireMaterial,
-        );
-        tire.position.set(x, y, z);
-        tire.castShadow = true;
-        tire.receiveShadow = true;
-        const hub = new THREE.Mesh(
-            new THREE.CylinderGeometry(radius * 0.42, radius * 0.42, wheel.width * 1.04, 16).rotateZ(Math.PI / 2),
-            hubMaterial,
-        );
-        hub.position.set(x, y, z);
-        model.add(tire, hub);
+/**
+ * The preview subject: the model plus, for assets with no wheel meshes (the Ural), the same
+ * generated wheels the game draws, resting where the suspension holds them. They go next to the
+ * model, not inside it: the model's holder is scaled to the vehicle's length.
+ */
+function withWheels(model: THREE.Group, config: VehicleConfigType, hasModelWheels: boolean): THREE.Object3D {
+    if (hasModelWheels) return model;
+    const root = new THREE.Group();
+    root.add(model);
+    for (const { centre, radius, isFront } of restWheelCentres(config)) {
+        for (const dz of tyreOffsets(config, isFront)) {
+            const wheel = generatedWheel(radius, config.wheel.width, config.model.rimColor);
+            wheel.position.set(centre.x, centre.y, centre.z + dz);
+            root.add(wheel);
+        }
     }
+    return root;
+}
+
+/** Camera directions: vehicles from front-left and a little above (they face +Z), props side-on. */
+const VEHICLE_VIEW = new THREE.Vector3(1, 0.42, 1.25).normalize();
+const OBJECT_VIEW = new THREE.Vector3(0.55, 0.35, 1).normalize();
+/** Fraction of the image the subject may fill (leaves room for the shadow and the card's rounding). */
+const FILL = 0.84;
+
+/**
+ * Point `camera` along `dir` at the box and pull it back until the box's corners fill FILL of
+ * the frame, so every vehicle reads at the same size whatever its length or height.
+ */
+function frameBox(camera: THREE.PerspectiveCamera, box: THREE.Box3, dir: THREE.Vector3): void {
+    const centre = box.getCenter(new THREE.Vector3());
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(
+        i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+    let distance = box.getSize(new THREE.Vector3()).length() * 2;
+    const p = new THREE.Vector3();
+    for (let pass = 0; pass < 4; pass++) {
+        camera.position.copy(centre).addScaledVector(dir, distance);
+        camera.lookAt(centre);
+        camera.updateMatrixWorld(true);
+        camera.updateProjectionMatrix();
+        let extent = 0;
+        for (const c of corners) {
+            p.copy(c).project(camera);
+            extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y));
+        }
+        // Screen size scales ~1/distance: rescale towards the target and refine.
+        distance *= extent / FILL;
+    }
+    camera.position.copy(centre).addScaledVector(dir, distance);
+    camera.lookAt(centre);
+    camera.near = Math.max(0.01, distance / 100);
+    camera.far = distance * 10;
+    camera.updateProjectionMatrix();
 }
 
 function namedBy(o: THREE.Object3D, pattern: RegExp): boolean {

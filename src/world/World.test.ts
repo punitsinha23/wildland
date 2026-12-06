@@ -125,7 +125,8 @@ describe('Vegetation', () => {
 
     it('far-LOD chunks have no colliders for things the renderer hides', () => {
         const physics = new PhysicsWorld(1 / 60);
-        const veg = buildChunk(new TerrainGenerator('wildlands'), 0, 0, 64, SIZE, false).vegetation;
+        // Chunk (1, 0) has bare trees and logs; (0, 0) lost its own when roads and lakes came in.
+        const veg = buildChunk(new TerrainGenerator('wildlands'), 1, 0, 64, SIZE, false).vegetation;
         const body = (x: number) => physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, 0, 0));
         const near = addVegetationColliders(physics, body(0), veg, SIZE, 1, true);
         const far = addVegetationColliders(physics, body(1000), veg, SIZE, 1, false);
@@ -135,9 +136,9 @@ describe('Vegetation', () => {
             if (cat === VegCategory.Broadleaf || cat === VegCategory.Conifer) expectedFar++;
             else if (cat === VegCategory.Bare || cat === VegCategory.Log) hidden++;
             else if (cat === VegCategory.Rock && sz >= 1.2) expectedFar++;
-            else if (cat === VegCategory.Rock) hidden++;
+            else if (cat === VegCategory.Rock && sz > 0.9) hidden++; // solid near; smaller rocks never are
         }
-        expect(hidden).toBeGreaterThan(0);
+        expect(hidden).toBeGreaterThan(0);         // the chunk must have something to hide, or this proves nothing
         expect(far.length).toBe(expectedFar);      // bare trees, logs and small rocks are not solid far away
         expect(near.length).toBeGreaterThan(far.length);
     });
@@ -145,6 +146,9 @@ describe('Vegetation', () => {
     it('tree trunks are solid near the car', () => {
         const physics = new PhysicsWorld(1 / 60);
         const world = new World(new THREE.Scene(), physics);
+        // Trees are only solid with a vegetation renderer attached (ChunkManager never makes an
+        // invisible tree solid); stand in for the one Game attaches.
+        world.chunks.onVegetation = () => {};
         world.prepare(0, 0);
         physics.world.step();
         // Find a tree in the chunk at the origin and cast a horizontal ray at its trunk.

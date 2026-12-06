@@ -24,6 +24,20 @@ export interface AudioState {
     skid: number;
     /** False when out of fuel: the engine note winds down to silence. */
     engineOn: boolean;
+    /** This vehicle's engine voice (VehicleConfig.sound). */
+    engine: EngineSound;
+}
+
+/** How one vehicle's engine sounds: which recording, and how it's pitched and shaped. */
+export interface EngineSound {
+    url: string;
+    loopStart: number;
+    /** 0 = to the end of the file. */
+    loopEnd: number;
+    idlePitch: number;
+    pitchRange: number;
+    volume: number;
+    tone: number;
 }
 
 const ENGINE_URL = 'audio/engine.mp3';
@@ -106,6 +120,12 @@ export class AudioManager {
     private engineFilter: BiquadFilterNode;
     private roadGain: GainNode;
     private engineSource?: AudioBufferSourceNode;
+    /** Per-source level, so a vehicle with its own recording can crossfade in. */
+    private engineSourceGain?: GainNode;
+    /** Decoded engine loops by engineKey(), and the one playing / being fetched. */
+    private engineLoops = new Map<string, Promise<AudioBuffer | undefined>>();
+    private engineKey = '';
+    private pendingEngineKey = '';
     private roadSource?: AudioBufferSourceNode;
     private starter?: AudioBuffer;
     private engineLoop?: AudioBuffer;
@@ -296,6 +316,8 @@ export class AudioManager {
         ]);
         this.starter = this.slice(engine, STARTER.start, STARTER.end);
         this.engineLoop = this.makeLoop(engine, ENGINE_LOOP.start, ENGINE_LOOP.end);
+        this.engineKey = engineKey({ url: ENGINE_URL, loopStart: ENGINE_LOOP.start, loopEnd: ENGINE_LOOP.end });
+        this.engineLoops.set(this.engineKey, Promise.resolve(this.engineLoop));
         this.roadLoop = this.makeLoop(road, 1, road.duration - 1);
         // Optional: the game works (with synthesised voices) if this one is missing.
         const optional = (url: string) => this.decode(base + url).catch((err) => {
@@ -333,20 +355,24 @@ export class AudioManager {
         this.windFilter.frequency.setTargetAtTime(250 + 1400 * wind, t, 0.3);
 
         if (!this.engineSource) return;
+        const e = s.engine;
+        const key = engineKey(e);
+        if (key !== this.engineKey && key !== this.pendingEngineKey) this.swapEngine(e, key);
         if (!s.engineOn) {
             // Out of fuel: the note sags and fades over about a second.
-            this.engineSource.playbackRate.setTargetAtTime(0.5, t, 0.5);
+            this.engineSource.playbackRate.setTargetAtTime(e.idlePitch * 0.6, t, 0.5);
             this.engineGain.gain.setTargetAtTime(0, t, 0.35);
             this.roadGain.gain.setTargetAtTime(Math.min(1, s.speed / 30) * 0.7 * (s.grounded ? 1 : 0.15), t, 0.15);
             return;
         }
         const rev = Math.min(1, Math.max(0, (s.rpm - s.idleRpm) / (s.redlineRpm - s.idleRpm)));
 
-        // Pitch: 0.8× at idle up to ~2.3× at redline (the loop was recorded near idle).
-        this.engineSource.playbackRate.setTargetAtTime(0.8 + rev * 1.5, t, 0.04);
+        // Pitch: idlePitch at idle up to idlePitch + pitchRange at redline (stock: 0.8× → 2.3×;
+        // the stock loop was recorded near idle). Each vehicle shapes it (VehicleConfig.sound).
+        this.engineSource.playbackRate.setTargetAtTime(e.idlePitch + rev * e.pitchRange, t, 0.04);
         // Louder and brighter under load.
-        this.engineGain.gain.setTargetAtTime(0.35 + 0.25 * rev + 0.3 * s.throttle, t, 0.06);
-        this.engineFilter.frequency.setTargetAtTime(900 + 2500 * s.throttle + 2500 * rev, t, 0.08);
+        this.engineGain.gain.setTargetAtTime((0.35 + 0.25 * rev + 0.3 * s.throttle) * e.volume, t, 0.06);
+        this.engineFilter.frequency.setTargetAtTime((900 + 2500 * s.throttle + 2500 * rev) * e.tone, t, 0.08);
 
         // Road rumble grows with speed; mostly gone when airborne.
         const speedFactor = Math.min(1, s.speed / 30);
@@ -953,10 +979,12 @@ export class AudioManager {
         crank.start(t);
 
         const engineAt = t + this.starter.duration - 0.25;
+        this.engineSourceGain = this.ctx.createGain();
+        this.engineSourceGain.connect(this.engineFilter);
         this.engineSource = this.ctx.createBufferSource();
         this.engineSource.buffer = this.engineLoop;
         this.engineSource.loop = true;
-        this.engineSource.connect(this.engineFilter);
+        this.engineSource.connect(this.engineSourceGain);
         this.engineSource.start(engineAt);
         this.engineGain.gain.setValueAtTime(0, engineAt);
         this.engineGain.gain.linearRampToValueAtTime(0.4, engineAt + 0.3);
@@ -966,6 +994,48 @@ export class AudioManager {
         this.roadSource.loop = true;
         this.roadSource.connect(this.roadGain);
         this.roadSource.start(t);
+    }
+
+    /**
+     * Switch the running engine loop to another vehicle's recording (fetched once, then cached),
+     * crossfading so there's no click. If the file can't load, the current sound carries on.
+     */
+    private swapEngine(e: EngineSound, key: string): void {
+        this.pendingEngineKey = key;
+        let loop = this.engineLoops.get(key);
+        if (!loop) {
+            loop = this.decode(import.meta.env.BASE_URL + e.url)
+                .then((buf) => this.makeLoop(buf, e.loopStart, e.loopEnd > 0 ? Math.min(e.loopEnd, buf.duration) : buf.duration))
+                .catch((err) => {
+                    console.warn(`${e.url} failed to load, keeping the current engine sound:`, err);
+                    return undefined;
+                });
+            this.engineLoops.set(key, loop);
+        }
+        void loop.then((buf) => {
+            if (this.pendingEngineKey !== key) return; // another vehicle was chosen meanwhile
+            this.pendingEngineKey = '';
+            this.engineKey = key; // even on failure, so it isn't retried every frame
+            const old = this.engineSource, oldGain = this.engineSourceGain;
+            if (!buf || !old || !oldGain || old.buffer === buf) return;
+            const t = this.ctx.currentTime, fade = 0.15;
+            const gain = this.ctx.createGain();
+            gain.gain.setValueAtTime(0, t);
+            gain.gain.linearRampToValueAtTime(1, t + fade);
+            gain.connect(this.engineFilter);
+            const src = this.ctx.createBufferSource();
+            src.buffer = buf;
+            src.loop = true;
+            src.playbackRate.value = old.playbackRate.value;
+            src.connect(gain);
+            src.start(t);
+            oldGain.gain.setValueAtTime(oldGain.gain.value, t);
+            oldGain.gain.linearRampToValueAtTime(0, t + fade);
+            old.stop(t + fade + 0.05);
+            old.onended = () => { old.disconnect(); oldGain.disconnect(); };
+            this.engineSource = src;
+            this.engineSourceGain = gain;
+        });
     }
 
     private async decode(url: string): Promise<AudioBuffer> {
@@ -1006,4 +1076,9 @@ export class AudioManager {
         }
         return out;
     }
+}
+
+/** Identifies an engine loop: the same file cut at the same points is decoded only once. */
+function engineKey(e: Pick<EngineSound, 'url' | 'loopStart' | 'loopEnd'>): string {
+    return `${e.url}|${e.loopStart}|${e.loopEnd}`;
 }

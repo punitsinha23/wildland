@@ -15,6 +15,13 @@ export const VehicleConfig = {
         offset: { x: 0, y: -0.51, z: -0.115 },
         /** Parts that are wheels (RegExp source, case-insensitive): they spin, steer and follow the suspension. */
         wheels: 'wheel',
+        /**
+         * Only for models with no wheel meshes (the game draws its own, vehicle/GeneratedWheel.ts):
+         * a rear tandem axle pair is drawn this far (m) either side of the rear mount; 0 = single axle.
+         */
+        tandem: 0,
+        /** Rim paint of the generated wheels. */
+        rimColor: 0x8f9396,
     },
 
     /**
@@ -95,10 +102,23 @@ export const VehicleConfig = {
     tire: {
         grip: 0.72,              // fraction of contact side-velocity removed per step (0..1)
         friction: 0.98,          // μ on dirt: max tire force = μ · load (tan 45° = 1 → slides at 45°+)
-        maxLateralAccel: 5.8,    // m/s² cornering cap; excess demand slides instead of tipping the vehicle
+        maxLateralAccel: 9.3,    // m/s² cornering cap; excess demand slides instead of tipping the vehicle
         handbrakeRearFriction: 0.35, // multiplier on rear μ while handbrake held and moving
         rollingResistance: 0.012, // coefficient × tire load, on top of the surface's own
         forceLift: 0.11,         // m above contact point where tire forces act (>0 = less body roll, harder to flip)
+    },
+
+    /**
+     * Arcade roll assist: at speed, a torque leans the body back towards the ground's tilt and
+     * damps rolling, so a fast turn or a sideways slide on a hillside doesn't trip the car.
+     * Fades out at low speed, so a crowd of zombies can still roll a slow truck.
+     * In rad/s² (scaled by the body's roll inertia), so it feels the same on every vehicle.
+     */
+    stability: {
+        rollStiffness: 8,        // per radian of roll against the ground
+        rollDamping: 3,          // per rad/s of roll rate
+        minSpeed: 4,             // m/s (~15 km/h): no assist below this
+        fullSpeed: 11,           // m/s (~40 km/h): full assist from here
     },
 
     steering: {
@@ -118,6 +138,21 @@ export const VehicleConfig = {
         steerSpeed: 3.5,         // input units per second
         steerReturnSpeed: 6,
         throttleSpeed: 6,
+    },
+
+    /**
+     * Engine sound (audio/AudioManager.ts). Every vehicle can shape the shared recording
+     * (pitch, rev range, volume, tone) or point `url` at its own engine loop in public/.
+     */
+    sound: {
+        url: 'audio/engine.mp3',
+        /** Seconds of `url` to loop; loopEnd 0 = to the end of the file. */
+        loopStart: 3.0,
+        loopEnd: 9.8,
+        idlePitch: 0.8,          // playback rate at idle (lower = deeper)
+        pitchRange: 1.5,         // added to idlePitch at the redline (higher = screamier)
+        volume: 1,               // × the normal engine level
+        tone: 1,                 // × the low-pass cutoff (lower = muffled rumble, higher = raspy)
     },
 
     aero: { drag: 1.0 },         // N per (m/s)^2

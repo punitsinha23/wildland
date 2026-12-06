@@ -1264,6 +1264,7 @@ export class Game {
                 grounded: v.groundedWheels > 0,
                 skid: Math.min(1, Math.max(0, (slip - 1.5) / 6)),
                 engineOn: v.engineOn,
+                engine: VehicleConfig.sound,
             });
         }
 

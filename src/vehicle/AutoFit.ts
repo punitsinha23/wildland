@@ -6,6 +6,12 @@ import type { DeepPartial } from '@/config/Vehicles';
 const WHEEL_CENTRE_Y = -0.45;
 /** The chassis box never comes closer to the ground than this (m): low cars don't scrape every bump. */
 const MIN_CLEARANCE = 0.25;
+/**
+ * Lowest allowed static stability factor: half-track ÷ centre-of-mass height. Below ~1.1 a car
+ * tips on a side slope taken at speed. A tall body (the Range Rover's roof rack) would otherwise
+ * put the centre of mass high over a narrow track, and it rolled in most fast turns on hills.
+ */
+export const MIN_STABILITY = 1.15;
 
 export interface FitResult {
     /** Measured config values (wheel mounts, chassis box, layout) to merge over the tuned config. */
@@ -105,7 +111,8 @@ export function autoFit(model: THREE.Object3D, wheelPattern: RegExp, cfg: Vehicl
             offsetZ: (body.max.z + body.min.z) / 2,
         },
         // A little lower than half the height: planted, but a big crowd on one side can still roll it.
-        centerOfMassY: ground + height * 0.42,
+        // Never so high over the track that a fast turn on a hill tips it (MIN_STABILITY).
+        centerOfMassY: ground + Math.min(height * 0.42, track / MIN_STABILITY),
         layout: {
             hitBox: { halfWidth: (body.max.x - body.min.x) / 2 + 0.05, front: body.max.z, back: body.min.z },
             hoodCamera: { x: 0, y: top + 0.05, z: frontZ * 0.3 },

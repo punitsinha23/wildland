@@ -11,6 +11,7 @@ import { loadZombieAsset } from "@/gameplay/zombies/ZombieAsset";
 import { ZOMBIE_TYPES } from "@/gameplay/zombies/ZombieManager";
 import { loadProps } from "@/gameplay/Props";
 import { GameplayConfig } from "@/config/GameplayConfig";
+import { TESTING } from "@/config/Testing";
 
 /**
  * Show the main menu right away and load everything heavy behind it, so by the time
@@ -19,6 +20,7 @@ import { GameplayConfig } from "@/config/GameplayConfig";
 function boot() {
     // Capture uncaught errors before anything heavy starts loading.
     installErrorLogging();
+    if (TESTING) showTestingBadge();
     const audio = new AudioManager();
     // Load only the vehicle the garage has equipped (GaragePlan.md §5.1).
     const def = vehicleDef(loadProgress().equipped);
@@ -63,3 +65,13 @@ function boot() {
 }
 
 boot();
+
+/** Testing mode (config/Testing.ts) is on: say so on screen, so it can't ship unnoticed. */
+function showTestingBadge(): void {
+    console.warn("[Wildlands] TESTING mode is ON: everything unlocked, separate save. Set TESTING = false in src/config/Testing.ts for production.");
+    const badge = document.createElement("div");
+    badge.className = "testing-badge";
+    badge.textContent = "TESTING";
+    badge.title = "Testing mode: everything unlocked, separate save (src/config/Testing.ts)";
+    document.body.append(badge);
+}
