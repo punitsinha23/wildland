@@ -411,3 +411,22 @@ describe('coin system validation & anti-exploit guarantees', () => {
         expect(p.finalized.length).toBeLessThanOrEqual(24);
     });
 });
+
+describe('difficulty levels', () => {
+    it('each level has fewer items and more zombies than the one before; medium changes nothing', () => {
+        const l = GameplayConfig.difficultyLevels;
+        const order = [l.easy, l.medium, l.hard, l.impossible];
+        for (let i = 1; i < order.length; i++) {
+            expect(order[i].items).toBeLessThan(order[i - 1].items);
+            expect(order[i].zombies).toBeGreaterThan(order[i - 1].zombies);
+        }
+        expect(l.medium).toMatchObject({ items: 1, zombies: 1 });
+    });
+
+    it('a saved run keeps its level; old or broken saves are medium', () => {
+        const raw = { version: 1, seed: 's', car: { x: 0, z: 0, yaw: 0 }, stats: {} };
+        expect(sanitizeSavedRun({ ...raw, difficulty: 'impossible' })?.difficulty).toBe('impossible');
+        expect(sanitizeSavedRun(raw)?.difficulty).toBe('medium');
+        expect(sanitizeSavedRun({ ...raw, difficulty: 'toString' })?.difficulty).toBe('medium');
+    });
+});

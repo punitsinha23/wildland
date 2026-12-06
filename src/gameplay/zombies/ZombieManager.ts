@@ -94,6 +94,8 @@ export interface ZombieContext {
     /** Difficulty (see gameplay/Difficulty.ts): zombie speed multiplier, and extra zombies by day. */
     pace?: number;
     dayExtra?: number;
+    /** Difficulty level: multiplies how many zombies there are, and how fast they're replaced. */
+    crowd?: number;
     /** Render ↔ world for terrain queries. */
     toWorldX: (x: number) => number;
     toWorldZ: (z: number) => number;
@@ -363,12 +365,13 @@ export class ZombieManager {
         if (!this.spawning) return;
         const c = this.cfg;
         // The horde grows the longer you survive — at night. By day it stays a few stragglers.
+        const crowd = ctx.crowd ?? 1;
         const grown = Math.min(c.nightMax, c.nightCount + c.growthPerMinute * ctx.runTime / 60);
         const day = c.dayCount + (ctx.dayExtra ?? 0);
-        const target = Math.min(c.max, Math.round(day + (grown - day) * ctx.night));
+        const target = Math.min(c.max, Math.round((day + (grown - day) * ctx.night) * crowd));
         this.spawnTimer -= dt;
         if (this.spawnTimer > 0) return;
-        this.spawnTimer = c.spawnInterval / (1 + ctx.night); // twice as fast at night
+        this.spawnTimer = c.spawnInterval / ((1 + ctx.night) * crowd); // twice as fast at night
         if (this.nearCount(ctx) >= target) return;
         const z = this.pool.find((p) => !p.alive);
         const type = this.pickType(ctx.night);
@@ -411,7 +414,8 @@ export class ZombieManager {
         this.tunnelTimer -= dt;
         if (this.tunnelTimer > 0) return;
         const c = this.cfg.tunnel;
-        this.tunnelTimer = c.interval;
+        const crowd = ctx.crowd ?? 1;
+        this.tunnelTimer = c.interval / crowd;
         const cwx = ctx.toWorldX(ctx.car.x), cwz = ctx.toWorldZ(ctx.car.z);
         const spots = this.tunnelsNear(cwx, cwz, c.maxDistance);
         if (!spots.length) return;
@@ -421,7 +425,7 @@ export class ZombieManager {
         if (bore <= 0) return;
         let inside = 0;
         for (const o of this.pool) if (o.alive && o.state !== 'dying' && this.tunnelOf(o, ctx)?.spot === t) inside++;
-        if (inside >= Math.min(c.max, Math.ceil(bore / c.metresEach))) return;
+        if (inside >= Math.round(Math.min(c.max, Math.ceil(bore / c.metresEach)) * crowd)) return;
         const z = this.pool.find((p) => !p.alive);
         const type = this.pickType(1);
         if (!z || !type) return;

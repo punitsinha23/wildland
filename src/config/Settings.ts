@@ -1,5 +1,6 @@
 import { isTouchDevice } from '@/input/InputManager';
 import { saves } from '@/core/SaveService';
+import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
 import { WorldConfig } from '@/config/WorldConfig';
 
 /** Graphics quality presets (Plan §4) plus player settings, saved to localStorage. */
@@ -55,6 +56,8 @@ export interface PlayerSettings extends QualitySettings {
     seenTips: string[];
     /** World seed: same seed → same world. */
     seed: string;
+    /** Difficulty of the next new run (a saved run keeps its own). */
+    difficulty: DifficultyLevel;
     cameraMode: CameraMode;
     /** The player's camera framing per mode (height, zoom, tilt), kept until they change it. */
     cameraViews?: Partial<Record<'chase' | 'far', { distance: number; height: number; pitch: number }>>;
@@ -83,7 +86,7 @@ const KEY = 'settings.v1';
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
         quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, glare: 1, weather: true, tips: true, seenTips: [],
-        seed: WorldConfig.seed, cameraMode: 'chase', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1,
+        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,
     };
@@ -136,6 +139,7 @@ export function lowerQuality(s: PlayerSettings): boolean {
 /** Load saved settings on top of the defaults (so new fields get their default value). */
 export function loadSettings(): PlayerSettings {
     const s = { ...defaultSettings(), ...(saves.load<Partial<PlayerSettings>>(KEY) ?? {}) };
+    s.difficulty = toDifficultyLevel(s.difficulty);
     // Auto: start from this device's preset, unless it was already tuned down here for speed.
     if (s.qualityAuto && !s.qualityAutoTuned) applyPreset(s, detectQuality());
     return s;

@@ -34,7 +34,7 @@ import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/PickupField';
 import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
 import { baseValue } from '@/gameplay/Progression';
-import { difficulty } from '@/gameplay/Difficulty';
+import { difficulty, toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
 import { Weather } from '@/environment/Weather';
 import { Rain } from '@/environment/Rain';
 import { Tips, type TipId } from '@/config/Tips';
@@ -495,6 +495,14 @@ export class Game {
         this.renderer.setAnimationLoop(() => this.frame());
     }
 
+    /** The difficulty level of the run being played. Set it before a new run starts. */
+    get difficulty(): DifficultyLevel { return this._difficulty; }
+    set difficulty(level: DifficultyLevel) {
+        this._difficulty = level;
+        this.pickups.setAbundance(GameplayConfig.difficultyLevels[level].items);
+    }
+    private _difficulty: DifficultyLevel = 'medium';
+
     /** The run as it is now, for a saved game (see gameplay/SaveGame.ts). */
     snapshot(): RunSnapshot {
         const stats = structuredClone(this.stats);
@@ -515,6 +523,7 @@ export class Game {
             collected: this.pickups.collectedIds,
             killsAtDusk: this.killsAtDusk,
             vehicleId: this._vehicleId,
+            difficulty: this.difficulty,
             weaponId: this.weapons.weaponId,
             activeWeaponId: this.weapons.activeWeaponId,
         };
@@ -555,6 +564,7 @@ export class Game {
             this.pickups.restoreCollected(saved.collected);
             this.killsAtDusk = saved.killsAtDusk;
             this._vehicleId = saved.vehicleId;
+            this.difficulty = toDifficultyLevel(saved.difficulty);
             this.freshRun = false; // no "Gather while it's light" banner on a continued run
             ({ x: wx, z: wz, yaw } = saved.car);
             // Terrain can change between versions: never resume a run inside a lake.
@@ -711,6 +721,7 @@ export class Game {
             viewYaw: Math.atan2(this.bearingDir.x, this.bearingDir.z),
             night: 1 - this.dayNight.state.daylight, runTime: this.stats.time,
             ...difficulty(this.stats.nights),
+            crowd: GameplayConfig.difficultyLevels[this.difficulty].zombies,
             toWorldX: (x) => o.toWorldX(x), toWorldZ: (z) => o.toWorldZ(z),
         };
         const r = this.zombies.update(dt, this.zctx);
@@ -755,9 +766,10 @@ export class Game {
             this.stats.kills++;
             this.tip('firstKill');
             // Drops are rare (see GameplayConfig.zombies): most zombies leave nothing.
+            const { items } = GameplayConfig.difficultyLevels[this.difficulty];
             if (this.dropRng() < zc.coinDropChance) this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
-            if (this.dropRng() < zc.weaponDropChance) this.pickups.drop(this.dropRng() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
-            if (this.dropRng() < zc.fuelDropChance) this.pickups.drop('fuel', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
+            if (this.dropRng() < zc.weaponDropChance * items) this.pickups.drop(this.dropRng() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
+            if (this.dropRng() < zc.fuelDropChance * items) this.pickups.drop('fuel', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
             this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
         }
         for (const e of r.explosions) this.detonate(e.x, e.y, e.z, 'crawler');

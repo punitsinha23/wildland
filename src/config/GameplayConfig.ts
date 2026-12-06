@@ -49,8 +49,8 @@ export const GameplayConfig = {
         height: 0.9,
     },
     zombies: {
-        /** Most zombies alive at once (the pool size). Lower on slow machines. */
-        max: 60,
+        /** Most zombies alive at once (the pool size; only Hard and Impossible fill it). Lower on slow machines. */
+        max: 90,
         /**
          * How many zombies in the active spawn ring: by day a few stragglers, at night a
          * horde of `nightCount` that grows by `growthPerMinute` per minute survived, up to
@@ -222,6 +222,17 @@ export const GameplayConfig = {
         /** A zombie in the way resists being pushed (driving slowly into a crowd). */
         block: 1800,
         blockHeight: 0.1,
+    },
+    /**
+     * The difficulty picked on the main menu, as multipliers on everything else here:
+     * `items` = how common pickups (and fuel / weapon drops) are, `zombies` = how many there are
+     * by day, by night and in tunnels, and how fast they're replaced.
+     */
+    difficultyLevels: {
+        easy: { name: 'Easy', items: 1.5, zombies: 0.6, hint: 'More items, fewer zombies.' },
+        medium: { name: 'Medium', items: 1, zombies: 1, hint: 'The way it\'s meant to be.' },
+        hard: { name: 'Hard', items: 0.65, zombies: 1.5, hint: 'Items are rare. The hordes are big.' },
+        impossible: { name: 'Impossible', items: 0.35, zombies: 2, hint: 'Almost nothing to find. They\'re everywhere.' },
     },
     /**
      * The longer you last, the harder it gets (M8). Each night survived makes zombies faster

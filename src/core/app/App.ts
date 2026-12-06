@@ -105,6 +105,10 @@ export class App {
         });
         this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.continueRun(), () => this.openGarage(),
             () => this.openSettings(), () => this.bestScreen.open(this.progress, () => {}), () => this.guide.open(this.input.bindings, false, () => {}));
+        this.mainMenu.setDifficulty(this.settings.difficulty, (level) => {
+            this.settings.difficulty = level;
+            saveSettings(this.settings);
+        });
         this.mainMenu.setBank(this.progress.bank);
         this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
         this.mainMenu.setSaved(this.saved && describeRun(this.saved));
@@ -240,6 +244,7 @@ export class App {
         this.runId = newRunId();
         this.runSaved = false;
         this.runFinished = false;
+        this.game!.difficulty = this.settings.difficulty;
         this.mainMenu.hide();
         this.waitForWorld();
     }

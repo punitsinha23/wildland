@@ -63,6 +63,7 @@ export class PickupField {
     private drops: Drop[] = [];
     private nextDrop = 1;
     private coins: THREE.InstancedMesh;
+    private abundance = 1;
 
     constructor(scene: THREE.Scene, gen: TerrainGenerator, origin: FloatingOrigin, spawnWX: number, spawnWZ: number) {
         this.gen = gen;
@@ -88,6 +89,13 @@ export class PickupField {
         this.coins.count = 0;
         this.group.add(this.coins);
         scene.add(this.group);
+    }
+
+    /** How common pickups are (difficulty; 1 = normal). */
+    setAbundance(abundance: number): void {
+        this.abundance = abundance;
+        this.cache.clear();
+        this.centerCX = this.centerCZ = NaN; // recompute what's around the car
     }
 
     /** Drop something at a WORLD position (zombie kill). It pops up and lands on the ground. */
@@ -211,7 +219,7 @@ export class PickupField {
         let s = this.cache.get(key);
         if (!s) {
             if (this.cache.size > 4000) this.cache.clear(); // long drives: don't grow forever
-            s = pickupsInCell(this.gen, cx, cz, this.spawnX, this.spawnZ, this.cfg);
+            s = pickupsInCell(this.gen, cx, cz, this.spawnX, this.spawnZ, this.cfg, this.abundance);
             this.cache.set(key, s);
         }
         return s;

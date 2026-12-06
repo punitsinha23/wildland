@@ -1,6 +1,8 @@
 import { saves, type SaveService } from '@/core/SaveService';
 import { isVehicleId, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, type WeaponId } from '@/config/WeaponIds';
+import { GameplayConfig } from '@/config/GameplayConfig';
+import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
 import { newRunStats, type RunStats } from '@/gameplay/RunStats';
 import {
     creditRunCoins,
@@ -32,6 +34,8 @@ export interface RunSnapshot {
     killsAtDusk: number;
     /** The vehicle this run is being driven in (GaragePlan.md phase 2). */
     vehicleId: VehicleId;
+    /** Difficulty it's played on (missing in old saves: medium). */
+    difficulty?: DifficultyLevel;
     /** Weapon active when the run was saved. */
     weaponId?: WeaponId;
     /** Weapon selected for firing when the run was saved. */
@@ -136,6 +140,7 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         collected,
         killsAtDusk,
         vehicleId,
+        difficulty: toDifficultyLevel(raw.difficulty),
         weaponId,
         activeWeaponId,
     };
@@ -224,9 +229,9 @@ export function saveRunAndBank(
     return { ok: true, progress: latest, saved, added };
 }
 
-/** "Night 3 · 143 zombies · 210 coins" for the Continue button. */
+/** "Hard · Night 3 · 143 zombies · 210 coins" for the Continue button. */
 export function describeRun(s: RunSnapshot): string {
     const st = s.stats;
     const night = st.nights === 0 ? 'Day 1' : `${st.nights} ${st.nights === 1 ? 'night' : 'nights'} survived`;
-    return `${night} · ${st.kills} zombies · ${st.coins} coins`;
+    return `${GameplayConfig.difficultyLevels[toDifficultyLevel(s.difficulty)].name} · ${night} · ${st.kills} zombies · ${st.coins} coins`;
 }

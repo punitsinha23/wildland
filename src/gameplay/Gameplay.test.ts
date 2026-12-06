@@ -105,3 +105,22 @@ describe('survival rules', () => {
         expect(refill(0.2, 0.35)).toBeCloseTo(0.35);
     });
 });
+
+describe('difficulty and pickups', () => {
+    it('harder levels keep a subset of the same pickups', () => {
+        const gen = new TerrainGenerator('difficulty-test');
+        const ids = (abundance: number) => {
+            const out: string[] = [];
+            for (let z = -8; z < 8; z++) for (let x = -8; x < 8; x++) {
+                out.push(...pickupsInCell(gen, x, z, 0, 0, GameplayConfig.pickups, abundance).map((p) => p.id));
+            }
+            return out;
+        };
+        const l = GameplayConfig.difficultyLevels;
+        const medium = ids(l.medium.items), hard = ids(l.hard.items);
+        expect(hard.length).toBeLessThan(medium.length);
+        expect(ids(l.impossible.items).length).toBeLessThan(hard.length);
+        expect(ids(l.easy.items).length).toBeGreaterThan(medium.length);
+        for (const id of hard) expect(medium).toContain(id);
+    });
+});

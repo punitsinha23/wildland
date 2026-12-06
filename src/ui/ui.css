@@ -84,6 +84,11 @@ input[type='text']:focus { outline: 2px solid var(--ui-accent); border-color: tr
 .title { font: 800 clamp(40px, 7vw, 64px)/0.95 var(--ui-font); letter-spacing: 0.06em; margin: 0; text-shadow: 0 6px 30px rgba(0, 0, 0, 0.6); }
 .title span { color: var(--ui-accent); }
 .tagline { color: var(--ui-dim); margin: 10px 0 26px; font-size: 16px; }
+/* Difficulty: four buttons in a row; the picked one is filled. */
+.difficulty-row { display: grid; grid-template-columns: 1fr 1fr 1fr 1.4fr; gap: 6px; }
+.difficulty-row .btn.small { padding: 9px 4px; justify-content: center; }
+.difficulty-row .btn[aria-pressed='true'] { background: var(--ui-accent); border-color: var(--ui-accent-hi); color: #fff; }
+.difficulty-row .btn.impossible[aria-pressed='true'] { background: var(--ui-bad); border-color: var(--ui-bad); }
 .seed-row { display: flex; gap: 8px; align-items: center; }
 .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ui-dim); margin: 14px 0 6px; }
 .hint { color: var(--ui-dim); font-size: 13px; }

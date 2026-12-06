@@ -22,7 +22,7 @@ type Config = typeof GameplayConfig.pickups;
  * cans in the same places, and a cell can be rebuilt any time it comes back into view.
  */
 export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spawnX: number, spawnZ: number,
-    cfg: Config = GameplayConfig.pickups): PickupSpot[] {
+    cfg: Config = GameplayConfig.pickups, abundance = 1): PickupSpot[] {
     const out: PickupSpot[] = [];
     const size = cfg.cellSize;
     const seed = gen.seedHash;
@@ -30,7 +30,8 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
     const far = smoothstep(cfg.scarcityStart, cfg.scarcityEnd, dist);
 
     // At most one pickup per cell: first whether there is one, then which kind (by share).
-    const chance = cfg.itemChanceNear + (cfg.itemChanceFar - cfg.itemChanceNear) * far;
+    // Difficulty (`abundance`) only thins them out or adds more: the ones left stay where they were.
+    const chance = (cfg.itemChanceNear + (cfg.itemChanceFar - cfg.itemChanceNear) * far) * abundance;
     if (hash01(cx, cz, 7, seed) >= chance) return out;
     const shares = Object.entries(cfg.itemShares) as [PickupType, number][];
     let pick = hash01(cx, cz, 13, seed) * shares.reduce((sum, [, w]) => sum + w, 0);

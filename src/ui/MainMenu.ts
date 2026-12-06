@@ -3,6 +3,8 @@ import { icon } from '@/ui/Icons';
 import { controlsCard } from '@/ui/ControlsCard';
 import { fullscreenButton } from '@/ui/Screen';
 import { APP_VERSION } from '@/config/Version';
+import { GameplayConfig } from '@/config/GameplayConfig';
+import { DIFFICULTY_LEVELS, type DifficultyLevel } from '@/gameplay/Difficulty';
 import type { Bindings } from '@/input/InputManager';
 
 /**
@@ -22,6 +24,8 @@ export class MainMenu extends Layer {
     private continueBtn: HTMLButtonElement;
     private playLabel = h('span', {}, 'Play');
     private playBtn: HTMLButtonElement;
+    private difficultyRow = h('div', { class: 'difficulty-row', role: 'group', 'aria-label': 'Difficulty' });
+    private difficultyHint = h('div', { class: 'hint' });
     private fadeTimer = 0;
     private onPlay: (seed: string) => void;
 
@@ -49,6 +53,9 @@ export class MainMenu extends Layer {
                     this.continueBtn,
                     this.playBtn),
                 h('div', { class: 'stack menu-body' },
+                    h('div', { class: 'label' }, 'Difficulty'),
+                    this.difficultyRow,
+                    this.difficultyHint,
                     h('div', { class: 'label' }, 'World seed'),
                     h('div', { class: 'seed-row' }, this.seed, dice),
                     h('div', { class: 'hint' }, 'Same seed, same world. Share it with friends.'),
@@ -83,6 +90,18 @@ export class MainMenu extends Layer {
         this.continueInfo.textContent = description ?? '';
         this.playLabel.textContent = description === null ? 'Play' : 'New run';
         this.playBtn.classList.toggle('primary', description === null);
+    }
+
+    /** The difficulty buttons: which one is picked, and what to do when another is. */
+    setDifficulty(level: DifficultyLevel, onPick: (level: DifficultyLevel) => void): void {
+        const levels = GameplayConfig.difficultyLevels;
+        const buttons = DIFFICULTY_LEVELS.map((d) => h('button', { class: `btn small ${d}`, onclick: () => { select(d); onPick(d); } }, levels[d].name));
+        const select = (picked: DifficultyLevel) => {
+            DIFFICULTY_LEVELS.forEach((d, i) => buttons[i].setAttribute('aria-pressed', String(d === picked)));
+            this.difficultyHint.textContent = levels[picked].hint;
+        };
+        this.difficultyRow.replaceChildren(...buttons);
+        select(level);
     }
 
     /** Coins in the bank, shown on the Garage button. */
