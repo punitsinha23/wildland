@@ -45,6 +45,7 @@ canvas { display: block; }
 .btn:focus-visible { outline: 2px solid var(--ui-accent-hi); outline-offset: 2px; }
 .btn.primary { background: var(--ui-accent); border-color: var(--ui-accent-hi); color: #fff; font-size: 19px; padding: 16px 26px; }
 .btn.primary:hover { background: var(--ui-accent-hi); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .btn.small { font-size: 13px; padding: 7px 12px; }
 .btn.wide { width: 100%; }
 
@@ -254,27 +255,27 @@ kbd {
 .hud .marker-label .icon { width: 14px; height: 14px; margin-right: 4px; color: #ffb050; }
 
 /* ---------- "How to survive" guide ---------- */
-.guide .guide-panel { width: 660px; }
-.guide-goal { font: 600 18px var(--ui-font); color: #ffd27a; margin: -6px 0 18px; }
-.guide-kinds { display: flex; flex-direction: column; gap: 12px; }
-.guide-kind { display: grid; grid-template-columns: 76px 1fr; gap: 14px; align-items: center; background: rgba(255, 255, 255, 0.04);
-    border: 1px solid var(--ui-line); border-left: 4px solid; border-radius: 10px; padding: 12px 14px; }
-.guide-kind.high { border-left-color: var(--ui-bad); }
-.guide-kind.low { border-left-color: var(--ui-warn); }
-.guide-kind.boom { border-left-color: #ff8a3d; }
-.guide-portrait { width: 76px; height: 76px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; }
-.guide-portrait .icon { width: 58px; height: 58px; }
-.guide-kind.high .guide-portrait { color: #e86a5c; }
-.guide-kind.low .guide-portrait { color: #d8c38a; }
-.guide-kind.boom .guide-portrait { color: #ff9a4d; }
-.guide-kind h3 { margin: 0 0 4px; font-size: 17px; display: flex; align-items: center; gap: 10px; }
-.guide-kind p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ui-dim); }
-.guide-tag { font: 700 11px var(--ui-font); text-transform: uppercase; letter-spacing: 0.08em; padding: 3px 7px; border-radius: 5px; background: rgba(255, 255, 255, 0.08); }
-.guide-kind.high .guide-tag { color: #ff8a7c; }
-.guide-kind.low .guide-tag { color: #e8d08a; }
-.guide-kind.boom .guide-tag { color: #ffb070; }
-.guide-tips { display: grid; gap: 6px; margin: 16px 0 6px; font-size: 14px; }
-.guide-tips .icon { margin-right: 8px; color: #ffd27a; }
+.guide .guide-panel { width: min(880px, calc(100vw - 32px)); max-width: none; }
+.guide-goal { font: 600 17px var(--ui-font); color: #ffd27a; margin: 0 0 14px; }
+.guide-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.guide-kind { --kind: var(--ui-warn); overflow: hidden; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--ui-line);
+    border-top: 3px solid var(--kind); border-radius: 12px; }
+.guide-kind.high { --kind: var(--ui-bad); }
+.guide-kind.boom { --kind: #ff8a3d; }
+/* The zombie's picture, lit from behind in its danger colour and fading into the card. */
+.guide-portrait { position: relative; aspect-ratio: 16 / 10; overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--kind) 38%, transparent), transparent 70%), #0c0f0d; }
+.guide-portrait img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 10%; }
+.guide-portrait::after { content: ''; position: absolute; inset: 65% 0 0; background: linear-gradient(transparent, rgba(22, 26, 23, 0.9)); }
+.guide-kind-text { padding: 10px 14px 14px; }
+.guide-kind h3 { margin: 0 0 4px; font-size: 17px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.guide-kind p { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--ui-dim); }
+.guide-tag { font: 700 11px var(--ui-font); text-transform: uppercase; letter-spacing: 0.08em; padding: 3px 7px; border-radius: 5px; background: rgba(255, 255, 255, 0.08); color: color-mix(in srgb, var(--kind) 70%, #fff); }
+.guide-rules { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; margin-top: 14px; }
+.guide-save { grid-template-columns: repeat(3, 1fr); padding: 13px 14px; border: 1px solid rgba(255, 200, 61, 0.35); border-radius: 12px; background: rgba(255, 200, 61, 0.08); }
+.guide-rule { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; }
+.guide-rule .icon { flex: none; width: 20px; height: 20px; margin-top: 1px; color: #ffd27a; }
+.guide-rule p { margin: 2px 0 0; font-size: 13px; line-height: 1.4; color: var(--ui-dim); }
 .guide-keys { font-size: 13px; color: var(--ui-dim); margin: 10px 0 0; }
 .guide-keys kbd { margin: 0 1px; }
 
@@ -285,7 +286,14 @@ kbd {
 .hud .banner-title { font: 800 clamp(26px, 4vw, 42px) var(--ui-font); letter-spacing: 0.04em; }
 .hud .banner-title .icon { margin-right: 12px; }
 .hud .banner-sub { font: 600 clamp(15px, 2vw, 20px) var(--ui-font); color: #ffd27a; margin-top: 6px; }
-@media (max-width: 700px) { .guide-kind { grid-template-columns: 56px 1fr; } .guide-portrait { width: 56px; height: 56px; } .guide-portrait .icon { width: 42px; height: 42px; } }
+@media (max-width: 700px) {
+    .guide-kinds, .guide-rules, .guide-save { grid-template-columns: 1fr; }
+    .guide-kind { display: grid; grid-template-columns: 112px 1fr; }
+    .guide-portrait { aspect-ratio: auto; }
+    .guide-portrait img { position: absolute; }
+    .guide-portrait::after { display: none; }
+    .guide-kind-text { padding: 10px 12px; }
+}
 
 /* ---------- touch controls (phones / tablets; body.touch) ---------- */
 .touch canvas { touch-action: none; }
@@ -585,17 +593,18 @@ kbd {
     .settings-footer { margin-top: 8px; align-items: center; }
     .settings-footer .hint { display: none; }
 
-    /* Guide: the three zombies side by side. */
+    /* Guide: always three across, with smaller pictures. */
     .guide .guide-panel { width: min(820px, calc(100vw - 24px)); }
     .guide-goal { font-size: 15px; margin: 0 0 10px; }
-    .guide-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-    .guide-kind { grid-template-columns: 1fr; gap: 6px; padding: 8px 10px; align-items: start; align-content: start; }
-    .guide-portrait { width: 40px; height: 40px; }
-    .guide-portrait .icon { width: 30px; height: 30px; }
-    .guide-kind h3 { font-size: 14px; gap: 4px; flex-direction: column; align-items: flex-start; }
-    .guide-kind p { font-size: 12px; line-height: 1.35; }
-    .guide-tag { font-size: 10px; padding: 2px 5px; }
-    .guide-tips { margin: 10px 0 4px; font-size: 13px; gap: 4px; }
+    .guide-kinds, .guide-save { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .guide-rules:not(.guide-save) { grid-template-columns: 1fr 1fr; }
+    .guide-kind { display: block; }
+    .guide-portrait { aspect-ratio: auto; height: 84px; }
+    .guide-kind-text { padding: 8px 10px; }
+    .guide-kind h3 { font-size: 14px; }
+    .guide-kind p, .guide-rule p { font-size: 12px; line-height: 1.35; }
+    .guide-tag { font-size: 9px; padding: 2px 5px; }
+    .guide-rule { font-size: 13px; }
     .guide-keys { font-size: 12px; margin-top: 6px; }
 
     /* Pause and game over: buttons in a 2 × 2 grid, stats in one row. */

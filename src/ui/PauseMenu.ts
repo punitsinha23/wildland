@@ -12,7 +12,7 @@ export interface PauseActions {
     quit: () => void;
     /** A saved game exists for this run (restarting would throw it away). */
     hasSave: () => boolean;
-    /** A saved game exists and the player earned coins since the last save (quitting discards them). */
+    /** The player has coins collected since the last save (quitting or restarting loses them). */
     hasUnsaved: () => boolean;
 }
 
@@ -33,8 +33,8 @@ export class PauseMenu extends Layer {
                     h('button', { class: 'btn primary wide', onclick: a.resume }, 'Resume'),
                     this.saveBtn,
                     h('button', { class: 'btn wide', onclick: a.settings }, 'Settings'),
-                    confirmButton('btn wide', ['Restart run'], 'Tap again: lose the saved game', a.hasSave, a.restart),
-                    confirmButton('btn wide', ['Quit to menu'], 'Tap again: discard unsaved progress', a.hasUnsaved, a.quit),
+                    confirmButton('btn wide', ['Restart run'], 'Tap again: lose this run', () => a.hasSave() || a.hasUnsaved(), a.restart),
+                    confirmButton('btn wide', ['Quit to menu'], 'Tap again: lose unsaved coins', a.hasUnsaved, a.quit),
                 ),
                 this.status,
             ),
@@ -42,9 +42,11 @@ export class PauseMenu extends Layer {
         ));
     }
 
-    open(bindings: Bindings, saveStatus: string): void {
+    /** `saveBlocked`: zombies are chasing, so no saving this time. */
+    open(bindings: Bindings, saveStatus: string, saveBlocked: boolean): void {
         this.side.replaceChildren(controlsCard(bindings));
-        this.setSaveStatus(saveStatus);
+        this.saveBtn.disabled = saveBlocked;
+        this.setSaveStatus(saveStatus, saveBlocked);
         this.show();
         this.el.querySelector<HTMLButtonElement>('.btn.primary')?.focus();
     }

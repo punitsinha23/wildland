@@ -173,6 +173,12 @@ export class ZombieManager {
 
     get active(): number { return this.pool.filter((z) => z.alive).length; }
 
+    /** Is any zombie within `radius` of a RENDER-space point chasing, grabbing or about to blow up? */
+    hunting(x: number, z: number, radius: number): boolean {
+        return this.pool.some((o) => o.alive && (o.state === 'chase' || o.state === 'attack' || o.state === 'fuse')
+            && Math.hypot(o.x - x, o.z - z) < radius);
+    }
+
     /** How many of each kind are alive (debug readout). */
     get census(): Record<ZombieType, number> {
         const c = { runner: 0, walker: 0, crawler: 0 };

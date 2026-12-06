@@ -2,25 +2,44 @@ import { h, Layer } from '@/ui/dom';
 import { icon, type IconName } from '@/ui/Icons';
 import { isTouchDevice, keyLabel, type Bindings } from '@/input/InputManager';
 
-interface Kind { name: string; icon: IconName; danger: string; level: 'high' | 'low' | 'boom'; text: string }
+interface Kind { name: string; image: string; danger: string; level: 'high' | 'low' | 'boom'; text: string }
 
 const KINDS: Kind[] = [
     {
-        name: 'Runners', icon: 'runner', danger: 'Dangerous', level: 'high',
-        text: 'By day a few, and they give up if you get away. At night they hunt in packs, sprint after you and never stop. If they catch a slow truck they grab on and can roll it.',
+        name: 'Runners', image: 'images/zombie-runner.webp', danger: 'Dangerous', level: 'high',
+        text: 'By day they give up if you get away. At night they hunt in packs and never stop. They grab a slow truck and can roll it.',
     },
     {
-        name: 'Walkers', icon: 'walker', danger: 'Slow', level: 'low',
-        text: 'Come out at night. They shuffle after you and never run. Only a problem if you stop and let them gather round.',
+        name: 'Walkers', image: 'images/zombie-walker.webp', danger: 'Slow', level: 'low',
+        text: 'They shuffle after you at night and never run. Only a problem if you stop and let them gather round.',
     },
     {
-        name: 'Crawlers', icon: 'crawler', danger: 'Explosive', level: 'boom',
-        text: 'Crawl at the truck and blow up when they get close. Shoot them first — or let them go off in a crowd: the blast kills every zombie near it.',
+        name: 'Crawlers', image: 'images/zombie-crawler.webp', danger: 'Explosive', level: 'boom',
+        text: 'They blow up next to your truck. Shoot them first, ideally in a crowd: the blast kills every zombie near it.',
     },
 ];
 
+interface Rule { icon: IconName; title: string; text: string }
+
+/** The rule that costs players the most: it gets its own box. */
+const SAVE_RULES: Rule[] = [
+    { icon: 'save', title: 'Save to keep your coins', text: 'Pause and press Save game. Saved coins are yours for good.' },
+    { icon: 'skull', title: 'Die and you lose the rest', text: 'All coins since your last save are gone. Restarting or quitting loses them too.' },
+    { icon: 'warning', title: 'No saving while chased', text: 'If zombies are after you, get away from them first.' },
+];
+
+const RULES: Rule[] = [
+    { icon: 'fuel', title: 'Watch your fuel', text: 'Run dry and it\'s over. Follow the orange beams to cans.' },
+    { icon: 'ammo', title: 'Arm yourself', text: 'Blue beams are rifles, red beams are grenades.' },
+    { icon: 'health', title: 'Repair the truck', text: 'Green beams are repair kits. Crashes hurt too.' },
+    { icon: 'road', title: 'Fear the tunnels', text: 'It\'s always night in there, even at noon.' },
+];
+
+const ruleList = (rules: Rule[], cls: string) => h('div', { class: cls }, ...rules.map((r) => h('div', { class: 'guide-rule' },
+    icon(r.icon), h('div', {}, h('b', {}, r.title), h('p', {}, r.text)))));
+
 /**
- * "How to survive": the three kinds of zombie and the goal. Opens by itself before the first
+ * "How to survive": the goal, the three kinds of zombie, and the rules. Opens by itself before the first
  * game, and from the main menu any time.
  */
 export class GuideScreen extends Layer {
@@ -36,14 +55,12 @@ export class GuideScreen extends Layer {
             h('div', { class: 'panel-scroll' },
                 h('p', { class: 'guide-goal' }, 'Gather fuel and weapons while it\'s light. Survive the night.'),
                 h('div', { class: 'guide-kinds' }, ...KINDS.map((k) => h('div', { class: `guide-kind ${k.level}` },
-                    h('div', { class: 'guide-portrait' }, icon(k.icon)),
-                    h('div', {},
+                    h('div', { class: 'guide-portrait' }, h('img', { src: import.meta.env.BASE_URL + k.image, alt: '', width: 560, height: 420 })),
+                    h('div', { class: 'guide-kind-text' },
                         h('h3', {}, k.name, h('span', { class: 'guide-tag' }, k.danger)),
                         h('p', {}, k.text))))),
-                h('div', { class: 'guide-tips' },
-                    h('div', {}, icon('fuel'), 'Fuel runs out — follow the orange beams to cans.'),
-                    h('div', {}, icon('ammo'), 'Blue beams: rifles. Red beams: grenades.'),
-                    h('div', {}, icon('coin'), 'Some zombies drop coins: drive over them.')),
+                ruleList(SAVE_RULES, 'guide-rules guide-save'),
+                ruleList(RULES, 'guide-rules'),
                 this.keys),
             h('div', { class: 'settings-footer' }, h('span'), this.action),
         ));

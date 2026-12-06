@@ -289,19 +289,19 @@ function updateBests(p: Progress, s: RunStats): BestKey[] {
 }
 
 /**
- * Finalize a run: credit any remaining unbanked coins, increment `runs`, and update personal
- * bests — at most once per `runId`.
+ * Finalize a run: increment `runs` and update personal bests — at most once per `runId`.
+ * Only saving banks coins (see saveRunAndBank): whatever was collected since the last save is
+ * lost here, and doesn't count towards the coin record either.
  */
-export function finalizeRun(p: Progress, runId: string, s: RunStats): { coinsAdded: number; records: BestKey[] } {
-    const coinsAdded = creditRunCoins(p, runId, s.coins);
-    if (!runId || p.finalized.includes(runId)) return { coinsAdded, records: [] };
+export function finalizeRun(p: Progress, runId: string, s: RunStats): { records: BestKey[] } {
+    if (!runId || p.finalized.includes(runId)) return { records: [] };
     p.finalized.push(runId);
     if (p.finalized.length > MAX_RUN_HISTORY) {
         p.finalized = p.finalized.slice(-MAX_RUN_HISTORY);
     }
     p.runs = nonNegInt(p.runs) + 1;
-    const records = updateBests(p, s);
-    return { coinsAdded, records };
+    const records = updateBests(p, { ...s, coins: nonNegInt(p.credited[runId]) });
+    return { records };
 }
 
 /** Put a finished run's coins in the bank and update the personal bests. Returns the records it broke. */
@@ -350,16 +350,21 @@ export function equipWeaponAndSave(id: WeaponId, store: SaveService = saves): { 
     return { ok, equipped: ok, progress: ok ? latest : loadProgress(store) };
 }
 
-/** Reload latest progress, finalize a run (idempotently by runId), and persist. */
+/**
+ * Reload latest progress, finalize a run (idempotently by runId), and persist. `savedCoins` are
+ * the coins in the run's save: normally banked already, but saves from old versions may not be.
+ */
 export function finalizeAndSaveRun(
     runId: string,
     s: RunStats,
+    savedCoins = 0,
     store: SaveService = saves,
-): { ok: boolean; progress: Progress; coinsAdded: number; records: BestKey[] } {
+): { ok: boolean; progress: Progress; records: BestKey[] } {
     const latest = loadProgress(store);
-    const { coinsAdded, records } = finalizeRun(latest, runId, s);
+    creditRunCoins(latest, runId, savedCoins);
+    const { records } = finalizeRun(latest, runId, s);
     const ok = saveProgress(latest, store);
-    return { ok, progress: ok ? latest : loadProgress(store), coinsAdded, records };
+    return { ok, progress: ok ? latest : loadProgress(store), records };
 }
 
 // --- applying upgrades to the live configs ---------------------------------------------------

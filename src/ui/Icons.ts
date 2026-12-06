@@ -108,19 +108,8 @@ const PATHS = {
     camera: `<path d="M3.5 7.5h4l1.6-2.2h5.8L16.5 7.5h4A1.5 1.5 0 0 1 22 9v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18V9a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/>
              <circle cx="12" cy="13.2" r="4" fill="${SHADE}"/><circle cx="12" cy="13.2" r="2.3" fill="currentColor"/>`,
     // Zombie silhouettes for the guide. Runner: mid-sprint, arms reaching forward.
-    runner: `<circle cx="15.2" cy="4" r="2.2" fill="currentColor"/>
-             <path d="M13.6 6.6l-3.4 5.6 2.6 2.4-1.4 6.4h2.2l1.8-6.6-1.6-2.6 1.8-2.6 2.2 2.2 3.4-.6-.4-1.8-2.4.2z" fill="currentColor"/>
-             <path d="M10.6 11.8l-3.6 3.4-3.4-.8-.4 1.8 4.6 1.4 3.8-3z" fill="currentColor"/>
-             <path d="M13 7.2l-4.6.8-2.6 2.4 1.2 1.2 2.6-1.6 2.6-.2z" fill="currentColor"/>`,
     // Walker: upright and stiff, both arms straight out, dragging a foot.
-    walker: `<circle cx="10" cy="4" r="2.2" fill="currentColor"/>
-             <path d="M8.2 7h3.8l.6 6.4-1 .8.8 7.8H10.2l-.7-6.2-.9 6.2H6.4l1-8.2-.6-.8z" fill="currentColor"/>
-             <path d="M11.4 7.4h9v1.8h-8.4zM11.2 10h8.2v1.7h-7.8z" fill="currentColor"/>`,
     // Crawler: flat on the ground, pulling itself forward, with a spark (it explodes).
-    crawler: `<circle cx="17.6" cy="14.4" r="2.1" fill="currentColor"/>
-              <path d="M3 17.6c2.4-.7 6-1.3 9.4-1.5l3.6-.6.4 2.1-3 .9 3.6 1.8-1 1.4-4.8-1.5-8 .5z" fill="currentColor"/>
-              <path d="M15.6 15.6l3.4 2.2 2.4-.4.2 1.6-3.2.7-3.6-2z" fill="currentColor"/>
-              <path d="M8 6.5l1 2.4 2.6.3-2 1.6.6 2.5L8 12l-2.2 1.3.6-2.5-2-1.6 2.6-.3z" fill="currentColor"/>`,
     warning: `<path d="M12 3.2L22 20H2z" fill="currentColor"/><path d="M12 9.5v5" stroke="${SHADE}" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="${SHADE}"/>`,
 };
 

@@ -320,21 +320,35 @@ describe('coin system validation & anti-exploit guarantees', () => {
         expect(s3.added).toBe(50);
         expect(s3.progress.bank).toBe(90);
 
-        // 5. Player continues, earns 20 more (total 170), and dies -> +20 only, runs === 1, best.coins === 170!
+        // 5. Player continues, earns 20 more (total 170), and dies -> those 20 are lost; only the saved 150 count
         const finalStats = { ...newRunStats(), time: 200, coins: 170, kills: 35, distance: 3200 };
-        const fin = finalizeAndSaveRun(runId, finalStats, store);
+        const fin = finalizeAndSaveRun(runId, finalStats, 150, store);
         expect(fin.ok).toBe(true);
-        expect(fin.coinsAdded).toBe(20);
-        expect(fin.progress.bank).toBe(110);
+        expect(fin.progress.bank).toBe(90);
         expect(fin.progress.runs).toBe(1);
-        expect(fin.progress.best.coins).toBe(170);
+        expect(fin.progress.best.coins).toBe(150);
+        expect(fin.progress.best.kills).toBe(35);
         expect(fin.records).toEqual([]); // first run never marks "New best!"
 
         // 6. Calling finalize again with the same runId (e.g. second tab / duplicate event) does nothing
-        const dup = finalizeAndSaveRun(runId, finalStats, store);
-        expect(dup.coinsAdded).toBe(0);
-        expect(dup.progress.bank).toBe(110);
+        const dup = finalizeAndSaveRun(runId, finalStats, 150, store);
+        expect(dup.progress.bank).toBe(90);
         expect(dup.progress.runs).toBe(1);
+    });
+
+    it('a run that was never saved banks nothing, but still counts for the other records', () => {
+        const store = new MemorySaveService();
+        const fin = finalizeAndSaveRun('never-saved', { ...newRunStats(), time: 90, coins: 150, kills: 12 }, 0, store);
+        expect(fin.progress.bank).toBe(0);
+        expect(fin.progress.best.coins).toBe(0);
+        expect(fin.progress.best.kills).toBe(12);
+        expect(fin.progress.runs).toBe(1);
+    });
+
+    it('an old save whose coins were never banked still pays out what was saved', () => {
+        const store = new MemorySaveService();
+        const fin = finalizeAndSaveRun('legacy:1:seed', { ...newRunStats(), time: 90, coins: 120 }, 80, store);
+        expect(fin.progress.bank).toBe(80);
     });
 
     it('prevents cross-tab double-spending and cross-tab double-banking', () => {

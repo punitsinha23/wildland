@@ -154,3 +154,19 @@ describe('tunnel zombies', () => {
         expect(pool[1].state).toBe('idle');
     });
 });
+
+describe('saving while hunted', () => {
+    it('only zombies that are after you, and close, count', () => {
+        const { zm, pool, put } = setup();
+        const safe = GameplayConfig.run.saveSafeDistance;
+        put('runner', 5, 0, 'idle');
+        put('runner', safe + 5, 0, 'chase');
+        expect(zm.hunting(0, 0, safe)).toBe(false);
+        const near = put('runner', safe - 5, 0, 'chase');
+        expect(zm.hunting(0, 0, safe)).toBe(true);
+        pool[near].state = 'dying';
+        expect(zm.hunting(0, 0, safe)).toBe(false);
+        put('crawler', 2, 0, 'fuse');
+        expect(zm.hunting(0, 0, safe)).toBe(true);
+    });
+});

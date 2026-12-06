@@ -28,7 +28,7 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     },
     coins: {
         title: 'Coins buy upgrades',
-        text: () => 'Coins go to the bank when the run ends. Spend them in the Garage (main menu) on armour, engine, tank and more.',
+        text: () => 'Save the game to bank them: if you die, unsaved coins are gone. Spend them in the Garage on armour, engine and more.',
     },
     grabbed: {
         title: 'They\'re hanging on!',
@@ -40,6 +40,6 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     },
     save: {
         title: 'Save your run',
-        text: (c) => `Pause (${c.touch ? 'top-right button' : c.key('pause')}) and Save game to keep this run. Unsaved runs are lost when you quit.`,
+        text: (c) => `Pause (${c.touch ? 'top-right button' : c.key('pause')}) and Save game to keep this run and its coins. You can\'t save while zombies are chasing you.`,
     },
 };

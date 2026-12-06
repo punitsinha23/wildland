@@ -119,7 +119,7 @@ export class App {
             restart: () => this.restart(),
             quit: () => this.toMenu(),
             hasSave: () => this.runSaved && !!this.saved,
-            hasUnsaved: () => !!(this.runSaved && this.saved && this.game && this.game.stats.coins > this.saved.stats.coins),
+            hasUnsaved: () => this.unsavedCoins() > 0,
         });
         this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings());
         this.gameOver = new GameOverScreen(() => this.restart(), () => this.openGarage(), () => this.toMenu());
@@ -167,11 +167,13 @@ export class App {
             return;
         }
         this.game.events.on('runOver', ({ reason }) => {
+            const kept = this.savedCoins(), lost = this.unsavedCoins();
             const res = this.finalizeCurrentRun();
             this.discardSave(); // the run is over: its save goes with it
             this.gameOver.open(reason, this.game!.stats, {
                 bank: this.progress.bank,
-                added: res.coinsAdded,
+                kept,
+                lost,
                 records: res.records,
                 savedOk: res.ok,
             });
@@ -296,9 +298,19 @@ export class App {
         this.game.hud.toast('Saved game loaded', 2.2, 'save');
     }
 
+    /** Coins of the current run that are safe in the bank: those in its last save. */
+    private savedCoins(): number {
+        return this.runSaved && this.saved ? this.saved.stats.coins : 0;
+    }
+
+    /** Coins collected since the last save: lost if the run ends now. */
+    private unsavedCoins(): number {
+        return Math.max(0, (this.game?.stats.coins ?? 0) - this.savedCoins());
+    }
+
     /** Save the run as it is now (pause menu) and immediately bank any newly collected coins. */
     private saveGame(): void {
-        if (!this.game || this.game.state !== 'paused') return;
+        if (!this.game || this.game.state !== 'paused' || this.game.hunted) return;
         const res = saveRunAndBank(this.game.seed, this.game.snapshot(), this.runId);
         if (!res.ok || !res.saved) {
             this.pauseMenu.flashSaveFailed();
@@ -316,17 +328,18 @@ export class App {
     }
 
     private saveStatus(): string {
+        if (this.game?.hunted) return 'Zombies are after you! Get away from them to save.';
         if (!this.runSaved || !this.saved) {
-            const coins = this.game?.stats.coins ?? 0;
+            const coins = this.unsavedCoins();
             return coins > 0
-                ? `Not saved: quitting ends this run (${coins} coins will be banked).`
+                ? `${coins} ${coins === 1 ? 'coin' : 'coins'} not saved: die or quit and you lose ${coins === 1 ? 'it' : 'them'}.`
                 : 'Not saved: if you quit now, this run is lost.';
         }
         const mins = Math.floor((Date.now() - this.saved.savedAt) / 60000);
         const when = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)} h ago`;
-        const unsaved = Math.max(0, (this.game?.stats.coins ?? 0) - this.saved.stats.coins);
+        const unsaved = this.unsavedCoins();
         if (unsaved > 0) {
-            return `Saved ${when} · ${unsaved} new coins not saved yet — Save again to keep them.`;
+            return `Saved ${when} · ${unsaved} new ${unsaved === 1 ? 'coin' : 'coins'} not saved: lost if you die or quit.`;
         }
         return `Saved ${when} (${this.saved.stats.coins} coins in bank). Quit any time and Continue later.`;
     }
@@ -336,7 +349,7 @@ export class App {
         if (!this.saved) return;
         const s = this.saved.stats;
         if (s.time >= 1 || s.coins > 0) {
-            const res = finalizeAndSaveRun(this.saved.runId, s);
+            const res = finalizeAndSaveRun(this.saved.runId, s, s.coins);
             this.progress = res.progress;
             this.mainMenu.setBank(this.progress.bank);
         }
@@ -392,7 +405,7 @@ export class App {
     private pause(): void {
         if (this.game?.state !== 'playing') return;
         this.game.setState('paused');
-        this.pauseMenu.open(this.input.bindings, this.saveStatus());
+        this.pauseMenu.open(this.input.bindings, this.saveStatus(), this.game.hunted);
     }
 
     private resume(): void {
@@ -401,19 +414,19 @@ export class App {
         this.game.setState('playing');
     }
 
-    /** Finalize the current run's coins and personal bests (once per runId). */
-    private finalizeCurrentRun(): { ok: boolean; coinsAdded: number; records: BestKey[] } {
-        if (this.runFinished || !this.game) return { ok: true, coinsAdded: 0, records: [] };
+    /** The current run is over: update the personal bests (once per runId). Unsaved coins are lost. */
+    private finalizeCurrentRun(): { ok: boolean; records: BestKey[] } {
+        if (this.runFinished || !this.game) return { ok: true, records: [] };
         this.runFinished = true;
         const s = this.game.stats;
-        if (s.time < 1 && s.coins === 0) return { ok: true, coinsAdded: 0, records: [] }; // quit straight away: not a run
-        const res = finalizeAndSaveRun(this.runId, s);
+        if (s.time < 1 && s.coins === 0) return { ok: true, records: [] }; // quit straight away: not a run
+        const res = finalizeAndSaveRun(this.runId, s, this.savedCoins());
         this.progress = res.progress;
         this.mainMenu.setBank(this.progress.bank);
-        return { ok: res.ok, coinsAdded: res.coinsAdded, records: res.records };
+        return { ok: res.ok, records: res.records };
     }
 
-    /** Persist an unsaved active run if the tab is closed or refreshed mid-run. */
+    /** Count an unsaved active run (records, not coins) if the tab is closed or refreshed mid-run. */
     private bankOnUnload(): void {
         if (!this.game || this.runFinished) return;
         if (this.game.state !== 'playing' && this.game.state !== 'paused') return;
@@ -569,7 +582,7 @@ export class App {
 
     private async restartRun(): Promise<void> {
         if (!this.game) return;
-        this.finalizeCurrentRun(); // restarting from pause still keeps the coins collected so far
+        this.finalizeCurrentRun();
         this.discardSave();
         // The next run uses whatever the garage has equipped (buying/equipping on the game-over
         // screen can change it without a live preview).
@@ -591,7 +604,7 @@ export class App {
     private toMenu(): void {
         if (!this.game) return;
         // A saved run isn't over: its saved coins are already in the bank (Continue resumes from the save).
-        // An unsaved run is over: finalize and keep the coins collected so far.
+        // An unsaved run is over, and its coins are lost.
         if (this.runSaved && this.saved) this.runFinished = true;
         else this.finalizeCurrentRun();
         this.pauseMenu.hide();

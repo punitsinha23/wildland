@@ -503,6 +503,12 @@ export class Game {
     }
     private _difficulty: DifficultyLevel = 'medium';
 
+    /** Zombies are after the player right now: no saving until they get away. */
+    get hunted(): boolean {
+        const p = this.vehicle.position;
+        return this.zombies?.hunting(p.x, p.z, GameplayConfig.run.saveSafeDistance) ?? false;
+    }
+
     /** The run as it is now, for a saved game (see gameplay/SaveGame.ts). */
     snapshot(): RunSnapshot {
         const stats = structuredClone(this.stats);

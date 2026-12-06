@@ -269,6 +269,8 @@ export const GameplayConfig = {
         thunderGap: [12, 40] as [number, number],
     },
     run: {
+        /** No saving while a zombie within this distance (m) is after you: get away first. */
+        saveSafeDistance: 60,
         /** Fuel fraction below which the HUD warns and the compass points to the nearest can. */
         lowFuel: 0.2,
         guideFuel: 0.25,
