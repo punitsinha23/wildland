@@ -6,6 +6,7 @@ import { Sky } from '@/environment/Sky';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { World } from '@/world/World';
 import { TunnelEntrances } from '@/world/TunnelEntrances';
+import { MountainTunnels } from '@/world/MountainTunnels';
 import { isTouchDevice, keyLabel, type ControlState, type InputManager } from '@/input/InputManager';
 import { VehicleController } from '@/vehicle/VehicleController';
 import { Vehicle } from '@/vehicle/Vehicle';
@@ -97,6 +98,8 @@ export class Game {
     private physics = new PhysicsWorld(this.time.fixedDt);
     private world: World;
     private tunnels: TunnelEntrances;
+    /** Tunnels bored through the mountains (separate from the road-cut portals above). */
+    private mountainTunnels: MountainTunnels;
     private sky: Sky;
     private input: InputManager;
     private controller = new VehicleController(VehicleConfig);
@@ -237,6 +240,8 @@ export class Game {
         // The world: start on a gentle trail near the world origin, ground built right away.
         this.world = new World(this.scene, this.physics, { ...WorldConfig, seed: o.seed });
         this.tunnels = new TunnelEntrances(this.scene, this.world.generator, this.world.origin);
+        this.mountainTunnels = new MountainTunnels(this.scene, this.physics, this.world.generator, this.world.origin,
+            this.world.chunks.terrainMaterial);
         this.world.chunks.setViewRadius(this.settings.viewRadius);
         if (o.vegetationAssets) {
             const s = this.settings;
@@ -258,7 +263,7 @@ export class Game {
         this.spawnWZ = start.z;
         this.world.prepare(start.x, start.z);
         const spawn = new THREE.Vector3(start.x, this.world.heightAt(start.x, start.z) + 1.2, start.z);
-        this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z), o.vehicleModel);
+        this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y), o.vehicleModel);
         this.vehicle.root.add(this.dashboard);
         this.scene.add(this.vehicle.root);
         this.scene.add(this.rain.mesh);
@@ -268,11 +273,12 @@ export class Game {
 
         this.pickups = new PickupField(this.scene, this.world.generator, this.world.origin, this.spawnWX, this.spawnWZ);
         void this.pickups.loadModels();
-        this.blood = new BloodFX(this.scene, (x, z) => this.world.heightAt(x, z));
+        this.blood = new BloodFX(this.scene, (x, z) => this.groundNearCar(x, z));
         if (o.zombieAssets && Object.keys(o.zombieAssets).length) {
             const gen = this.world.generator;
             this.zombies = new ZombieManager(this.scene, o.zombieAssets,
-                { height: (x, z) => gen.height(x, z), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z), nearestRoad: (x, z, r) => gen.nearestRoad(x, z, r) }, gen.seedHash);
+                // Near a car in a tunnel, zombies walk its floor, not the mountain above it.
+                { height: (x, z) => gen.groundAt(x, this.vehicle.position.y + 3, z), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z), nearestRoad: (x, z, r) => gen.nearestRoad(x, z, r) }, gen.seedHash);
             this.zombies.trees = (x, z, radius, out: Obstacle[]) => this.treeField?.near(x, z, radius, out);
         }
         this.explosions = new Explosions(this.scene);
@@ -288,7 +294,8 @@ export class Game {
         // Dev only: the running game from the browser console (window.app.game).
         if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = this;
 
-        this.followCam = new FollowCamera(this.camera, (x, z) => this.world.heightAt(x, z), this.renderer.domElement);
+        this.followCam = new FollowCamera(this.camera, (x, y, z) => this.world.groundAt(x, y, z), this.renderer.domElement);
+        this.followCam.confine = (cam, target) => this.mountainTunnels.confineCamera(cam, target);
         if (this.settings.cameraViews) this.followCam.importViews(this.settings.cameraViews);
         if (this._vehicleId !== 'drifter' && this.settings.cameraMode === 'cockpit') {
             this.settings.cameraMode = 'chase';
@@ -596,8 +603,8 @@ export class Game {
         this.physics.world.removeRigidBody(old.body);
         disposeObject(old.root);
 
-        const spawn = new THREE.Vector3(p.x, this.world.heightAt(p.x, p.z) + 1.2, p.z);
-        this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z), model);
+        const spawn = new THREE.Vector3(p.x, this.world.groundAt(p.x, p.y + 1, p.z) + 1.2, p.z);
+        this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y), model);
         this.vehicle.root.add(this.dashboard);
         this.scene.add(this.vehicle.root);
         this.weapons.setTruck(this.vehicle.root);
@@ -854,7 +861,7 @@ export class Game {
             if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for red beams', 2, 'grenade');
             else this.weapons.throw(this.grenadeTarget());
         }
-        for (const p of this.weapons.updateGrenades(dt, (x, z) => this.world.heightAt(x, z))) this.detonate(p.x, p.y, p.z, p.kind, p.radius);
+        for (const p of this.weapons.updateGrenades(dt, (x, z) => this.groundNearCar(x, z))) this.detonate(p.x, p.y, p.z, p.kind, p.radius);
     }
 
     /** Where a grenade goes: right beside you when surrounded, else the biggest group nearby, else ahead. */
@@ -1178,13 +1185,15 @@ export class Game {
             this.explosions.shift(shift.dx, shift.dz);
             this.weapons.shift(shift.dx, shift.dz);
             this.tunnels.shift(shift.dx, shift.dz);
+            this.mountainTunnels.shift(shift.dx, shift.dz);
         }
 
         const p = this.vehicle.position;
         this.tunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z));
+        this.mountainTunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z));
         if (playing) {
             // Fell through the ground somehow → put it back on top.
-            if (p.y < this.world.heightAt(p.x, p.z) - 5) this.resetVehicle();
+            if (p.y < this.world.groundAt(p.x, p.y, p.z) - 5) this.resetVehicle();
             // On its side or roof → offer the "Flip upright" button (R does the same).
             this.flipPrompt.setVisible(this.vehicle.physics.isStuckFlipped);
             const wx = this.world.origin.toWorldX(p.x), wz = this.world.origin.toWorldZ(p.z);
@@ -1386,13 +1395,19 @@ export class Game {
     /** Upright the car above the ground, keeping its heading (and position unless given). */
     private resetVehicle(x = this.vehicle.position.x, z = this.vehicle.position.z, yaw = this.vehicle.yaw): void {
         this.world.prepare(x, z); // make sure there's ground (and a collider) right here
-        const y = this.world.heightAt(x, z) + 1.2;
+        // In a tunnel, stay on its floor rather than popping out on top of the mountain.
+        const y = this.world.groundAt(x, this.vehicle.position.y + 1, z) + 1.2;
         this.vehicle.resetAt(x, y, z, yaw);
         this.followCam.snap();
         this.markPosition();
         this.airTime = 0;
         this.hit.open = false;
         this.velFilled = 0; // a teleport isn't a crash
+    }
+
+    /** Ground under a render-space point, seen from the car's height (tunnel floor while the car is in one). */
+    private groundNearCar(x: number, z: number): number {
+        return this.world.groundAt(x, this.vehicle.position.y + 3, z);
     }
 
     /** Teleports don't count as distance driven. */

@@ -2,6 +2,7 @@ import { createNoise2D, type NoiseFunction2D } from 'simplex-noise';
 import alea from 'alea';
 import { dominantSurface, type SurfaceType, type SurfaceWeights } from '@/world/Surface';
 import { LakeConfig, LAKE_CARVE_REACH, lakesInCell, type LakeSpot } from '@/world/LakePlacement';
+import { TunnelConfig, coverAt, floorAt, tunnelsInCell, type TunnelSpot } from '@/world/TunnelPlacement';
 
 const smoothstep = (e0: number, e1: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -25,11 +26,20 @@ export interface TerrainSample {
     roadPhaseCos: number;
     roadTangentX: number;
     roadTangentZ: number;
+    /**
+     * World Y of a tunnel floor under this point, or NaN. Set inside a bored tunnel (and a little
+     * beyond its walls): there `height` is still the mountain on top, while physics and anything
+     * inside the tunnel use this floor instead.
+     */
+    tunnelFloor: number;
 }
 
 function newTerrainSample(): TerrainSample {
-    return { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1 };
+    return { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN };
 }
+
+/** Where a point is in a tunnel: which one, how far along (u), how far off the centre line (v), and the floor. */
+export interface TunnelHit { spot: TunnelSpot; u: number; v: number; floor: number }
 
 /**
  * The single source of truth for the terrain shape.
@@ -77,6 +87,8 @@ export class TerrainGenerator {
     private _n = { x: 0, y: 1, z: 0 };
     /** Lazily computed lakes per cell (see `cellLakes`). Deterministic, so caching is always safe. */
     private lakeCache = new Map<number, Map<number, LakeSpot[]>>();
+    /** Lazily computed tunnels per cell (see `cellTunnels`). */
+    private tunnelCache = new Map<number, Map<number, TunnelSpot[]>>();
 
     constructor(seed: string) {
         // Each noise gets its own random offset: simplex noise is exactly 0 at (0, 0) for every
@@ -199,14 +211,148 @@ export class TerrainGenerator {
         out.roadPhaseCos = Math.cos(roadPhase);
         out.roadTangentX = tangentX;
         out.roadTangentZ = tangentZ;
+        out.tunnelFloor = NaN;
         return out;
     }
 
-    /** Full sample at world (x, z), including the lake basins carved into the valleys. */
+    /** Full sample at world (x, z), including the lake basins and the tunnel cuts. */
     sample(x: number, z: number, out: TerrainSample = newTerrainSample()): TerrainSample {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
+        this.carveTunnels(x, z, out);
         return out;
+    }
+
+    /** The terrain with lakes but no tunnels: what tunnel placement digs through. */
+    private preTunnelSample(x: number, z: number, out: TerrainSample = newTerrainSample()): TerrainSample {
+        this.baseSample(x, z, out);
+        this.carveLakes(x, z, out);
+        return out;
+    }
+
+    // --- tunnels ---------------------------------------------------------------
+
+    /** Tunnels in one cell, placed once from the pre-tunnel terrain and cached. */
+    private cellTunnels(cx: number, cz: number): TunnelSpot[] {
+        let row = this.tunnelCache.get(cx);
+        if (!row) { row = new Map(); this.tunnelCache.set(cx, row); }
+        let list = row.get(cz);
+        if (!list) {
+            const probe = newTerrainSample();
+            const water = (x: number, z: number) => {
+                const level = this.waterLevel(x, z);
+                return level > -Infinity && level > this.preTunnelSample(x, z, probe).height;
+            };
+            list = tunnelsInCell(this.seedHash, (x, z, out) => this.preTunnelSample(x, z, out), water, cx, cz);
+            row.set(cz, list);
+        }
+        return list;
+    }
+
+    /** Tunnels in one placement cell. Deterministic, and cached after the first call. */
+    tunnelsInCell(cx: number, cz: number): TunnelSpot[] {
+        return this.cellTunnels(cx, cz);
+    }
+
+    /**
+     * Tunnels whose box comes within `range` of (x, z): for streaming their meshes. Placing a
+     * cell's tunnels can take tens of ms, so at most `maxNewCells` not-yet-placed cells are
+     * placed per call; the rest are skipped this time (call again next frame).
+     */
+    tunnelsInRange(x: number, z: number, range: number, maxNewCells = Infinity): TunnelSpot[] {
+        const c = TunnelConfig.cellSize, out: TunnelSpot[] = [];
+        let fresh = 0;
+        for (let cz = Math.floor((z - range) / c); cz <= Math.floor((z + range) / c); cz++) {
+            for (let cx = Math.floor((x - range) / c); cx <= Math.floor((x + range) / c); cx++) {
+                if (!this.tunnelCache.get(cx)?.has(cz) && fresh++ >= maxNewCells) continue;
+                for (const t of this.cellTunnels(cx, cz)) {
+                    if (x > t.minX - range && x < t.maxX + range && z > t.minZ - range && z < t.maxZ + range) out.push(t);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The tunnel bore around (x, z), if any: inside the bored stretch (a little past the portals)
+     * and within the walls (plus a margin). Null elsewhere, including the open cuts.
+     */
+    tunnelAt(x: number, z: number): TunnelHit | null {
+        const cfg = TunnelConfig, c = cfg.cellSize;
+        for (const t of this.cellTunnels(Math.floor(x / c), Math.floor(z / c))) {
+            if (x < t.minX || x > t.maxX || z < t.minZ || z > t.maxZ) continue;
+            const rx = x - t.ax, rz = z - t.az;
+            const u = rx * t.dx + rz * t.dz;
+            if (u < t.u0 - 2 || u > t.u1 + 2) continue;
+            const v = -rx * t.dz + rz * t.dx;
+            if (Math.abs(v) >= cfg.halfWidth + 3) continue;
+            return { spot: t, u, v, floor: floorAt(t, u) };
+        }
+        return null;
+    }
+
+    /**
+     * Open cuts at both ends, a cleared verge for the approach, and the floor under the bore.
+     * The mountain itself stays: `height` is still its surface over the bored stretch.
+     */
+    private carveTunnels(x: number, z: number, out: TerrainSample): void {
+        out.tunnelFloor = NaN;
+        const cfg = TunnelConfig, c = cfg.cellSize;
+        const list = this.cellTunnels(Math.floor(x / c), Math.floor(z / c));
+        for (let k = 0; k < list.length; k++) {
+            const t = list[k];
+            if (x < t.minX || x > t.maxX || z < t.minZ || z > t.maxZ) continue;
+            const rx = x - t.ax, rz = z - t.az;
+            const u = rx * t.dx + rz * t.dz;
+            if (u < 0 || u > t.length) continue;
+            const v = Math.abs(-rx * t.dz + rz * t.dx);
+            if (v > cfg.reach) continue;
+            const floor = floorAt(t, u);
+            const centre = coverAt(t, u);
+            const bored = cfg.height + cfg.collar;
+            // Open cut: down to the floor where there's too little rock to bore, then a steep
+            // face up to the mountain at the portal. Cut walls slope out as they get deeper.
+            const open = 1 - smoothstep(bored, bored + 6, centre);
+            const local = out.height - floor;
+            if (local > 0 && open > 0) {
+                const side = 1 - smoothstep(cfg.halfWidth, cfg.halfWidth + 3 + local * 0.9, v);
+                out.height -= local * open * side;
+            }
+            // Keep trees, grass and houses out of the approach and off the portal face.
+            const clear = (1 - smoothstep(cfg.halfWidth + 2, cfg.halfWidth + 8, v)) * (1 - smoothstep(bored + 6, bored + 14, centre));
+            if (clear > out.trail) out.trail = clear;
+            // The open cut carries the road on into the portal.
+            this.pave(out, (1 - smoothstep(cfg.roadHalfWidth, cfg.roadHalfWidth + cfg.roadEdge, v)) * open, v, u, t.dx, t.dz);
+            if (u >= t.u0 - 2 && u <= t.u1 + 2 && v < cfg.halfWidth + 3) out.tunnelFloor = floor;
+        }
+    }
+
+    /** Paint a road here if it covers more than the road already painted (same lines and dashes). */
+    private pave(out: TerrainSample, cover: number, v: number, u: number, dx: number, dz: number): void {
+        if (cover <= out.road) return;
+        const phase = (u / 12) * Math.PI * 2;
+        out.road = cover;
+        out.roadDistance = v;
+        out.roadPhaseSin = Math.sin(phase);
+        out.roadPhaseCos = Math.cos(phase);
+        out.roadTangentX = dx;
+        out.roadTangentZ = dz;
+    }
+
+    /**
+     * Ground under a point that also knows about tunnels: inside a bore (below its crown)
+     * this is the tunnel floor, elsewhere the surface. For anything that can be in a tunnel:
+     * the camera, the car, zombies chasing it.
+     */
+    groundAt(x: number, y: number, z: number): number {
+        const s = this.sample(x, z, this._s);
+        if (!Number.isNaN(s.tunnelFloor) && y < s.tunnelFloor + TunnelConfig.height + 2) return s.tunnelFloor;
+        return s.height;
+    }
+
+    /** Height the physics heightfield uses: the tunnel floor in a bore, the surface elsewhere. */
+    static colliderHeight(s: TerrainSample): number {
+        return Number.isNaN(s.tunnelFloor) ? s.height : s.tunnelFloor;
     }
 
     // --- lakes -----------------------------------------------------------------
@@ -392,10 +538,12 @@ export class TerrainGenerator {
         return this.surfaceWeightsFrom(s, n.y, x, z, out);
     }
 
-    /** The main surface type at (x, z) — what the tires feel. Water covers the lake bed. */
-    surface(x: number, z: number): SurfaceType {
+    /** The main surface type at (x, z) — what the tires feel. Water covers the lake bed. Pass `y` to see tunnel floors. */
+    surface(x: number, z: number, y = Infinity): SurfaceType {
         if (this.isUnderwater(x, z)) return 'water';
         const s = this.sample(x, z, this._s);
+        // Inside a tunnel: a paved floor.
+        if (!Number.isNaN(s.tunnelFloor) && y < s.tunnelFloor + TunnelConfig.height + 2) return 'asphalt';
         if (s.road > 0.75) return 'asphalt';
         const n = this.normal(x, z, this._n);
         return dominantSurface(this.surfaceWeightsFrom(s, n.y, x, z));

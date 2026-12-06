@@ -27,9 +27,14 @@ export class World {
         return this.generator.height(this.origin.toWorldX(x), this.origin.toWorldZ(z));
     }
 
-    /** Surface type under a render-space point. */
-    surfaceAt(x: number, z: number): SurfaceType {
-        return this.generator.surface(this.origin.toWorldX(x), this.origin.toWorldZ(z));
+    /** Ground under a render-space point at height y: the tunnel floor when y is inside a tunnel. */
+    groundAt(x: number, y: number, z: number): number {
+        return this.generator.groundAt(this.origin.toWorldX(x), y, this.origin.toWorldZ(z));
+    }
+
+    /** Surface type under a render-space point (pass `y` to tell a tunnel floor from the mountain above it). */
+    surfaceAt(x: number, z: number, y?: number): SurfaceType {
+        return this.generator.surface(this.origin.toWorldX(x), this.origin.toWorldZ(z), y);
     }
 
     /** Build the ground around a render-space point right now (spawn / teleport). */

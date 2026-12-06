@@ -60,7 +60,13 @@ export class FollowCamera {
     private _mode: CameraMode = 'chase';
     private shakeAmount = 0;
     private camera: THREE.PerspectiveCamera;
-    private groundHeight: (x: number, z: number) => number;
+    /** Ground under a point; `y` lets it see tunnel floors under the mountain. */
+    private groundHeight: (x: number, y: number, z: number) => number;
+    /**
+     * Optional last word on the camera position (RENDER space, changed in place), given the
+     * point it follows: e.g. keep it inside a tunnel's walls and under its ceiling.
+     */
+    confine?: (cam: THREE.Vector3, target: THREE.Vector3) => void;
     private heading = new THREE.Vector3(0, 0, 1);
     private position = new THREE.Vector3();
     private desired = new THREE.Vector3();
@@ -83,7 +89,7 @@ export class FollowCamera {
     /** Chase distance multiplier for vehicles longer than the Drifter. */
     private sizeScale = 1;
 
-    constructor(camera: THREE.PerspectiveCamera, groundHeight: (x: number, z: number) => number, element: HTMLElement) {
+    constructor(camera: THREE.PerspectiveCamera, groundHeight: (x: number, y: number, z: number) => number, element: HTMLElement) {
         this.camera = camera;
         this.groundHeight = groundHeight;
         this.bindMouse(element);
@@ -230,8 +236,9 @@ export class FollowCamera {
         this.final.y += this.lift;
 
         // Never go below the ground right under the camera.
-        const minY = this.groundHeight(this.final.x, this.final.z) + 1.2;
+        const minY = this.groundHeight(this.final.x, this.final.y, this.final.z) + 1.2;
         if (this.final.y < minY) this.final.y = minY;
+        this.confine?.(this.final, this.eye);
 
         this.camera.position.copy(this.final);
         // Look ahead of the car only when the camera is roughly behind it.
@@ -267,7 +274,7 @@ export class FollowCamera {
             const x = eye.x + (cam.x - eye.x) * t;
             const z = eye.z + (cam.z - eye.z) * t;
             const y = eye.y + (cam.y - eye.y) * t;
-            const ground = this.groundHeight(x, z) + s.losClearance;
+            const ground = this.groundHeight(x, y, z) + s.losClearance;
             if (y < ground) need = Math.max(need, eye.y + (ground - eye.y) / t - cam.y);
         }
         return need;

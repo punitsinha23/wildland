@@ -8,7 +8,7 @@ const SEARCH_STEP = 8;
 const MODEL_SCALE = 0.008;
 const _sample: TerrainSample = {
     height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0,
-    roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1,
+    roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN,
 };
 
 interface Entry { wx: number; wz: number; mesh: THREE.Group }

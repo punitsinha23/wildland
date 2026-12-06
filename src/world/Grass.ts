@@ -121,7 +121,7 @@ export class Grass {
 
     private buildTile(tx: number, tz: number): Float32Array {
         const out: number[] = [];
-    const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1 };
+    const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN };
         const n = { x: 0, y: 1, z: 0 };
         const w = { grass: 0, dirt: 0, rock: 0, mud: 0 };
         const rgb: [number, number, number] = [0, 0, 0];

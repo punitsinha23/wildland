@@ -1,4 +1,4 @@
-import type { TerrainGenerator, TerrainSample } from '@/world/TerrainGenerator';
+import { TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
 import { placeVegetation } from '@/world/VegetationPlacement';
 import { grassColor } from '@/world/TerrainPalette';
 
@@ -52,10 +52,13 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
     const trail = new Uint8Array(vertCount);
     const roadInfo = new Float32Array(vertCount * 4);
     const grass: [number, number, number] = [0, 0, 0];
-    const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1 };
+    const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN };
     const nrm = { x: 0, y: 1, z: 0 };
     const w = { grass: 0, dirt: 0, rock: 0, mud: 0 };
     let minY = Infinity, maxY = -Infinity;
+    // Rapier heightfield: column-major, rows along Z, columns along X. Inside a tunnel bore it
+    // follows the tunnel floor, not the mountain drawn on top (MountainTunnels adds the roof).
+    const colliderHeights = withCollider ? new Float32Array(gridCount) : undefined;
 
     for (let j = 0; j <= n; j++) {
         for (let i = 0; i <= n; i++) {
@@ -68,6 +71,7 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
             positions[v] = i * cell;
             positions[v + 1] = s.height;
             positions[v + 2] = j * cell;
+            if (colliderHeights) colliderHeights[i * (n + 1) + j] = TerrainGenerator.colliderHeight(s);
             normals[v] = nrm.x; normals[v + 1] = nrm.y; normals[v + 2] = nrm.z;
 
             // The vertex colour is just the local grass colour (lush ↔ dry); the shader blends
@@ -107,17 +111,6 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
     for (let i = 0; i <= n; i++) edge(i, n);   // south (z = size)
     for (let j = 0; j <= n; j++) edge(0, j);   // west  (x = 0)
     for (let j = 0; j <= n; j++) edge(n, j);   // east  (x = size)
-
-    let colliderHeights: Float32Array | undefined;
-    if (withCollider) {
-        // Rapier heightfield: column-major, rows along Z, columns along X.
-        colliderHeights = new Float32Array(gridCount);
-        for (let ix = 0; ix <= n; ix++) {
-            for (let iz = 0; iz <= n; iz++) {
-                colliderHeights[ix * (n + 1) + iz] = positions[(iz * (n + 1) + ix) * 3 + 1];
-            }
-        }
-    }
 
     const vegetation = placeVegetation(gen, cx, cz, size);
     return { cx, cz, segments: n, size, positions, normals, colors, surface, trail, roadInfo, vegetation, colliderHeights, minY: minY - depth, maxY };

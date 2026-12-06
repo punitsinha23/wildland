@@ -2,6 +2,18 @@ import * as THREE from 'three';
 import { createNoise4D } from 'simplex-noise';
 import alea from 'alea';
 import { Palette } from '@/world/TerrainPalette';
+import { TunnelConfig } from '@/world/TunnelPlacement';
+
+/** Most tunnel bores the terrain shader cuts holes for at once (the nearest ones). */
+export const MAX_SHADER_TUNNELS = 8;
+
+/** One tunnel bore as the terrain shader sees it, in RENDER space. */
+export interface ShaderTunnel {
+    ax: number; ay: number; az: number; by: number;
+    dx: number; dz: number; length: number;
+    /** Along-distance range (from A) of the tube: terrain inside the bore is cut away there. */
+    uStart: number; uEnd: number;
+}
 
 /** Metres per repeat of the detail texture. */
 const TILE = 6;
@@ -29,6 +41,10 @@ export class TerrainMaterial {
         uRock: { value: new THREE.Color().fromArray(Palette.rock) },
         uRockHigh: { value: new THREE.Color().fromArray(Palette.rockHigh) },
         uMud: { value: new THREE.Color().fromArray(Palette.mud) },
+        uTunnelCount: { value: 0 },
+        uTunnelA: { value: Array.from({ length: MAX_SHADER_TUNNELS }, () => new THREE.Vector4()) },
+        uTunnelB: { value: Array.from({ length: MAX_SHADER_TUNNELS }, () => new THREE.Vector4()) },
+        uTunnelC: { value: Array.from({ length: MAX_SHADER_TUNNELS }, () => new THREE.Vector2()) },
     };
 
     constructor() {
@@ -57,11 +73,30 @@ export class TerrainMaterial {
                     uniform sampler2D uDetail;
                     uniform vec2 uTexOffset;
                     uniform vec3 uDirt, uTrail, uRock, uRockHigh, uMud;
+                    uniform int uTunnelCount;
+                    uniform vec4 uTunnelA[${MAX_SHADER_TUNNELS}]; // A.x, A.y, A.z, length
+                    uniform vec4 uTunnelB[${MAX_SHADER_TUNNELS}]; // dir.x, dir.z, B.y, unused
+                    uniform vec2 uTunnelC[${MAX_SHADER_TUNNELS}]; // uStart, uEnd
                     varying vec4 vSurface;
                     varying float vTrail;
                     varying vec4 vRoadInfo;
                     varying vec3 vTerrainPos;
                     varying vec3 vTerrainNormal;`)
+                // Tunnel portals: the mountain mesh is one height per point, so where a tunnel
+                // bore passes through the ground, cut that ground away (the tube mesh is behind it).
+                .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+                    for (int i = 0; i < ${MAX_SHADER_TUNNELS}; i++) {
+                        if (i >= uTunnelCount) break;
+                        vec4 ta = uTunnelA[i], tb = uTunnelB[i];
+                        vec2 r = vTerrainPos.xz - ta.xz;
+                        float u = dot(r, tb.xy);
+                        if (u < uTunnelC[i].x || u > uTunnelC[i].y) continue;
+                        float v = abs(r.y * tb.x - r.x * tb.y) / ${TunnelConfig.halfWidth.toFixed(1)};
+                        if (v > 1.0) continue;
+                        float y = vTerrainPos.y - mix(ta.y, tb.z, clamp(u / ta.w, 0.0, 1.0));
+                        float ceilingY = ${TunnelConfig.wallHeight.toFixed(2)} + ${(TunnelConfig.height - TunnelConfig.wallHeight).toFixed(2)} * sqrt(max(0.0, 1.0 - v * v));
+                        if (y > 0.15 && y < ceilingY) discard;
+                    }`)
                 .replace('#include <color_fragment>', `#include <color_fragment>
                     {
                         vec3 p = vTerrainPos + vec3(uTexOffset.x, 0.0, uTexOffset.y);
@@ -104,6 +139,18 @@ export class TerrainMaterial {
                         diffuseColor.rgb = col;
                     }`);
         };
+    }
+
+    /** The tunnel bores near the camera (render space), nearest first. Extra ones are ignored. */
+    setTunnels(list: readonly ShaderTunnel[]): void {
+        const n = Math.min(MAX_SHADER_TUNNELS, list.length);
+        this.uniforms.uTunnelCount.value = n;
+        for (let i = 0; i < n; i++) {
+            const t = list[i];
+            this.uniforms.uTunnelA.value[i].set(t.ax, t.ay, t.az, t.length);
+            this.uniforms.uTunnelB.value[i].set(t.dx, t.dz, t.by, 0);
+            this.uniforms.uTunnelC.value[i].set(t.uStart, t.uEnd);
+        }
     }
 
     /** Keep texture coordinates continuous across floating-origin shifts. */
