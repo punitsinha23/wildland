@@ -37,6 +37,7 @@ export class GameOverScreen extends Layer {
             stat('time', formatTime(s.time), 'Survived'),
             stat('nights', String(s.nights), s.nights === 1 ? 'Night' : 'Nights'),
             stat('kills', String(s.kills), 'Zombies'),
+            stat(null, String(s.rivals), s.rivals === 1 ? 'Rival' : 'Rivals'),
             stat('coins', String(s.coins), 'Coins'),
         );
         const n = (c: number) => `${c} ${c === 1 ? 'coin' : 'coins'}`;

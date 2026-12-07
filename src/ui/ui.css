@@ -187,6 +187,13 @@ kbd {
 /* Outside the compass (not faded by its edge mask), aligned to its centre. */
 .hud .marker { position: absolute; top: 16px; left: 50%; width: 24px; margin-left: -12px; text-align: center; font-size: 16px; filter: drop-shadow(0 0 4px rgba(255, 160, 64, 0.9)); }
 .hud .marker.edge { animation: blink 0.9s steps(2) infinite; }
+/* Rival cars on the compass: the icon sits on the strip, its distance just below. */
+.hud .rival-marker { position: absolute; top: 17px; left: 50%; width: 50px; margin-left: -25px; display: flex; flex-direction: column; align-items: center; gap: 7px;
+    color: #f2e6d0; font: 700 11px var(--ui-font); text-shadow: 0 1px 3px #000; pointer-events: none; }
+.hud .rival-marker .icon { width: 22px; height: 22px; filter: drop-shadow(0 0 3px #000); }
+.hud .rival-marker.hostile { color: #ff5a45; z-index: 1; }
+.hud.has-rivals .marker-label { top: 62px; }
+.hud.has-rivals .toast { top: 84px; }
 .hud .marker[hidden], .hud .marker-label[hidden] { display: none; }
 .hud .marker-label { position: absolute; left: 50%; top: 48px; transform: translateX(-50%); font: 600 13px var(--ui-font); color: #ffc890; }
 .hud .weapons { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-left: 30px; }
@@ -216,6 +223,10 @@ kbd {
 .hud .prompt kbd { margin: 0 6px; font-size: 14px; padding: 2px 7px; }
 @keyframes prompt-pulse { 50% { opacity: 0.6; } }
 .hud .hurt { position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 120px 30px rgba(200, 20, 10, 0.75); }
+/* Where a rival's bullet came from: an arc around the middle of the screen, turned to face it. */
+.hud .hit-arrow { position: absolute; left: 50%; top: 50%; width: 260px; height: 260px; margin: -130px 0 0 -130px; opacity: 0; pointer-events: none;
+    border-radius: 50%; border: 10px solid transparent; border-top-color: rgba(230, 40, 25, 0.85); box-sizing: border-box;
+    clip-path: polygon(50% 50%, 25% 0, 75% 0); }
 
 @keyframes blink { 50% { opacity: 0.35; } }
 
@@ -383,6 +394,9 @@ kbd {
 .touch .hud .compass { width: 200px; top: 8px; height: 26px; }
 .touch .hud .marker { top: 10px; }
 .touch .hud .marker-label { top: 38px; }
+.touch .hud .rival-marker { top: 9px; gap: 4px; }
+.touch .hud.has-rivals .marker-label { top: 52px; }
+.touch .hud.has-rivals .toast { top: 72px; }
 .touch .hud .toast { top: 60px; font-size: 14px; max-width: 60vw; white-space: normal; text-align: center; }
 .touch .hud .tally { right: max(14px, env(safe-area-inset-right)); top: 8px; gap: 6px; }
 .touch .hud .coins, .touch .hud .kills, .touch .hud .distance, .touch .hud .nights { font-size: 14px; padding: 4px 9px; }

@@ -43,6 +43,9 @@ import { EventBus, type GameEvents } from '@/gameplay/Events';
 import type { PickupType } from '@/gameplay/PickupPlacement';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type ZombieType } from '@/gameplay/zombies/ZombieManager';
+import { RivalManager, rivalLoot, type Rival } from '@/gameplay/rivals/RivalManager';
+import { RivalCars } from '@/gameplay/rivals/RivalCars';
+import { RivalConfig } from '@/config/RivalConfig';
 import { Explosions } from '@/gameplay/Explosions';
 import { Weapons } from '@/gameplay/Weapons';
 import { weaponDef, type WeaponId } from '@/config/WeaponDefs';
@@ -154,6 +157,9 @@ export class Game {
     readonly events = new EventBus<GameEvents>();
     private pickups: PickupField;
     private zombies?: ZombieManager;
+    private rivals: RivalManager;
+    /** Testing: rivals still to put next to the player this run (RivalConfig.spawn.testAtStart). */
+    private testRivals = RivalConfig.spawn.testAtStart;
     private blood: BloodFX;
     private explosions: Explosions;
     private houses?: Houses;
@@ -273,6 +279,7 @@ export class Game {
 
         this.pickups = new PickupField(this.scene, this.world.generator, this.world.origin, this.spawnWX, this.spawnWZ);
         void this.pickups.loadModels();
+        this.rivals = this.createRivals();
         this.blood = new BloodFX(this.scene, (x, z) => this.groundNearCar(x, z));
         if (o.zombieAssets && Object.keys(o.zombieAssets).length) {
             const gen = this.world.generator;
@@ -503,10 +510,12 @@ export class Game {
     }
     private _difficulty: DifficultyLevel = 'medium';
 
-    /** Zombies are after the player right now: no saving until they get away. */
+    /** Zombies or rivals are after the player right now: no saving until they get away. */
     get hunted(): boolean {
         const p = this.vehicle.position;
-        return this.zombies?.hunting(p.x, p.z, GameplayConfig.run.saveSafeDistance) ?? false;
+        const o = this.world.origin;
+        return (this.zombies?.hunting(p.x, p.z, GameplayConfig.run.saveSafeDistance) ?? false)
+            || this.rivals.hunting(o.toWorldX(p.x), o.toWorldZ(p.z), RivalConfig.senses.spotDay);
     }
 
     /** The run as it is now, for a saved game (see gameplay/SaveGame.ts). */
@@ -547,6 +556,8 @@ export class Game {
         this.stats.inventory = Object.assign(inv, { fuel: 0, repair: 0 });
         this.pickups.reset();
         this.zombies?.clear();
+        this.rivals.clear();
+        this.testRivals = RivalConfig.spawn.testAtStart;
         this.blood.clear();
         this.explosions.clear();
         this.weapons.reset();
@@ -647,11 +658,13 @@ export class Game {
         if (this.refuel) this.pourFuel(controls, dt);
         if (this.horde.length) applyHordeForces(this.vehicle.body, this.horde, this.stats.time, dt);
         this.vehicle.fixedUpdate(controls, dt);
+        this.rivals.fixedUpdate(dt);
         // Burn with the pedal that's actually driving (S drives in reverse).
         const pedal = v.drivetrain.gear < 0 ? controls.brake : controls.throttle;
         if (!this.refuel && burnFuel(this.stats, VehicleConfig.fuel, pedal, v.boosting, dt)) this.events.emit('fuelEmpty', {});
         this.physics.step();
         this.vehicle.postPhysics();
+        this.rivals.postPhysics();
         this.detectImpacts(dt);
     }
 
@@ -795,12 +808,15 @@ export class Game {
      * within the blast radius dies (crawlers caught in it go off too). A crawler going off
      * also hurts and shoves the truck if it's close; a grenade never does.
      */
-    private detonate(x: number, y: number, z: number, kind: 'crawler' | 'grenade' | 'rocket', radius = GameplayConfig.explosions.radius): void {
+    private detonate(x: number, y: number, z: number, kind: 'crawler' | 'grenade' | 'rocket' | 'car', radius = GameplayConfig.explosions.radius): void {
         const ex = GameplayConfig.explosions;
         this.explosions.spawn(x, y, z, 1);
         this.audio?.explosion(x, y, z, 1);
-        this.blood.hit(x, y - 0.5, z, 0, 0);
-        this.blood.pool(x, z, 3);
+        if (kind !== 'car') {
+            this.blood.hit(x, y - 0.5, z, 0, 0);
+            this.blood.pool(x, z, 3);
+            this.rivals.blast(x, z, radius, RivalConfig.damageTaken[kind], kind !== 'crawler');
+        }
         const car = this.vehicle.root.position;
         const d = Math.hypot(car.x - x, car.z - z);
         this.followCam.shake(Math.max(0, 0.9 * (1 - d / 40)));
@@ -822,6 +838,111 @@ export class Game {
         }
     }
 
+    private createRivals(): RivalManager {
+        const gen = this.world.generator, origin = this.world.origin;
+        const cars = new RivalCars(this.scene, this.physics, (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y));
+        void cars.load();
+        return new RivalManager({
+            ground: gen, origin, cars, pickups: this.pickups,
+            solidAt: (x, z) => this.world.chunks.hasColliderAt(x, z),
+            clearShot: (from, to, rival) => this.clearLine(from, to, rival, this.vehicle),
+            obstaclesNear: (x, z, radius) => {
+                const out: Obstacle[] = [];
+                this.treeField?.near(x, z, radius, out); // rebuilt from world coordinates
+                for (const h of this.houses?.obstacles ?? []) {
+                    const wx = origin.toWorldX(h.x), wz = origin.toWorldZ(h.z);
+                    if (Math.hypot(wx - x, wz - z) < radius + 10) out.push({ ...h, x: wx, z: wz });
+                }
+                return out;
+            },
+        });
+    }
+
+    /** Rival survivors: drive them, then turn what they did into damage, sounds, loot and coins. */
+    private updateRivals(dt: number): void {
+        if (this.testRivals > 0) {
+            // Ahead, left and right in turn. (spawn gives null until the models have loaded: try again next frame.)
+            const { types } = RivalConfig, p = this.vehicle.position, o = this.world.origin;
+            const a = this.vehicle.yaw + (this.testRivals % 2 ? 0.5 : -0.5);
+            const x = o.toWorldX(p.x) + Math.sin(a) * 25, z = o.toWorldZ(p.z) + Math.cos(a) * 25;
+            if (this.rivals.spawn(types[this.testRivals % types.length], x, z, GameplayConfig.difficultyLevels[this.difficulty].rivals)) this.testRivals--;
+        }
+        const v = this.vehicle.body.linvel();
+        const r = this.rivals.update(dt, {
+            player: this.vehicle.root.position, playerVX: v.x, playerVZ: v.z,
+            runTime: this.stats.time, night: this.dayNight.state.daylight < 0.45,
+            level: GameplayConfig.difficultyLevels[this.difficulty].rivals, alpha: this.time.alpha,
+        });
+        if (r.spotted > 0) {
+            this.hud.toast('A survivor has spotted you!', 2.5, 'warning');
+            this.audio?.warning();
+        }
+        for (const s of r.shots) {
+            this.weapons.addTracer(s.from, s.to);
+            this.audio?.gunshotAt(s.from.x, s.from.y, s.from.z);
+            if (s.hit) {
+                const p = _screen.copy(s.from).applyMatrix4(this.camera.matrixWorldInverse);
+                this.hud.hitFrom(Math.atan2(p.x, -p.z));
+            }
+        }
+        if (r.damage > 0 && !this.cheats.invincible) {
+            const lost = applyDamage(this.stats, r.damage * VehicleConfig.durability.damageTaken);
+            if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
+        }
+        for (const k of r.kills) this.rivalDied(k.rival, k.byPlayer);
+        this.rivalsVsZombies(dt);
+        this.audio?.rivalEngines(this.rivals.rivals.filter((o) => o.near && o.state !== 'wreck' && o.fuel > 0).map((o) => {
+            const p = o.car.root.position, { idleRpm, redlineRpm } = o.config.engine;
+            const revs = THREE.MathUtils.clamp((o.car.physics.drivetrain.rpm - idleRpm) / (redlineRpm - idleRpm), 0, 1);
+            return { id: o.id, x: p.x, y: p.y, z: p.z, revs, sound: o.config.sound };
+        }));
+    }
+
+    private rivalDied(rival: Rival, byPlayer: boolean): void {
+        const p = rival.car.root.position;
+        this.detonate(p.x, p.y, p.z, 'car');
+        const loot = rivalLoot(rival);
+        // Scattered around the wreck, clear of its body.
+        loot.forEach((type, i) => {
+            const a = (i / loot.length) * Math.PI * 2 + rival.heading + Math.PI / 2;
+            this.pickups.drop(type, rival.x + Math.sin(a) * 4.5, rival.z + Math.cos(a) * 4.5, p.y, 1, a);
+        });
+        if (!byPlayer) return;
+        this.stats.rivals++;
+        this.stats.coins += rival.type.coins;
+        this.events.emit('coins', { amount: rival.type.coins, total: this.stats.coins });
+        this.hud.toast(`Survivor killed  +${rival.type.coins} coins${loot.length ? ' — grab the loot' : ''}`, 3, 'skull');
+    }
+
+    /** Rivals run zombies over, and get clawed when they're slow. None of it counts as the player's kills. */
+    private rivalsVsZombies(dt: number): void {
+        if (!this.zombies || !this.zctx || dt <= 0) return;
+        for (const o of this.rivals.rivals) {
+            if (!o.near || o.state === 'wreck') continue;
+            const p = o.car.root.position, v = o.car.body.linvel();
+            const report = emptyReport();
+            const clawing = this.zombies.carContact(p.x, p.y, p.z, v.x, v.z, this.zctx, report);
+            report.kills = [];
+            this.handleZombieReport(report);
+            this.rivals.hurt(o, clawing * GameplayConfig.zombies.attackDamagePerSecond * o.maxHealth * dt, false);
+        }
+    }
+
+    /** Nothing solid between two cars (RENDER space points on each). */
+    private clearLine(from: THREE.Vector3, to: THREE.Vector3, shooter: Vehicle, target: Vehicle): boolean {
+        const dir = to.clone().sub(from);
+        const dist = dir.length();
+        if (dist < 0.5) return true;
+        const hit = this.physics.castRay(from, dir.divideScalar(dist), dist, shooter.body);
+        return !hit || hit.collider.parent()?.handle === target.body.handle;
+    }
+
+    private canHitRival(r: Rival): boolean {
+        const from = this.vehicle.root.position.clone();
+        from.y += 0.6;
+        return r.near && this.clearLine(from, this.rivals.targetPoint(r, new THREE.Vector3()), this.vehicle, r.car);
+    }
+
     /** Aim (auto or manual), fire while F is held, throw grenades with G, fly grenades. */
     private updateWeapons(dt: number): void {
         const w = GameplayConfig.weapons;
@@ -834,9 +955,10 @@ export class Game {
         // On a touch screen both thumbs are driving: the gun always aims itself.
         const manual = this.settings.aimMode === 'manual' && !this.touch;
         this.aimHandle = -1;
+        let rival: Rival | null = null;
         let aim: THREE.Vector3 | null = null;
         // No rounds left: nothing to aim at (no reticle either).
-        if (this.weapons.hasGun && this.weapons.ammo > 0 && this.zombies) {
+        if (this.weapons.hasGun && this.weapons.ammo > 0) {
             let dx: number, dz: number;
             if (manual) {
                 this.camera.getWorldDirection(this.bearingDir);
@@ -844,8 +966,16 @@ export class Game {
             } else {
                 dx = Math.sin(this.vehicle.yaw); dz = Math.cos(this.vehicle.yaw);
             }
-            this.aimHandle = this.zombies.findTarget(car.x, car.z, dx, dz, manual ? w.manualCone : w.autoCone, this.weapons.weapon.range);
-            aim = this.aimHandle >= 0 ? this.zombies.targetPoint(this.aimHandle, this.aimTarget) : null;
+            const range = this.weapons.weapon.range;
+            this.aimHandle = this.zombies?.findTarget(car.x, car.z, dx, dz, manual ? w.manualCone : w.autoCone, range) ?? -1;
+            aim = this.aimHandle >= 0 ? this.zombies!.targetPoint(this.aimHandle, this.aimTarget) : null;
+            // Rivals chase from behind, so automatic aim covers them all round. The nearer target wins.
+            rival = this.rivals.findTarget(car.x, car.z, dx, dz, manual ? w.manualCone : Math.PI,
+                aim ? Math.min(range, aim.distanceTo(car)) : range, (r) => this.canHitRival(r));
+            if (rival) {
+                this.aimHandle = -1;
+                aim = this.rivals.targetPoint(rival, this.aimTarget);
+            }
             // Manual with nothing in the crosshair: shoot where the camera looks anyway (the tracer stops at the gun's range).
             if (!aim && manual) aim = this.weapons.muzzlePosition(this.aimTarget).addScaledVector(this.bearingDir, this.weapons.weapon.range);
         }
@@ -853,9 +983,12 @@ export class Game {
         if (pressed && !this.weapons.hasGun) this.hud.toast('No gun yet — look for a rifle (blue beam)', 2, 'ammo');
         else if (pressed && this.weapons.ammo <= 0) this.hud.toast('Out of ammo — find another rifle', 2, 'ammo');
         // Automatic aim only pulls the trigger when it has a target (no wasted rounds).
-        const trigger = this.input.isDown('fire') && (manual || this.aimHandle >= 0);
+        const trigger = this.input.isDown('fire') && (manual || this.aimHandle >= 0 || rival !== null);
         if (this.weapons.update(dt, aim, trigger)) {
             this.audio?.gunshot();
+            // Grenades and rockets do their damage when they land (see detonate).
+            const gun = this.weapons.weapon;
+            if (rival && gun.shot === 'bullet') this.rivals.hurt(rival, Math.max(1, gun.damage), true);
             if (this.aimHandle >= 0 && this.zombies && this.zctx) {
                 const r = emptyReport();
                 const from = this.weapons.muzzlePosition(new THREE.Vector3());
@@ -872,7 +1005,7 @@ export class Game {
         }
         // Reticle over the target (screen pixels).
         this.reticle = null;
-        if (this.aimHandle >= 0) {
+        if (this.aimHandle >= 0 || rival) {
             const p = _screen.copy(this.aimTarget).project(this.camera);
             if (p.z < 1) this.reticle = { x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight };
         }
@@ -893,6 +1026,8 @@ export class Game {
         if (near && near.count >= w.surroundedCount) return out.set(car.x + Math.sin(this.vehicle.yaw) * 1.5, car.y, car.z + Math.cos(this.vehicle.yaw) * 1.5);
         const group = this.zombies?.densestGroup(car.x, car.z, w.throwRange);
         if (group) return out.set(group.x, car.y, group.z);
+        const rival = this.rivals.findTarget(car.x, car.z, 0, 1, Math.PI, w.throwRange, () => true);
+        if (rival) return this.rivals.targetPoint(rival, out);
         return out.set(car.x + Math.sin(this.vehicle.yaw) * 10, car.y, car.z + Math.cos(this.vehicle.yaw) * 10);
     }
 
@@ -1204,6 +1339,7 @@ export class Game {
             this.houses?.shift();
             this.explosions.shift(shift.dx, shift.dz);
             this.weapons.shift(shift.dx, shift.dz);
+            this.rivals.shift(shift.dx, shift.dz);
             this.tunnels.shift(shift.dx, shift.dz);
             this.mountainTunnels.shift(shift.dx, shift.dz);
         }
@@ -1234,6 +1370,7 @@ export class Game {
             this.houses.update(carWX, carWZ);
             if (this.zombies) this.zombies.obstacles = this.houses.obstacles;
         }
+        if (playing) this.updateRivals(simDt);
         if (playing) this.survival(simDt, carWX, carWZ);
         else this.pickups.update(dt, this.vehicle.root.position, false);
         if (!playing && this.zombies) this.updateZombies(0); // paused / game over: frozen in place
@@ -1346,12 +1483,16 @@ export class Game {
                 fuelKey: keyLabel(this.input.bindings.useFuel[0]),
                 repairKey: keyLabel(this.input.bindings.useRepair[0]),
                 touch: !!this.touch,
-                bearing: THREE.MathUtils.radToDeg(Math.atan2(this.bearingDir.x, this.bearingDir.z)),
+                bearing: compassBearing(this.bearingDir.x, this.bearingDir.z),
                 target: this.guide && {
                     icon: 'fuel',
-                    bearing: THREE.MathUtils.radToDeg(Math.atan2(this.guide.x - carWX, this.guide.z - carWZ)),
+                    bearing: compassBearing(this.guide.x - carWX, this.guide.z - carWZ),
                     distance: Math.hypot(this.guide.x - carWX, this.guide.z - carWZ),
                 },
+                rivals: this.rivals.rivals.filter((o) => o.state !== 'wreck').map((o) => ({
+                    id: o.id, hostile: o.engaged,
+                    bearing: compassBearing(o.x - carWX, o.z - carWZ), distance: Math.hypot(o.x - carWX, o.z - carWZ),
+                })).filter((o) => o.distance < RivalConfig.senses.compassRange),
             }, this.time.frameDt);
         }
 
@@ -1443,6 +1584,11 @@ export class Game {
         this.lastWX = this.world.origin.toWorldX(this.vehicle.position.x);
         this.lastWZ = this.world.origin.toWorldZ(this.vehicle.position.z);
     }
+}
+
+/** Compass bearing of a direction in degrees: 0 = north (−Z), 90 = east (+X, where the sun rises). */
+function compassBearing(dx: number, dz: number): number {
+    return THREE.MathUtils.radToDeg(Math.atan2(dx, -dz));
 }
 
 /** Free the geometry and materials under an object that is no longer used. */

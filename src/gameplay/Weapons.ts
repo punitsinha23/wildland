@@ -207,7 +207,8 @@ export class Weapons {
         return true;
     }
 
-    private addTracer(from: THREE.Vector3, to: THREE.Vector3): void {
+    /** Draw a bullet's streak (RENDER space). Rivals use it too. */
+    addTracer(from: THREE.Vector3, to: THREE.Vector3): void {
         this.tracerPos.set([from.x, from.y, from.z, to.x, to.y, to.z], this.nextTracer * 6);
         this.tracerLife[this.nextTracer] = 0.06;
         this.nextTracer = (this.nextTracer + 1) % TRACERS;

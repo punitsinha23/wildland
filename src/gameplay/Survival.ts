@@ -7,7 +7,7 @@ import type { VehicleConfigType } from '@/config/VehicleConfig';
  */
 
 /** Burn one step of fuel. `throttle` 0..1. Returns true on the step the tank runs dry. */
-export function burnFuel(s: RunStats, cfg: VehicleConfigType['fuel'], throttle: number, boosting: boolean, dt: number): boolean {
+export function burnFuel(s: Pick<RunStats, 'fuel'>, cfg: VehicleConfigType['fuel'], throttle: number, boosting: boolean, dt: number): boolean {
     if (s.fuel <= 0) return false;
     const litres = (cfg.idleBurn + cfg.throttleBurn * throttle + (boosting ? cfg.boostBurn : 0)) * dt;
     s.fuel = Math.max(0, s.fuel - litres / cfg.capacity);

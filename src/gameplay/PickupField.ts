@@ -190,6 +190,14 @@ export class PickupField {
         return best;
     }
 
+    isTaken(id: string): boolean { return this.collected.has(id); }
+
+    /** Somebody else (a rival) picked this one up. */
+    take(id: string): void {
+        this.collected.add(id);
+        for (const type of TYPES) this.kinds[type].active = this.kinds[type].active.filter((p) => p.id !== id);
+    }
+
     /** New run: every pickup is back, nothing dropped. */
     reset(): void {
         this.collected.clear();

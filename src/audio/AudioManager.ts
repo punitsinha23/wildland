@@ -95,6 +95,9 @@ function smoothstep(x: number, a: number, b: number): number {
     return t * t * (3 - 2 * t);
 }
 
+/** A rival car's engine, for `rivalEngines`. */
+export interface RivalEngine { id: number; x: number; y: number; z: number; revs: number; sound: EngineSound }
+
 export class AudioManager {
     private ctx: AudioContext;
     private master: GainNode;
@@ -157,6 +160,9 @@ export class AudioManager {
     private grit?: Float32Array<ArrayBuffer>;
     private muted = false;
     private volume = 0.8;
+
+    /** Engines of nearby rivals, by rival id. */
+    private rivalVoices = new Map<number, { src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode; pan: PannerNode }>();
 
     constructor() {
         this.ctx = new AudioContext();
@@ -502,6 +508,63 @@ export class AudioManager {
         n.start(t, Math.random() * 1.5);
         n.stop(t + 0.12);
         this.blip(140, t, 0.08, 0.35, 'sine');
+    }
+
+    /** Somebody else's gunshot, at a position (same coordinates as setListener). */
+    gunshotAt(x: number, y: number, z: number): void {
+        if (this.ctx.state !== 'running') return;
+        const t = this.ctx.currentTime;
+        const sample = this.gunSample;
+        const [from, to] = sample ? GUNSHOT_PARTS[Math.floor(Math.random() * GUNSHOT_PARTS.length)] : [0, 0.12];
+        const src = this.ctx.createBufferSource();
+        src.buffer = sample ?? this.noise;
+        src.playbackRate.value = 0.8 + Math.random() * 0.1; // a little deeper than yours
+        const len = (to - from) / src.playbackRate.value;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(1.3, t);
+        g.gain.setValueAtTime(1.3, t + len - 0.08);
+        g.gain.linearRampToValueAtTime(0, t + len);
+        const pan = this.panner(x, y, z, 22);
+        src.connect(g).connect(pan);
+        src.start(t, from, to - from);
+        src.onended = () => pan.disconnect();
+    }
+
+    /**
+     * Engines of the rival cars nearby, every frame (same coordinates as setListener): the recorded
+     * engine, shaped by each vehicle's sound settings. `revs` 0..1. Cars left out of the list stop.
+     */
+    rivalEngines(list: RivalEngine[]): void {
+        for (const [id, v] of this.rivalVoices) {
+            if (list.some((e) => e.id === id)) continue;
+            v.src.stop();
+            v.pan.disconnect();
+            this.rivalVoices.delete(id);
+        }
+        if (this.ctx.state !== 'running' || !this.engineLoop) return;
+        const t = this.ctx.currentTime;
+        for (const e of list) {
+            let v = this.rivalVoices.get(e.id);
+            if (!v) {
+                const src = this.ctx.createBufferSource();
+                src.buffer = this.engineLoop;
+                src.loop = true;
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                const gain = this.ctx.createGain();
+                gain.gain.value = 0;
+                const pan = this.panner(e.x, e.y, e.z, 14);
+                src.connect(filter).connect(gain).connect(pan);
+                src.start(t, Math.random() * this.engineLoop.duration); // not in step with each other
+                v = { src, filter, gain, pan };
+                this.rivalVoices.set(e.id, v);
+            }
+            v.src.playbackRate.setTargetAtTime(e.sound.idlePitch + e.revs * e.sound.pitchRange, t, 0.08);
+            v.filter.frequency.setTargetAtTime((1400 + 3000 * e.revs) * e.sound.tone, t, 0.08);
+            v.gain.gain.setTargetAtTime((0.6 + 0.5 * e.revs) * e.sound.volume, t, 0.1);
+            if (v.pan.positionX) { v.pan.positionX.value = e.x; v.pan.positionY.value = e.y; v.pan.positionZ.value = e.z; }
+            else v.pan.setPosition(e.x, e.y, e.z);
+        }
     }
 
     /**

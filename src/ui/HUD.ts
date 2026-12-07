@@ -27,8 +27,10 @@ export interface HudState {
     repairKey: string;
     /** Touch screens turn the carried-item badges and low-level prompts into buttons. */
     touch: boolean;
-    /** Compass bearing of the view in degrees: 0 = north (+Z), 90 = east (+X). */
+    /** Compass bearing of the view in degrees: 0 = north (−Z), 90 = east (+X). */
     bearing: number;
+    /** Rival survivors to show on the compass; `hostile` = after you right now. */
+    rivals: { id: number; bearing: number; distance: number; hostile: boolean }[];
     /** Something to steer towards (nearest fuel when low), shown on the compass; null hides it. */
     target: { bearing: number; distance: number; icon: IconName } | null;
     /** Weapons: shown once you have them. `ammo` null = no gun yet. */
@@ -98,6 +100,7 @@ export class HUD {
     private bannerTimer = 0;
     private help = h('div', { class: 'help' });
     private marker = h('div', { class: 'marker' });
+    private rivalMarkers = new Map<number, { el: HTMLElement; label: HTMLElement }>();
     private markerLabel = h('div', { class: 'marker-label' });
     private hurt = h('div', { class: 'hurt' });
     private rifleAmmo = h('div', { class: 'weapon' });
@@ -109,6 +112,8 @@ export class HUD {
     private crosshair = h('div', { class: 'crosshair' });
     private prompts = h('div', { class: 'prompts' });
     private hurtLevel = 0;
+    private hitArrow = h('div', { class: 'hit-arrow' });
+    private hitArrowLevel = 0;
     private refuelFill = h('div', { class: 'fill' });
     private refuelBar = h('div', { class: 'refuel', role: 'status' },
         h('div', { class: 'refuel-label' }, icon('fuel'), 'Refuelling — the truck can\'t move'),
@@ -135,6 +140,7 @@ export class HUD {
 
         this.el = h('div', { class: 'hud' },
             this.hurt,
+            this.hitArrow,
             this.compass,
             this.marker,
             this.markerLabel,
@@ -176,10 +182,16 @@ export class HUD {
             if (this.marker.dataset.icon !== s.target.icon) { this.marker.replaceChildren(icon(s.target.icon)); this.marker.dataset.icon = s.target.icon; }
         }
         this.marker.hidden = this.markerLabel.hidden = !s.target;
+        this.updateRivalMarkers(s.rivals, b);
 
         if (this.hurtLevel > 0) {
             this.hurtLevel = Math.max(0, this.hurtLevel - dt * 1.8);
             this.hurt.style.opacity = String(this.hurtLevel);
+        }
+
+        if (this.hitArrowLevel > 0) {
+            this.hitArrowLevel = Math.max(0, this.hitArrowLevel - dt);
+            this.hitArrow.style.opacity = String(Math.min(1, this.hitArrowLevel));
         }
 
         if (this.bannerTimer > 0) {
@@ -275,6 +287,32 @@ export class HUD {
         });
     }
 
+    /** A car on the compass for each rival, with its distance: red when it's after you. At the edge = behind or off to that side. */
+    private updateRivalMarkers(rivals: HudState['rivals'], bearing: number): void {
+        for (const [id, m] of this.rivalMarkers) {
+            if (rivals.some((r) => r.id === id)) continue;
+            m.el.remove();
+            this.rivalMarkers.delete(id);
+        }
+        this.el.classList.toggle('has-rivals', rivals.length > 0);
+        if (!rivals.length) return;
+        const limit = this.compass.clientWidth / 2 - 10; // narrower on phones
+        for (const r of rivals) {
+            let m = this.rivalMarkers.get(r.id);
+            if (!m) {
+                const label = h('span', {});
+                m = { el: h('div', { class: 'rival-marker' }, icon('car'), label), label };
+                this.compass.after(m.el);
+                this.rivalMarkers.set(r.id, m);
+            }
+            const off = ((r.bearing - bearing + 540) % 360) - 180; // −180..180
+            m.el.style.transform = `translateX(${Math.max(-limit, Math.min(limit, off * PX_PER_DEG))}px)`;
+            m.el.classList.toggle('hostile', r.hostile);
+            const text = `${Math.round(r.distance / 5) * 5} m`;
+            if (m.label.textContent !== text) m.label.textContent = text;
+        }
+    }
+
     /** "×2 [1]" next to a meter. On touch the badge itself is a button; hidden at 0. */
     private items(el: HTMLElement, type: 'fuel' | 'repair', count: number, key: string, touch: boolean): void {
         el.hidden = count <= 0;
@@ -294,6 +332,12 @@ export class HUD {
     /** Red flash at the screen edges; `amount` is the health lost (0..1). */
     flashDamage(amount: number): void {
         this.hurtLevel = Math.min(1, this.hurtLevel + 0.35 + amount * 2);
+    }
+
+    /** Red arc showing where a shot came from: `angle` in radians clockwise from straight ahead. */
+    hitFrom(angle: number): void {
+        this.hitArrowLevel = 1.4;
+        this.hitArrow.style.transform = `rotate(${angle}rad)`;
     }
 
     /** Big message across the middle of the screen (start of a run, nightfall). */

@@ -12,6 +12,7 @@ const PATHS = {
     // Wrench.
     health: `<path d="M20.6 6.8a5.2 5.2 0 0 1-6.9 5L6.9 18.6a2.1 2.1 0 1 1-3-3l6.8-6.8a5.2 5.2 0 0 1 6-6.9l-3.2 3.2.9 2.6 2.6.9z" fill="currentColor"/>`,
     // Skull (zombies killed).
+    car: `<path d="M3 17v-4.5l2.2-5.2A2 2 0 0 1 7 6h10a2 2 0 0 1 1.8 1.3L21 12.5V17z" fill="currentColor"/><path d="M6.2 11.5L7.6 8h8.8l1.4 3.5z" fill="${SHADE}"/><circle cx="7" cy="17.5" r="2.3" fill="currentColor"/><circle cx="17" cy="17.5" r="2.3" fill="currentColor"/>`,
     skull: `<path d="M12 2.5c-5 0-8.5 3.5-8.5 8 0 2.6 1.2 4.5 3 5.7V19a1 1 0 0 0 1 1h1.6v-2.2h1.5V20h2.8v-2.2h1.5V20h1.6a1 1 0 0 0 1-1v-2.8c1.8-1.2 3-3.1 3-5.7 0-4.5-3.5-8-8.5-8z" fill="currentColor"/>
             <circle cx="8.7" cy="10.8" r="2.1" fill="${SHADE}"/><circle cx="15.3" cy="10.8" r="2.1" fill="${SHADE}"/>
             <path d="M12 13.3l-1.1 2h2.2z" fill="${SHADE}"/>`,

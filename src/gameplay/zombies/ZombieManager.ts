@@ -326,6 +326,25 @@ export class ZombieManager {
     }
 
     /**
+     * A rival's car at (x, y, z) RENDER space moving at (vx, vz): it runs down zombies it hits at
+     * speed. Returns how many others are close enough to claw at it. Fills `report`.
+     */
+    carContact(x: number, y: number, z: number, vx: number, vz: number, ctx: ZombieContext, report: ZombieReport): number {
+        const c = this.cfg;
+        let clawing = 0;
+        for (const o of this.pool) {
+            if (!o.alive || o.state === 'dying') continue;
+            const dx = o.x - x, dz = o.z - z, d = Math.hypot(dx, dz) || 1;
+            if (d > 2.6 || Math.abs(o.y - y) > 4) continue;
+            const closing = (vx * dx + vz * dz) / d;
+            if (closing <= c.killSpeed) clawing++;
+            else if (o.type === 'crawler') this.explode(o, ctx, report);
+            else this.kill(o, ctx, vx * c.throwForward, vz * c.throwForward, c.throwUp + closing * c.throwUpPerSpeed, report);
+        }
+        return clawing;
+    }
+
+    /**
      * Where to throw a grenade: the centre of the biggest group of zombies within `range` of
      * (x, z) RENDER space (counting neighbours within 6 m), or null if there's nobody about.
      */
