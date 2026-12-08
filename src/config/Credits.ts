@@ -13,6 +13,7 @@ export interface Credit {
 
 export const Credits: Credit[] = [
     { what: 'Crawler zombie', title: 'Zombie Crawl', author: 'Beer Game Maker', url: 'https://sketchfab.com/3d-models/zombie-crawl-988d07afce1a4d7895efe9abee3c0f1b', licence: 'CC-BY-4.0' },
+    { what: 'Boss zombie', title: 'Bloodthirsty Zombie Monster', author: 'ItsKrish7', url: 'https://sketchfab.com/3d-models/bloodthirsty-zombie-monster-313d82df029e49afb6d4ebc6ac00bc16', licence: 'CC-BY-4.0' },
     { what: 'Walker zombie', title: 'Zombie De Goma', author: 'julianmurcia245', url: 'https://sketchfab.com/3d-models/zombie-de-goma-d0da88595c6b47129170937d1e442733', licence: 'CC-BY-4.0' },
     { what: 'Houses', title: 'Low Poly House 1, 4, 5', author: null, url: null, licence: 'Sketchfab (licence to confirm)' },
     { what: 'Cottage', title: 'Stylized Low Poly House', author: null, url: null, licence: 'Sketchfab (licence to confirm)' },
@@ -36,6 +37,9 @@ export const Credits: Credit[] = [
     { what: 'Zombie death', title: 'Monster Death Grunt', author: '666herohero', url: null, licence: 'Pixabay Content License' },
     { what: 'Walker voice', title: 'walker.mp3', author: null, url: null, licence: 'to confirm' },
     { what: 'Crawler voice', title: 'crawler.mp3', author: null, url: null, licence: 'to confirm' },
+    { what: 'Boss growl', title: 'Monster Growl', author: 'Dragon Studio', url: null, licence: 'Pixabay Content License' },
+    { what: 'Boss attack', title: 'Large Monster Attack', author: 'daviddumaisaudio', url: null, licence: 'Pixabay Content License' },
+    { what: 'Boss death', title: 'Flying Monster Screech 01', author: null, url: null, licence: 'to confirm' },
     { what: 'Zombie hit', title: 'HTF Flesh Impact 1', author: 'ragecore29', url: null, licence: 'Pixabay Content License' },
     { what: 'Crash', title: 'Hit Tree 03', author: 'u_xjrmmgxfru', url: null, licence: 'Pixabay Content License' },
     { what: 'Gunshots', title: 'Gun Shot', author: 'u_f09vejvoga', url: null, licence: 'Pixabay Content License' },

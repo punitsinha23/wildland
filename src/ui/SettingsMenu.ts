@@ -1,5 +1,5 @@
 import { h, Layer } from '@/ui/dom';
-import { applyPreset, detectQuality, type PlayerSettings, type QualityLevel } from '@/config/Settings';
+import { applyBrightness, applyPreset, detectQuality, type PlayerSettings, type QualityLevel } from '@/config/Settings';
 import { WorldConfig } from '@/config/WorldConfig';
 import { DefaultBindings, RebindableActions, isTouchDevice, keyLabel, resolveBindings, type Action, type InputManager } from '@/input/InputManager';
 
@@ -89,6 +89,8 @@ export class SettingsMenu extends Layer {
         const s = this.s;
         const page = h('div');
         page.append(
+            this.range('Brightness', 0.4, 2, 0.05, () => s.brightness, (v) => { s.brightness = v; applyBrightness(s); },
+                (v) => `${Math.round(v * 100)}%`, false),
             this.check('Automatic (best for this device)', () => s.qualityAuto, (v) => {
                 s.qualityAuto = v;
                 s.qualityAutoTuned = false;

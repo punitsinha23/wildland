@@ -121,6 +121,46 @@ export const GameplayConfig = {
         mixNight: { runner: 0.62, walker: 0.25, crawler: 0.13 },
         maxCrawlers: 4,
         /**
+         * The boss: a brute (one and a half times a normal zombie) that comes `minPerNight`–`maxPerNight` times
+         * on some nights, at random. Too tough to run over: ramming hurts it a bit and the truck a lot. It
+         * smashes the truck over with both arms, after a wind-up long enough to drive out from under.
+         */
+        boss: {
+            /** Chance that a night has a boss at all (0 = never, 1 = every night). */
+            nightChance: 0.4,
+            minPerNight: 1,
+            maxPerNight: 2,
+            /** Seconds after nightfall the first one comes, and from one to the next. */
+            firstDelay: [12, 30] as [number, number],
+            nextDelay: [120, 300] as [number, number],
+            /** Outrun it (despawnDistance) and it's back behind you this much later, as wounded as it was. */
+            returnDelay: 10,
+            /** Rifle bullets it takes; what a grenade, rocket or crawler blast counts for; and a ram, per m/s. */
+            health: 150,
+            blastDamage: 12,
+            ramDamagePerSpeed: 0.3,
+            /** Ramming it costs the truck this much health per m/s, bounces it back, and counts at most this often (s). */
+            ramHurtPerSpeed: 0.006,
+            ramCooldown: 1,
+            /** Starts a smash within this gap to the truck (m)… its arms reach this far. */
+            attackRange: 1.3,
+            slamReach: 2.4,
+            /** Length of the smash (the boss model's attack clip) and when in it the blow lands (s). */
+            swingSeconds: 1.6,
+            slamAt: 0.93,
+            /** Health one smash costs, and how it throws the truck (m/s: away, up) and rolls it (rad/s): one hit flips it. */
+            slamDamage: 0.2,
+            slamPush: 5,
+            slamLift: 5,
+            slamRoll: 4.5,
+            /** After a hit it stands over you this long (s) before the next: time to flip the truck back and go. */
+            restAfterHit: 4,
+            /** How hard it is to push out of the way, in ordinary zombies. */
+            bulk: 10,
+            /** Reward for killing it. */
+            coins: 150,
+        },
+        /**
          * Tunnels are always night: zombies lurk in them at any hour, with night senses, speed and
          * herding, for as long as they're inside. One per `metresEach` of bore, up to `max`.
          */
@@ -137,7 +177,7 @@ export const GameplayConfig = {
     },
 
     /**
-     * The three kinds of zombie. Speeds in m/s, distances in m. Every kind can be run over;
+     * The kinds of zombie. Speeds in m/s, distances in m. Every kind but the boss can be run over;
      * `runner` and `walker` grab and claw at a slow truck, a `crawler` blows up next to it.
      */
     zombieTypes: {
@@ -162,6 +202,13 @@ export const GameplayConfig = {
             walkSpeed: 0.5, chaseSpeedDay: 1.0, chaseSpeedNight: 1.4,
             noticeDay: 30, noticeNight: 70, dayPatience: 40, herds: false, grabs: false, explodes: true,
             radius: 0.5, clawMultiplier: 0,
+        },
+        boss: {
+            // The brute (see zombies.boss): hunts you from anywhere, all night, and never gives up.
+            model: 'models/boss', texture: 'textures/boss.jpg', emissive: null as string | null, gltfUVs: true,
+            walkSpeed: 1.3, chaseSpeedDay: 3, chaseSpeedNight: 3.4,
+            noticeDay: 400, noticeNight: 400, dayPatience: 1e9, herds: false, grabs: false, explodes: false,
+            radius: 0.6, clawMultiplier: 0,
         },
     },
 

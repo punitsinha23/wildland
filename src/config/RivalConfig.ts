@@ -11,9 +11,9 @@ export interface RivalType {
 
 export const RivalConfig = {
     types: [
-        { vehicle: 'rangerover', share: 0.45, health: 20, coins: 50,  roamSpeed: 12, chaseSpeed: 22 },
-        { vehicle: 'musclecar',  share: 0.35, health: 16, coins: 50,  roamSpeed: 14, chaseSpeed: 26 },
-        { vehicle: 'ural',       share: 0.20, health: 35, coins: 100, roamSpeed: 9,  chaseSpeed: 16 },
+        { vehicle: 'rangerover', share: 0.45, health: 32, coins: 50,  roamSpeed: 12, chaseSpeed: 22 },
+        { vehicle: 'musclecar',  share: 0.35, health: 26, coins: 50,  roamSpeed: 14, chaseSpeed: 26 },
+        { vehicle: 'ural',       share: 0.20, health: 55, coins: 100, roamSpeed: 9,  chaseSpeed: 16 },
     ] as RivalType[],
 
     spawn: {
@@ -73,10 +73,10 @@ export const RivalConfig = {
         /** Shots per second, shots per burst, and the rest between bursts. */
         fireRate: 4,
         burst: 4,
-        burstPause: 1.5,
+        burstPause: 1.2,
         /** Chance to hit when both cars are still / at `fastSpeed` or more. */
-        hitChanceSlow: 0.55,
-        hitChanceFast: 0.2,
+        hitChanceSlow: 0.6,
+        hitChanceFast: 0.27,
         fastSpeed: 20,
         /** Player health lost per hit (1 = full health). */
         damage: 0.01,
@@ -106,7 +106,7 @@ export const RivalConfig = {
         rocket: 25,
         crawler: 8,
         /** Per m/s of crash speed above `safeRam`. */
-        ram: 1,
+        ram: 0.8,
         safeRam: 5,
     },
 };

@@ -17,6 +17,10 @@ const KINDS: Kind[] = [
         name: 'Crawlers', image: 'images/zombie-crawler.webp', danger: 'Explosive', level: 'boom',
         text: 'They blow up next to your truck. Shoot them first, ideally in a crowd: the blast kills every zombie near it.',
     },
+    {
+        name: 'Brutes', image: 'images/zombie-boss.webp', danger: 'Boss', level: 'high',
+        text: 'Some nights, one or two come for you. You can\'t run them down. Shoot from a distance, and drive off when the claws go up.',
+    },
 ];
 
 interface Rule { icon: IconName; title: string; text: string }
@@ -39,7 +43,7 @@ const ruleList = (rules: Rule[], cls: string) => h('div', { class: cls }, ...rul
     icon(r.icon), h('div', {}, h('b', {}, r.title), h('p', {}, r.text)))));
 
 /**
- * "How to survive": the goal, the three kinds of zombie, and the rules. Opens by itself before the first
+ * "How to survive": the goal, the kinds of zombie, and the rules. Opens by itself before the first
  * game, and from the main menu any time.
  */
 export class GuideScreen extends Layer {

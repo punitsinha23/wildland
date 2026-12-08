@@ -170,3 +170,94 @@ describe('saving while hunted', () => {
         expect(zm.hunting(0, 0, safe)).toBe(true);
     });
 });
+
+describe('the boss', () => {
+    const b = GameplayConfig.zombies.boss;
+    const boss = (x: number, z: number, state = 'chase') => {
+        const s = setup();
+        const i = s.put('boss', x, z, state);
+        s.pool[i].hp = b.health;
+        return { ...s, o: s.pool[i], i };
+    };
+
+    it('comes once or twice on some nights, not on others, and never by day', () => {
+        const counts = new Set<number>();
+        for (let seed = 1; seed <= 12; seed++) {
+            const zm = new ZombieManager(new THREE.Scene(), {}, { height: () => 0, slope: () => 0 }, seed);
+            const inner = zm as unknown as { renderers: Map<string, unknown>; spawn: () => void; draw: () => void; pool: Record<string, unknown>[] };
+            inner.renderers.set('boss', { duration: () => 1 });
+            inner.spawn = inner.draw = () => {}; // only bosses, nothing drawn
+            const run = (night: number) => {
+                let n = 0;
+                for (let t = 0; t < 400; t++) {
+                    n += zm.update(1, { ...setup().ctx(), night }).bosses;
+                    for (const z of inner.pool) z.alive = false;
+                }
+                return n;
+            };
+            expect(run(0)).toBe(0);
+            for (let night = 0; night < 2; night++) {
+                const n = run(1);
+                counts.add(n);
+                expect(n).toBeLessThanOrEqual(2);
+                expect(run(0)).toBe(0);
+            }
+        }
+        expect([...counts].sort()).toEqual([0, 1, 2]);
+    });
+
+    it('does not stop other zombies from spawning', () => {
+        const { zm, ctx, pool } = boss(0, 100);
+        zm.spawning = true;
+        (zm as unknown as { pickType: () => string }).pickType = () => 'runner';
+        const night = () => ({ ...ctx(), night: 1 });
+        const others = () => pool.filter((z) => z.alive && z.type !== 'boss').length;
+        for (let i = 0; i < 100; i++) zm.update(0.1, night());
+        expect(others()).toBeGreaterThan(5);
+    });
+
+    it('rests after a hit, so a flipped truck has time to get away', () => {
+        const { zm, ctx } = boss(0, 3.4);
+        let hits = 0;
+        for (let t = 0; t < 60 * 4.5; t++) hits += zm.update(1 / 60, ctx()).shoves.length;
+        expect(hits).toBe(1);
+    });
+
+    it('takes many bullets, and shrugs off a blast', () => {
+        const { zm, o, i, ctx } = boss(0, 20);
+        zm.blast(0, 20, 7, ctx(), emptyReport());
+        expect(o.state).toBe('chase');
+        let shots = 0;
+        while (o.state !== 'dying' && shots < 999) { zm.shoot(i, 0, 0, ctx(), emptyReport()); shots++; }
+        expect(shots).toBe(b.health - b.blastDamage);
+    });
+
+    it('cannot be run over: ramming it hurts both and throws the truck back', () => {
+        const { zm, o, ctx } = boss(0, 2.6);
+        const r = zm.update(1 / 60, ctx(0, 20));
+        expect(r.kills.length).toBe(0);
+        expect(r.damage).toBeGreaterThan(0.05);
+        expect(r.shoves[0].vz).toBeLessThan(-20);
+        expect(o.hp).toBeLessThan(b.health);
+        expect(zm.update(1 / 60, ctx(0, 20)).shoves.length).toBe(0); // not again next frame
+    });
+
+    it('smashes a parked truck, but misses one that drives off during the wind-up', () => {
+        const swing = (carZ: number) => {
+            const { zm, ctx } = boss(0, 3.4);
+            let damage = 0, slams = 0, roars = 0;
+            for (let t = 0; t < 80; t++) {
+                const c = ctx();
+                if (t > 20) c.car.z = carZ;
+                const r = zm.update(1 / 60, c);
+                damage += r.damage; slams += r.slams.length; roars += r.voices.filter((v) => v.kind === 'attack').length;
+            }
+            return { damage, slams, roars };
+        };
+        const parked = swing(0);
+        expect(parked.slams).toBe(1);
+        expect(parked.roars).toBe(1);
+        expect(parked.damage).toBeCloseTo(b.slamDamage);
+        expect(swing(-6).damage).toBe(0);
+    });
+});

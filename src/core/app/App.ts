@@ -18,7 +18,7 @@ import type { VegetationAsset } from '@/world/VegetationAssets';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import type { ZombieType } from '@/gameplay/zombies/ZombieManager';
 import type { Props } from '@/gameplay/Props';
-import { loadSettings, saveSettings, type PlayerSettings } from '@/config/Settings';
+import { applyBrightness, loadSettings, saveSettings, type PlayerSettings } from '@/config/Settings';
 import { MainMenu } from '@/ui/MainMenu';
 import { LoadingScreen } from '@/ui/LoadingScreen';
 import { PauseMenu } from '@/ui/PauseMenu';
@@ -122,6 +122,7 @@ export class App {
             hasUnsaved: () => this.unsavedCoins() > 0,
         });
         this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings());
+        applyBrightness(this.settings);
         this.gameOver = new GameOverScreen(() => this.restart(), () => this.openGarage(), () => this.toMenu());
         this.applySettings();
         

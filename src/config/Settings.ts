@@ -47,6 +47,8 @@ export interface PlayerSettings extends QualitySettings {
     timeOfDay: number;
     /** Game minutes that pass per real second (1 → a full day in 24 minutes; 0 = frozen). */
     timeScale: number;
+    /** Brightness of the whole screen, menus included (1 = normal). */
+    brightness: number;
     /** Sun glare / glow amount (1 = default). */
     glare: number;
     /** Rain showers (off = always dry). */
@@ -85,7 +87,7 @@ const KEY = 'settings.v1';
 
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
-        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, glare: 1, weather: true, tips: true, seenTips: [],
+        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, brightness: 1, glare: 1, weather: true, tips: true, seenTips: [],
         seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,
@@ -143,6 +145,11 @@ export function loadSettings(): PlayerSettings {
     // Auto: start from this device's preset, unless it was already tuned down here for speed.
     if (s.qualityAuto && !s.qualityAutoTuned) applyPreset(s, detectQuality());
     return s;
+}
+
+/** Dim or brighten the whole page. Works at every graphics level, and costs nothing at the default. */
+export function applyBrightness(s: PlayerSettings): void {
+    document.documentElement.style.filter = s.brightness === 1 ? '' : `brightness(${s.brightness})`;
 }
 
 export function saveSettings(s: PlayerSettings): void {

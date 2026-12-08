@@ -56,13 +56,24 @@ const GROAN_URL = 'audio/zombie-groan.mp3';
 /** The groan recording holds three separate groans (seconds): one is picked at random each time. */
 const GROAN_PARTS: [number, number][] = [[0.3, 2.65], [2.85, 5.3], [5.55, 7.8]];
 /** Per kind of zombie: its voice recording and the separate vocalisations in it (seconds). */
-type VoiceKind = 'runner' | 'walker' | 'crawler';
+type VoiceKind = 'runner' | 'walker' | 'crawler' | 'boss';
+type VoiceSound = 'groan' | 'snarl' | 'attack' | 'scream';
+/** The boss has a recording per sound: growls (hunting), the roar as it winds up a smash, the death screech. */
+type BossSound = 'growl' | 'attack' | 'screech';
+const BOSS_SOUNDS: Record<BossSound, { url: string; volume: number; pitch: [number, number] }> = {
+    growl: { url: 'audio/zombies/boss-growl.mp3', volume: 1, pitch: [0.85, 1.05] },
+    // Not slowed down: the roar has to end as the blow lands (GameplayConfig.zombies.boss.slamAt).
+    attack: { url: 'audio/zombies/boss-attack.mp3', volume: 1.5, pitch: [0.97, 1.06] },
+    screech: { url: 'audio/zombies/boss-screech.mp3', volume: 4.5, pitch: [0.8, 0.9] }, // recorded very quietly
+};
 const VOICES: Record<VoiceKind, { url: string; parts: [number, number][] | 'window'; pitch: [number, number] }> = {
     runner: { url: GROAN_URL, parts: GROAN_PARTS, pitch: [0.88, 1.08] },
     // One long groan: each time play a random 1.8 s stretch of it.
     walker: { url: 'audio/zombies/walker.mp3', parts: 'window', pitch: [0.85, 1.0] },
     // Five separate gurgles with silence between them.
     crawler: { url: 'audio/zombies/crawler.mp3', parts: [[0.1, 1.05], [1.5, 2.7], [3.0, 3.9], [4.3, 6.3], [6.9, 7.95]], pitch: [0.95, 1.1] },
+    // Only if its own recordings (BOSS_SOUNDS) fail to load: the runner's groans, slowed right down: deep and menacing.
+    boss: { url: GROAN_URL, parts: GROAN_PARTS, pitch: [0.55, 0.65] },
 };
 const WALKER_WINDOW = 1.8;
 const WALKER_LENGTH = 3.4; // the audible part of walker.mp3
@@ -152,6 +163,7 @@ export class AudioManager {
     private zombieSample?: AudioBuffer;
     /** Recorded voices per kind of zombie. Without one, that kind's groans fall back to the death grunt / synthesis. */
     private voiceSamples: Partial<Record<VoiceKind, AudioBuffer>> = {};
+    private bossSamples: Partial<Record<BossSound, AudioBuffer>> = {};
     /** A zombie being hit (flesh impact) and the truck crashing into something solid. */
     private fleshSample?: AudioBuffer;
     private crashSample?: AudioBuffer;
@@ -340,6 +352,7 @@ export class AudioManager {
         this.fleshSample = flesh;
         this.crashSample = crash;
         kinds.forEach((k, i) => { if (voices[i]) this.voiceSamples[k] = voices[i]; });
+        await Promise.all((Object.keys(BOSS_SOUNDS) as BossSound[]).map(async (k) => { this.bossSamples[k] = await optional(BOSS_SOUNDS[k].url); }));
         if (this.wantStart) this.start();
     }
 
@@ -681,8 +694,10 @@ export class AudioManager {
      *   snarl  — harsher, growling, shorter (chasing / clawing)
      *   scream — high, rising then choking off (run over)
      */
-    zombieVoice(kind: 'groan' | 'snarl' | 'scream', x: number, y: number, z: number, type: VoiceKind = 'runner'): void {
+    zombieVoice(sound: VoiceSound, x: number, y: number, z: number, type: VoiceKind = 'runner'): void {
         if (this.ctx.state !== 'running') return;
+        if (type === 'boss' && this.bossVoice(sound === 'attack' ? 'attack' : sound === 'scream' ? 'screech' : 'growl', x, y, z)) return;
+        const kind = sound === 'attack' ? 'snarl' : sound;
         if (kind !== 'scream' && this.voicesPlaying >= 4) return; // groans are long: keep a horde audible, not a wall
         if (kind !== 'scream' && (this.voiceSamples[type] || this.voiceSamples.runner)) { this.recordedGroan(kind, x, y, z, type); return; }
         if (this.zombieSample) { this.sampledVoice(kind, x, y, z); return; }
@@ -767,6 +782,23 @@ export class AudioManager {
 
         this.voicesPlaying++;
         breath.onended = () => { this.voicesPlaying--; pan.disconnect(); };
+    }
+
+    /** One of the boss's own sounds: loud, carries far, and never drowned out by the horde's voice limit. False if it didn't load. */
+    private bossVoice(sound: BossSound, x: number, y: number, z: number): boolean {
+        const buffer = this.bossSamples[sound];
+        if (!buffer) return false;
+        const { volume, pitch: [lo, hi] } = BOSS_SOUNDS[sound];
+        const src = this.ctx.createBufferSource();
+        src.buffer = buffer;
+        src.playbackRate.value = lo + Math.random() * (hi - lo);
+        const g = this.ctx.createGain();
+        g.gain.value = volume;
+        const pan = this.panner(x, y, z, 12);
+        src.connect(g).connect(pan);
+        src.start();
+        src.onended = () => pan.disconnect();
+        return true;
     }
 
     /**

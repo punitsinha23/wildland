@@ -53,7 +53,7 @@ import { propMaterial, type Props } from '@/gameplay/Props';
 import { Houses, type Obstacle } from '@/world/Houses';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
-import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
+import { applyFlip, applyHordeForces, applyShove, type Flip, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 
 /**
  * What the simulation is doing:
@@ -176,6 +176,8 @@ export class Game {
     /** Zombies touching the truck (from the last zombie update), pushed on it every physics step. */
     private horde: HordeContact[] = [];
     private hordeWarned = 0;
+    /** The truck is being flipped by a boss. */
+    private flip: Flip | null = null;
     /** The next time play starts is a new run (show the opening banner). */
     private freshRun = true;
     /** Daylight last frame, to notice dusk and dawn. */
@@ -441,6 +443,12 @@ export class Game {
         z.add(zt.walker, 'chaseSpeedNight', 0.3, 5, 0.1).name('walker: speed (m/s)');
         z.add(zt.crawler, 'chaseSpeedNight', 0.3, 5, 0.1).name('crawler: speed (m/s)');
         z.add(zc.mixNight, 'crawler', 0, 1, 0.01).name('night share: crawlers');
+        z.add(zc.boss, 'nightChance', 0, 1, 0.05).name('boss: chance per night');
+        z.add(zc.boss, 'minPerNight', 0, 5, 1).name('bosses per night: min');
+        z.add(zc.boss, 'maxPerNight', 0, 5, 1).name('bosses per night: max');
+        z.add(zc.boss, 'health', 5, 300, 5).name('boss: health (bullets)');
+        z.add(zt.boss, 'chaseSpeedNight', 0.5, 10, 0.1).name('boss: speed (m/s)');
+        z.add(zc.boss, 'slamDamage', 0, 1, 0.01).name('boss: smash damage');
         z.add(zc, 'maxCrawlers', 0, 10, 1).name('max crawlers');
         z.add(zc, 'herdRadius', 0, 120, 1).name('night: herd radius (m)');
         z.add(zc, 'killSpeed', 1, 15, 0.5).name('kill speed (m/s)');
@@ -563,6 +571,7 @@ export class Game {
         this.weapons.reset();
         this.bloodyTires = 0;
         this.horde = [];
+        this.flip = null;
         this.clawDamage = 0;
         this.emptyTime = this.stalledTime = this.warnTimer = 0;
         this.refuel = null;
@@ -657,6 +666,7 @@ export class Game {
         v.engineOn = this.stats.fuel > 0;
         if (this.refuel) this.pourFuel(controls, dt);
         if (this.horde.length) applyHordeForces(this.vehicle.body, this.horde, this.stats.time, dt);
+        if (this.flip && !applyFlip(this.vehicle.body, this.flip, dt)) this.flip = null;
         this.vehicle.fixedUpdate(controls, dt);
         this.rivals.fixedUpdate(dt);
         // Burn with the pedal that's actually driving (S drives in reverse).
@@ -753,6 +763,15 @@ export class Game {
             this.hordeWarned = 12;
             this.hud.toast(`${grabbing} zombies are hanging on — floor it, boost${this.weapons.grenades ? ', or throw a grenade' : ''}!`, 2.5, 'warning');
         }
+        for (const s of r.slams) {
+            const d = Math.hypot(s.x - this.vehicle.position.x, s.z - this.vehicle.position.z);
+            this.followCam.shake(Math.max(0, 0.6 * (1 - d / 40)));
+            this.audio?.crash(Math.max(0.2, 1 - d / 40));
+        }
+        for (const s of r.shoves) {
+            this.flip = applyShove(this.vehicle.body, s, this.vehicle.yaw) ?? this.flip;
+            this.followCam.shake(s.slam ? 0.9 : 0.6);
+        }
         if (r.slowdown > 0) {
             // Ran something down: jolt the camera, harder the faster you hit (several at once stack up).
             const speed = Math.hypot(body.x, body.z);
@@ -784,6 +803,7 @@ export class Game {
         for (const k of r.kills) {
             this.stats.kills++;
             this.tip('firstKill');
+            if (k.type === 'boss') { this.bossKilled(k.x, k.y, k.z); continue; }
             // Drops are rare (see GameplayConfig.zombies): most zombies leave nothing.
             const { items } = GameplayConfig.difficultyLevels[this.difficulty];
             if (this.dropRng() < zc.coinDropChance) this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
@@ -801,6 +821,20 @@ export class Game {
                 this.clawDamage = 0;
             }
         }
+    }
+
+    /** A boss went down (WORLD position; already counted as a kill): coins, and loot around the body. */
+    private bossKilled(x: number, y: number, z: number): void {
+        const { coins } = GameplayConfig.zombies.boss;
+        this.stats.coins += coins;
+        this.events.emit('coins', { amount: coins, total: this.stats.coins });
+        const loot = ['repair', 'gun', 'grenade', 'fuel'] as const;
+        loot.forEach((type, i) => {
+            const a = (i / loot.length) * Math.PI * 2;
+            this.pickups.drop(type, x + Math.sin(a) * 4, z + Math.cos(a) * 4, y, 1, a);
+        });
+        this.hud.toast(`Brute killed  +${coins} coins — grab the loot`, 4, 'skull');
+        this.events.emit('zombieKilled', { x, z, total: this.stats.kills });
     }
 
     /**
@@ -1463,6 +1497,7 @@ export class Game {
                 distance: this.stats.distance,
                 nights: this.stats.nights,
                 goal: this.currentGoal(),
+                boss: this.zombies?.bossHealth(this.vehicle.root.position.x, this.vehicle.root.position.z) ?? null,
                 ammo: this.weapons.hasGun ? this.weapons.ammo : null,
                 rifleAmmo: this.weapons.rifleAmmoCount,
                 rifleName: 'Rifle',
@@ -1563,6 +1598,7 @@ export class Game {
 
     /** Upright the car above the ground, keeping its heading (and position unless given). */
     private resetVehicle(x = this.vehicle.position.x, z = this.vehicle.position.z, yaw = this.vehicle.yaw): void {
+        this.flip = null;
         this.world.prepare(x, z); // make sure there's ground (and a collider) right here
         // In a tunnel, stay on its floor rather than popping out on top of the mountain.
         const y = this.world.groundAt(x, this.vehicle.position.y + 1, z) + 1.2;

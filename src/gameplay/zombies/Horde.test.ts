@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { Vehicle } from '@/vehicle/Vehicle';
 import { VehicleConfig } from '@/config/VehicleConfig';
-import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
+import { applyFlip, applyHordeForces, applyShove, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import type { ControlState } from '@/input/InputManager';
 import { GameplayConfig } from '@/config/GameplayConfig';
 
@@ -57,6 +57,18 @@ function setup() {
 
 describe('the horde fights back', () => {
     beforeAll(async () => { await RAPIER.init(); });
+
+    it('one smash from the boss flips the truck, from any side, parked or driving', () => {
+        const b = GameplayConfig.zombies.boss;
+        for (const speed of [0, 8]) for (let k = 0; k < 8; k++) {
+            const { car, run } = setup();
+            if (speed) car.body.setLinvel({ x: Math.sin(car.yaw) * speed, y: 0, z: Math.cos(car.yaw) * speed }, true);
+            const a = (k / 8) * Math.PI * 2;
+            const flip = applyShove(car.body, { vx: Math.sin(a) * b.slamPush, vy: b.slamLift, vz: Math.cos(a) * b.slamPush, slam: true }, car.yaw);
+            run(4, input({ throttle: speed ? 1 : 0 }), () => { applyFlip(car.body, flip!, DT); return []; });
+            expect(car.physics.uprightness, `speed ${speed}, direction ${k}`).toBeLessThan(0.4); // where the game calls it flipped
+        }
+    });
 
     it('a few zombies hanging on slow the truck but do not stop it', () => {
         const { car, crowd, run } = setup();
