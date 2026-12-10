@@ -103,9 +103,10 @@ the clip the host says. Effects (blood, sounds) run locally from the events.
 
 Each one is playable and tested before the next.
 
-**Status (2026-12-10): MP0 and MP1 done.** Two browsers can create/join a room, start together and
-drive around seeing each other (tested end to end). Zombies, pickups and coins are still each
-player's own until MP2.
+**Status (2026-12-10): MP0, MP1 and MP2 done.** Friends create/join a room, start together, see
+each other drive, and fight one shared horde: the host runs the zombies (and the boss) for everyone,
+guests draw them from snapshots, guests' shots and grenades go to the host, kills are credited to
+whoever made them, and drops and taken pickups are the same for everyone (tested end to end).
 
 How to play it locally:
 ```bash
@@ -121,7 +122,15 @@ Deviations from the plan so far:
   calls through `startNet()` / `stopNet()`. The split is needed for MP2 (zombies chasing several cars).
 - `Room.ts` became `net/NetSession.ts` (lobby state + the reconnect token kept in sessionStorage,
   which is also what makes "reload into the match world" and reconnect-after-a-drop work).
-- Pausing doesn't stop the match for others; your car just stands still.
+- Pausing doesn't stop the match for others; your car just stands still. The host keeps running
+  the horde while paused or wrecked.
+- MP2 needed no `LocalPlayer` split after all: `ZombieManager` takes the friends' cars as extra
+  targets (`ctx.others`) and reports what happened to each (`report.others`).
+- Known limits of MP2: a guest running zombies down is judged on the host, with the guest's car
+  ~0.1–0.2 s old, so now and then a zombie seems to pass under a guest's truck before it dies.
+  Pickups are first-come on each screen, so two players grabbing the same can in the same instant
+  can both get it. If the host's tab is hidden (a background tab), the browser stops it and the
+  horde freezes for everyone.
 
 ### MP0: Rooms and lobby
 Relay server; NetClient; Lobby screen (Create room → code + invite link `?room=ABCD`, Join with

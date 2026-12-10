@@ -99,16 +99,19 @@ export class PickupField {
     }
 
     /** Drop something at a WORLD position (zombie kill). It pops up and lands on the ground. */
-    drop(type: ItemType, worldX: number, worldZ: number, y: number, value = 1, angle = Math.random() * Math.PI * 2): void {
+    drop(type: ItemType, worldX: number, worldZ: number, y: number, value = 1, angle = Math.random() * Math.PI * 2, id?: string): string | null {
         if (type === 'coin') {
-            if (!Number.isFinite(value) || value <= 0) return;
-            if (this.drops.filter((d) => d.type === 'coin').length >= MAX_COINS) return;
+            if (!Number.isFinite(value) || value <= 0) return null;
+            if (this.drops.filter((d) => d.type === 'coin').length >= MAX_COINS) return null;
         }
+        if (id && this.drops.some((d) => d.id === id)) return null; // already have it (a repeated message)
         const a = Number.isFinite(angle) ? angle : 0;
+        id ??= `drop:${this.nextDrop++}`;
         this.drops.push({
-            id: `drop:${this.nextDrop++}`, type, value: type === 'coin' ? Math.floor(value) : 1, x: worldX, y: y + 0.6, z: worldZ,
+            id, type, value: type === 'coin' ? Math.floor(value) : 1, x: worldX, y: y + 0.6, z: worldZ,
             vx: Math.sin(a) * 1.5, vy: 5, vz: Math.cos(a) * 1.5, ttl: type === 'coin' ? COIN_LIFETIME : 120,
         });
+        return id;
     }
 
     /** Load the model files named in GameplayConfig (if any); the placeholders stay on failure. */
@@ -193,7 +196,9 @@ export class PickupField {
     isTaken(id: string): boolean { return this.collected.has(id); }
 
     /** Somebody else (a rival) picked this one up. */
+    /** Pickup `id` is gone (taken by someone else in multiplayer): a seeded one or a drop. */
     take(id: string): void {
+        if (id.startsWith('drop:')) { this.drops = this.drops.filter((d) => d.id !== id); return; }
         this.collected.add(id);
         for (const type of TYPES) this.kinds[type].active = this.kinds[type].active.filter((p) => p.id !== id);
     }

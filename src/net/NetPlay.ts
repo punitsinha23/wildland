@@ -9,6 +9,7 @@ import type { SurfaceQuery } from '@/vehicle/VehiclePhysics';
 import type { NetSession } from '@/net/NetSession';
 import { packCar, unpackCar, type GameMsg, type MatchInfo } from '@/net/Protocol';
 import { RemoteCars, RemotePlayer } from '@/net/RemotePlayer';
+import type { CarHits, ZombieManager, ZombieReport, ZombieTarget } from '@/gameplay/zombies/ZombieManager';
 
 /** Own car updates per second while driving, and while paused / on the game-over screen. */
 const SEND_HZ = 20;
@@ -19,6 +20,10 @@ const ENV_HZ = 1;
 const CLOCK_SLACK_HOURS = 0.05;
 /** Name tags further away than this (m) aren't drawn. */
 const TAG_RANGE = 700;
+/** Host → guests horde updates per second (snapshots, gore, what hit their truck). */
+const HORDE_HZ = 10;
+/** Guests get the zombies within this distance of their truck (m). */
+const HORDE_RANGE = 170;
 
 export interface NetPlayDeps {
     scene: THREE.Scene;
@@ -31,7 +36,14 @@ export interface NetPlayDeps {
     health: () => number;
     dayNight: DayNight;
     weather: Weather;
+    /** The horde (the host runs it and sends it out). */
+    zombies: () => ZombieManager | undefined;
 }
+
+/** What zombies did to one guest's truck since the last send (host side, WORLD coordinates). */
+interface HurtBatch { dmg: number; slow: number; att: number; shoves: number[]; grabs: number[] }
+
+const emptyFx = () => ({ hits: [] as number[], wounds: [] as number[], lands: [] as number[], booms: [] as number[], slams: [] as number[], nades: [] as number[], boss: false });
 
 /** A friend on the compass (same shape as the HUD's rival entries, plus a colour). */
 export interface FriendMarker { id: number; bearing: number; distance: number; hostile: boolean; friend: string }
@@ -53,6 +65,13 @@ export class NetPlay {
     private sendTimer = 0;
     private envTimer = 0;
     private handler = (from: number, m: GameMsg) => this.received(from, m);
+    private hordeTimer = 0;
+    private fx = emptyFx();
+    private hurts = new Map<number, HurtBatch>();
+    /** Horde, pickup and kill messages: Game handles these (it owns the systems they touch). */
+    onMessage?: (from: number, m: GameMsg) => void;
+    /** A player turned up (joined late, or back after a reload): the host catches them up. */
+    onPlayerJoined?: (id: number) => void;
 
     constructor(session: NetSession, match: MatchInfo, deps: NetPlayDeps) {
         this.session = session;
@@ -85,10 +104,60 @@ export class NetPlay {
                 this.session.send({ k: 'env', hour: d.dayNight.time, timeScale: d.dayNight.timeScale, rain: d.weather.goal });
             }
         }
+        if (this.isHost) this.sendHorde(dt);
         // Friends' cars.
         const headlights = this.deps.dayNight.state.headlights;
         for (const r of this.remotes.values()) r.update(now, Math.max(dt, 1 / 120), this.deps.origin, headlights);
         this.updateTags(showTags);
+    }
+
+    /**
+     * Host: friends' cars as zombie targets (RENDER space), in the same order as `targetIds`.
+     * Only cars that are actually there (a state has arrived).
+     */
+    targets(ids: number[], out: ZombieTarget[]): void {
+        ids.length = 0;
+        out.length = 0;
+        for (const r of this.remotes.values()) {
+            const car = r.car;
+            if (!car || !r.shown) continue;
+            const p = car.root.position;
+            _fwd.set(0, 0, 1).applyQuaternion(car.root.quaternion);
+            ids.push(r.id);
+            out.push({ x: p.x, y: p.y, z: p.z, yaw: Math.atan2(_fwd.x, _fwd.z), vx: r.state.vx, vz: r.state.vz });
+        }
+    }
+
+    /** Host: zombies did this to player `id`'s truck this frame; sent with the next horde update. */
+    queueHurt(id: number, h: CarHits): void {
+        const o = this.deps.origin;
+        let b = this.hurts.get(id);
+        if (!b) { b = { dmg: 0, slow: 0, att: 0, shoves: [], grabs: [] }; this.hurts.set(id, b); }
+        b.dmg += h.damage;
+        b.slow += h.slowdown;
+        b.att = h.attackers;
+        for (const s of h.shoves) b.shoves.push(r2(s.vx), r2(s.vy), r2(s.vz), s.slam ? 1 : 0);
+        // Who's touching it right now (latest frame wins).
+        b.grabs.length = 0;
+        for (const c of h.contacts) b.grabs.push(r1(o.toWorldX(c.x)), r1(o.toWorldZ(c.z)), c.grab ? 1 : 0, r2(c.phase), c.bulk ?? 1);
+    }
+
+    /** Host: gore and blasts from a zombie report (RENDER space), for everyone else's screen. */
+    queueFx(r: ZombieReport): void {
+        const o = this.deps.origin, f = this.fx;
+        const wx = (x: number) => r1(o.toWorldX(x)), wz = (z: number) => r1(o.toWorldZ(z));
+        for (const h of r.hits) f.hits.push(wx(h.x), r1(h.y), wz(h.z), r1(h.vx), r1(h.vz));
+        for (const w of r.wounds) f.wounds.push(wx(w.x), r1(w.y), wz(w.z), r2(w.dx), r2(w.dz));
+        for (const l of r.landings) f.lands.push(wx(l.x), wz(l.z));
+        for (const e of r.explosions) f.booms.push(wx(e.x), r1(e.y), wz(e.z));
+        for (const s of r.slams) f.slams.push(wx(s.x), r1(s.y), wz(s.z));
+        if (r.bosses > 0) f.boss = true;
+    }
+
+    /** Host: a grenade / rocket thrown by player `by` went off at (x, y, z) RENDER space (for the others' screens). */
+    queueBlast(x: number, y: number, z: number, by: number): void {
+        const o = this.deps.origin;
+        this.fx.nades.push(r1(o.toWorldX(x)), r1(y), r1(o.toWorldZ(z)), by);
     }
 
     /** Friends on the compass, by bearing and distance from (carWX, carWZ) (WORLD). */
@@ -109,6 +178,31 @@ export class NetPlay {
         this.remotes.clear();
         this.tagLayer.remove();
         this.deps.weather.remote = null;
+    }
+
+    /** Host, every frame: ~10×/s send each guest the zombies near them, what hit them, and the gore. */
+    private sendHorde(dt: number): void {
+        this.hordeTimer -= dt > 0 ? dt : 1 / 60;
+        if (this.hordeTimer > 0) return;
+        this.hordeTimer = 1 / HORDE_HZ;
+        const zombies = this.deps.zombies(), o = this.deps.origin;
+        for (const r of this.remotes.values()) {
+            if (!r.car || !r.shown) continue;
+            if (zombies) {
+                const p = r.car.root.position;
+                this.session.send({ k: 'zs', s: zombies.snapshot(p.x, p.z, HORDE_RANGE, (x) => o.toWorldX(x), (z) => o.toWorldZ(z)) }, r.id);
+            }
+            const b = this.hurts.get(r.id);
+            if (b) {
+                this.session.send({ k: 'zhurt', dmg: Math.round(b.dmg * 10000) / 10000, slow: r2(b.slow), att: b.att, shoves: b.shoves, grabs: b.grabs }, r.id);
+                this.hurts.delete(r.id);
+            }
+        }
+        const f = this.fx;
+        if (f.hits.length || f.wounds.length || f.lands.length || f.booms.length || f.slams.length || f.nades.length || f.boss) {
+            this.session.send({ k: 'zfx', ...f });
+            this.fx = emptyFx();
+        }
     }
 
     private sendCar(now: number): void {
@@ -141,6 +235,8 @@ export class NetPlay {
                 if (typeof m.rain === 'number') d.weather.remote = Math.max(0, Math.min(1, m.rain));
                 return;
             }
+            default:
+                this.onMessage?.(from, m);
         }
     }
 
@@ -159,6 +255,7 @@ export class NetPlay {
             const r = this.remotes.get(p.id);
             if (r) { r.name = p.name; r.seat = p.seat; continue; }
             this.remotes.set(p.id, new RemotePlayer(p, this.cars));
+            this.onPlayerJoined?.(p.id);
         }
     }
 
@@ -193,3 +290,6 @@ export class NetPlay {
 }
 
 const _v = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const r1 = (v: number) => Math.round(v * 10) / 10;
+const r2 = (v: number) => Math.round(v * 100) / 100;

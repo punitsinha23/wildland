@@ -82,7 +82,33 @@ export type GameMsg =
     /** Own car, ~20×/s. `ts` is the sender's clock (ms); `s` is a packed CarState. */
     | { k: 'car'; ts: number; s: number[] }
     /** Host → guests, 1×/s: time of day (hours), game minutes per second, rain 0..1. */
-    | { k: 'env'; hour: number; timeScale: number; rain: number };
+    | { k: 'env'; hour: number; timeScale: number; rain: number }
+    // --- the shared horde (MP2): the host runs it, guests draw it ---
+    /** Host → one guest, ~10×/s: the zombies near them (ZombieManager.snapshot). */
+    | { k: 'zs'; s: number[] }
+    /**
+     * Host → everyone: gore and blasts since the last send, WORLD coordinates, flat:
+     * hits (x,y,z,vx,vz), wounds (x,y,z,dx,dz), lands (x,z), booms (x,y,z), slams (x,y,z).
+     */
+    | { k: 'zfx'; hits: number[]; wounds: number[]; lands: number[]; booms: number[]; slams: number[]; boss?: boolean;
+        /** Grenades / rockets going off (x,y,z WORLD, thrower id): just the fireball, the thrower has seen it. */
+        nades?: number[] }
+    /**
+     * Host → one guest: what the zombies did to their truck since the last send. `shoves`
+     * (vx,vy,vz,slam 0/1), `grabs` the zombies touching it now (x,z WORLD, grab 0/1, phase, bulk).
+     */
+    | { k: 'zhurt'; dmg: number; slow: number; att: number; shoves: number[]; grabs: number[] }
+    /** Host → the killer: a zombie they killed (boss: they get its coins). */
+    | { k: 'kill'; type: string; x: number; y: number; z: number }
+    /** Guest → host: bullets hit these zombies (slot, gen pairs), `n` each; fired from (x, z) WORLD. */
+    | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number }
+    /** Guest → host: their grenade / rocket went off at (x, z) WORLD with this radius. */
+    | { k: 'zblast'; x: number; z: number; r: number }
+    // --- pickups ---
+    /** Host → everyone: something dropped (by a zombie or the boss), with its id for everyone. */
+    | { k: 'drop'; id: string; type: string; x: number; y: number; z: number; v: number; a: number }
+    /** Anyone → everyone: these pickups were taken (gone for all). */
+    | { k: 'taken'; ids: string[] };
 
 /** A car as it goes over the wire. */
 export interface CarState {

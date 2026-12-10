@@ -42,7 +42,7 @@ import type { RunSnapshot } from '@/gameplay/SaveGame';
 import { EventBus, type GameEvents } from '@/gameplay/Events';
 import type { PickupType } from '@/gameplay/PickupPlacement';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
-import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type ZombieType } from '@/gameplay/zombies/ZombieManager';
+import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type ZombieTarget, type ZombieType } from '@/gameplay/zombies/ZombieManager';
 import { RivalManager, rivalLoot, type Rival } from '@/gameplay/rivals/RivalManager';
 import { RivalCars } from '@/gameplay/rivals/RivalCars';
 import { RivalConfig } from '@/config/RivalConfig';
@@ -55,6 +55,7 @@ import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyFlip, applyHordeForces, applyShove, type Flip, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { NetPlay } from '@/net/NetPlay';
+import type { GameMsg } from '@/net/Protocol';
 import type { NetSession } from '@/net/NetSession';
 import type { MatchInfo } from '@/net/Protocol';
 
@@ -233,6 +234,13 @@ export class Game {
     private net: NetPlay | null = null;
     /** Multiplayer seat: where on the start line this player spawns. */
     private spawnSeat = 0;
+    /** Multiplayer host: friends' cars for the zombies this frame, and their player ids (same order). */
+    private netTargets: ZombieTarget[] = [];
+    private netTargetIds: number[] = [];
+    /** Multiplayer guest: zombies touching our truck, as the host last said (RENDER space), and when. */
+    private netGrabs: HordeContact[] = [];
+    private netGrabsAt = 0;
+    private lastSnapshotAt = 0;
 
     constructor(o: GameOptions) {
         this.settings = o.settings;
@@ -363,8 +371,143 @@ export class Game {
             scene: this.scene, physics: this.physics, origin: this.world.origin, camera: this.camera,
             surfaceAt: (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y),
             vehicle: () => this.vehicle, health: () => this.stats.health,
-            dayNight: this.dayNight, weather: this.weather,
+            dayNight: this.dayNight, weather: this.weather, zombies: () => this.zombies,
         });
+        this.net.onMessage = (from, m) => this.netMessage(from, m);
+        // Someone new (or back after a reload): tell them which pickups are already gone.
+        this.net.onPlayerJoined = (id) => {
+            if (!this.net?.isHost) return;
+            const ids = this.pickups.collectedIds;
+            if (ids.length) this.net.session.send({ k: 'taken', ids }, id);
+        };
+    }
+
+    /** Multiplayer: this player runs the shared horde (or plays alone). */
+    private get runsHorde(): boolean { return !this.net || this.net.isHost; }
+
+    /** Multiplayer guest: zombies come from the host. */
+    private get mirrorsHorde(): boolean { return !!this.net && !this.net.isHost; }
+
+    /** Horde and pickup messages from the other players (see net/Protocol.ts). */
+    private netMessage(from: number, m: GameMsg): void {
+        const o = this.world.origin;
+        const rx = (x: number) => o.toRenderX(x), rz = (z: number) => o.toRenderZ(z);
+        const playing = this._state === 'playing';
+        switch (m.k) {
+            case 'zs': {
+                if (!this.mirrorsHorde || !this.zombies || !Array.isArray(m.s)) return;
+                const now = performance.now();
+                const interval = this.lastSnapshotAt ? (now - this.lastSnapshotAt) / 1000 : 0.1;
+                this.lastSnapshotAt = now;
+                this.zombies.applySnapshot(m.s, rx, rz, interval);
+                return;
+            }
+            case 'zfx': {
+                if (this.runsHorde) return;
+                const f = m;
+                for (let i = 0; i + 5 <= f.hits.length; i += 5) {
+                    const x = rx(f.hits[i]), y = f.hits[i + 1], z = rz(f.hits[i + 2]);
+                    this.blood.hit(x, y, z, f.hits[i + 3], f.hits[i + 4]);
+                    this.audio?.hitZombie(x, y + 1, z, Math.min(1, Math.hypot(f.hits[i + 3], f.hits[i + 4]) / 15 + 0.3));
+                }
+                for (let i = 0; i + 5 <= f.wounds.length; i += 5) {
+                    const x = rx(f.wounds[i]), y = f.wounds[i + 1], z = rz(f.wounds[i + 2]);
+                    this.blood.wound(x, y, z, f.wounds[i + 3], f.wounds[i + 4]);
+                    this.audio?.hitZombie(x, y, z, 0.4);
+                }
+                for (let i = 0; i + 2 <= f.lands.length; i += 2) this.blood.pool(rx(f.lands[i]), rz(f.lands[i + 1]));
+                for (let i = 0; i + 3 <= f.booms.length; i += 3) this.detonate(rx(f.booms[i]), f.booms[i + 1], rz(f.booms[i + 2]), 'crawler');
+                // Someone else's grenade: the fireball (its zombies are already in hits).
+                const nades = Array.isArray(f.nades) ? f.nades : [];
+                for (let i = 0; i + 4 <= nades.length; i += 4) {
+                    if (nades[i + 3] === this.net?.session.myId) continue; // ours: already seen
+                    const x = rx(nades[i]), y = nades[i + 1], z = rz(nades[i + 2]);
+                    this.explosions.spawn(x, y, z, 1);
+                    this.audio?.explosion(x, y, z, 1);
+                    this.followCam.shake(Math.max(0, 0.9 * (1 - Math.hypot(x - this.vehicle.position.x, z - this.vehicle.position.z) / 40)));
+                }
+                for (let i = 0; i + 3 <= f.slams.length; i += 3) {
+                    const d = Math.hypot(rx(f.slams[i]) - this.vehicle.position.x, rz(f.slams[i + 2]) - this.vehicle.position.z);
+                    this.followCam.shake(Math.max(0, 0.6 * (1 - d / 40)));
+                    this.audio?.crash(Math.max(0.2, 1 - d / 40));
+                }
+                return;
+            }
+            case 'zhurt': {
+                if (this.runsHorde) return;
+                this.netGrabs = [];
+                for (let i = 0; i + 5 <= m.grabs.length; i += 5) {
+                    this.netGrabs.push({ x: rx(m.grabs[i]), z: rz(m.grabs[i + 1]), grab: m.grabs[i + 2] === 1, phase: m.grabs[i + 3], bulk: m.grabs[i + 4] });
+                }
+                this.netGrabsAt = performance.now();
+                if (!playing) return; // paused / wrecked: nothing more to take
+                const body = this.vehicle.body.linvel();
+                for (let i = 0; i + 4 <= m.shoves.length; i += 4) {
+                    const slam = m.shoves[i + 3] === 1;
+                    this.flip = applyShove(this.vehicle.body, { vx: m.shoves[i], vy: m.shoves[i + 1], vz: m.shoves[i + 2], slam }, this.vehicle.yaw) ?? this.flip;
+                    this.followCam.shake(slam ? 0.9 : 0.6);
+                }
+                if (m.slow > 0) {
+                    this.followCam.shake(Math.min(0.55, 0.18 + Math.hypot(body.x, body.z) * 0.01));
+                    const k = Math.max(0.5, 1 - m.slow);
+                    this.vehicle.body.setLinvel({ x: body.x * k, y: body.y, z: body.z * k }, true);
+                }
+                if (this.netGrabs.some((c) => c.grab)) this.tip('grabbed');
+                this.hurtLocal(m.dmg, m.slow > 0);
+                return;
+            }
+            case 'kill': {
+                // We killed it (the host worked it out): count it, and a boss pays out.
+                this.stats.kills++;
+                this.tip('firstKill');
+                if (m.type === 'boss') this.bossReward();
+                this.events.emit('zombieKilled', { x: m.x, z: m.z, total: this.stats.kills });
+                return;
+            }
+            case 'drop':
+                this.pickups.drop(m.type as Parameters<PickupField['drop']>[0], m.x, m.z, m.y, m.v, m.a, m.id);
+                return;
+            case 'taken':
+                if (Array.isArray(m.ids)) for (const id of m.ids) if (typeof id === 'string') this.pickups.take(id);
+                return;
+            case 'zshoot': {
+                // A guest's bullets: apply them here, where the horde lives. The kill is theirs.
+                if (!this.net?.isHost || !this.zombies || !this.zctx) return;
+                const r = emptyReport();
+                const fx = rx(m.x), fz = rz(m.z);
+                const n = Math.min(10, Math.max(1, m.n | 0));
+                for (let i = 0; i + 2 <= m.ids.length && i < 40; i += 2) {
+                    if (!this.zombies.sameZombie(m.ids[i], m.ids[i + 1])) continue;
+                    for (let k = 0; k < n; k++) this.zombies.shoot(m.ids[i], fx, fz, this.zctx, r);
+                }
+                this.handleZombieReport(r, from);
+                return;
+            }
+            case 'zblast': {
+                // A guest's grenade / rocket: show it here and blast the horde. The kills are theirs.
+                if (!this.net?.isHost) return;
+                const radius = Math.min(30, Math.max(1, m.r));
+                this.detonate(rx(m.x), this.groundNearCar(rx(m.x), rz(m.z)), rz(m.z), 'grenade', radius, from);
+                return;
+            }
+        }
+    }
+
+    /** Health off our truck (claws, rams; already scaled per hit), with the screen flash in visible steps. */
+    private hurtLocal(amount: number, kill: boolean): void {
+        if (amount <= 0 || this.cheats.invincible || this._state !== 'playing') return;
+        const lost = applyDamage(this.stats, amount * VehicleConfig.durability.damageTaken);
+        this.clawDamage += lost;
+        if (this.clawDamage >= 0.02 || (kill && lost > 0)) {
+            this.events.emit('damage', { amount: this.clawDamage, health: this.stats.health });
+            this.clawDamage = 0;
+        }
+    }
+
+    /** Drop a pickup in the world; in multiplayer everyone gets the same one (same id). */
+    private dropItem(type: Parameters<PickupField['drop']>[0], x: number, z: number, y: number, value: number, angle: number): void {
+        const id = this.pickups.drop(type, x, z, y, value, angle);
+        if (id && this.net) this.net.session.send({ k: 'drop', id, type, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, z: Math.round(z * 10) / 10, v: value, a: Math.round(angle * 100) / 100 });
     }
 
     /** Back to single-player (left the match). */
@@ -599,8 +742,11 @@ export class Game {
         this.freshRun = true;
         this.killsAtDusk = -1;
         this.stats.inventory = Object.assign(inv, { fuel: 0, repair: 0 });
-        this.pickups.reset();
-        this.zombies?.clear();
+        // Multiplayer: the horde and the pickups are shared, so a respawn doesn't reset them for everyone.
+        if (!this.net) {
+            this.pickups.reset();
+            this.zombies?.clear();
+        }
         this.rivals.clear();
         this.testRivals = this.net ? 0 : RivalConfig.spawn.testAtStart;
         this.blood.clear();
@@ -779,6 +925,7 @@ export class Game {
     /** The horde: move, fight, and turn what happened into damage, kills and coins. */
     private updateZombies(dt: number): void {
         if (!this.zombies) return;
+        if (this.mirrorsHorde) { this.mirrorZombies(dt); return; }
         const body = this.vehicle.body.linvel();
         const o = this.world.origin;
         this.camera.getWorldDirection(this.bearingDir);
@@ -790,7 +937,15 @@ export class Game {
             crowd: GameplayConfig.difficultyLevels[this.difficulty].zombies,
             toWorldX: (x) => o.toWorldX(x), toWorldZ: (z) => o.toWorldZ(z),
         };
+        if (this.net) {
+            // Host: friends' trucks are targets too; what happens to them is sent to them.
+            this.net.targets(this.netTargetIds, this.netTargets);
+            this.zctx.others = this.netTargets;
+        }
         const r = this.zombies.update(dt, this.zctx);
+        if (this.net) r.others.forEach((h, i) => this.net!.queueHurt(this.netTargetIds[i], h));
+        // Our own truck while paused or wrecked (multiplayer keeps the horde going): no shoving it about.
+        if (this._state !== 'playing') { r.shoves.length = 0; r.slowdown = 0; }
         this.horde = dt > 0 ? r.contacts : [];
         // A crowd hanging on: tell the player what's happening (and what to do), now and then.
         this.hordeWarned -= dt;
@@ -824,7 +979,8 @@ export class Game {
      * Turn what zombies did (to the truck, or to bullets and blasts) into gore, sound,
      * coins, drops and damage. The same for every cause of death.
      */
-    private handleZombieReport(r: ZombieReport): void {
+    private handleZombieReport(r: ZombieReport, by?: number): void {
+        this.net?.queueFx(r);
         for (const h of r.hits) this.blood.hit(h.x, h.y, h.z, h.vx, h.vz);
         for (const w of r.wounds) {
             this.blood.wound(w.x, w.y, w.z, w.dx, w.dz);
@@ -838,40 +994,55 @@ export class Game {
         for (const h of r.hits) this.audio?.hitZombie(h.x, h.y + 1, h.z, Math.min(1, Math.hypot(h.vx, h.vz) / 15 + 0.3));
         const zc = GameplayConfig.zombies;
         for (const k of r.kills) {
-            this.stats.kills++;
-            this.tip('firstKill');
-            if (k.type === 'boss') { this.bossKilled(k.x, k.y, k.z); continue; }
+            // Whose kill: a friend's truck ran it down, a friend's shot / grenade (`by`), or ours.
+            const killer = k.car !== undefined ? this.netTargetIds[k.car] : by;
+            if (killer !== undefined && this.net) {
+                this.net.session.send({ k: 'kill', type: k.type, x: Math.round(k.x), y: Math.round(k.y), z: Math.round(k.z) }, killer);
+            } else {
+                this.stats.kills++;
+                this.tip('firstKill');
+                if (k.type === 'boss') this.bossReward();
+                this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
+            }
+            // Loot falls for everyone, whoever made the kill (the host decides it).
+            if (k.type === 'boss') { this.bossLoot(k.x, k.y, k.z); continue; }
             // Drops are rare (see GameplayConfig.zombies): most zombies leave nothing.
             const { items } = GameplayConfig.difficultyLevels[this.difficulty];
-            if (this.dropRng() < zc.coinDropChance) this.pickups.drop('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
-            if (this.dropRng() < zc.weaponDropChance * items) this.pickups.drop(this.dropRng() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
-            if (this.dropRng() < zc.fuelDropChance * items) this.pickups.drop('fuel', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
-            this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
+            if (this.dropRng() < zc.coinDropChance) this.dropItem('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
+            if (this.dropRng() < zc.weaponDropChance * items) this.dropItem(this.dropRng() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
+            if (this.dropRng() < zc.fuelDropChance * items) this.dropItem('fuel', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
         }
         for (const e of r.explosions) this.detonate(e.x, e.y, e.z, 'crawler');
-        if (r.damage > 0 && !this.cheats.invincible) {
-            const lost = applyDamage(this.stats, r.damage * VehicleConfig.durability.damageTaken);
-            // Claws tick every frame; flash the screen in visible steps, not 60 tiny ones.
-            this.clawDamage += lost;
-            if (this.clawDamage >= 0.02 || (r.kills.length && lost > 0)) {
-                this.events.emit('damage', { amount: this.clawDamage, health: this.stats.health });
-                this.clawDamage = 0;
-            }
-        }
+        // Claws tick every frame; the screen flashes in visible steps, not 60 tiny ones.
+        this.hurtLocal(r.damage, r.kills.length > 0);
     }
 
-    /** A boss went down (WORLD position; already counted as a kill): coins, and loot around the body. */
-    private bossKilled(x: number, y: number, z: number): void {
+    /**
+     * Multiplayer guest: the zombies are the host's. Glide them to the latest snapshot, groan,
+     * and let the ones the host says are touching us push on the truck.
+     */
+    private mirrorZombies(dt: number): void {
+        const r = this.zombies!.mirror(dt, this.vehicle.root.position);
+        for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
+        const fresh = performance.now() - this.netGrabsAt < 300;
+        this.horde = dt > 0 && fresh && this._state === 'playing' ? this.netGrabs : [];
+    }
+
+    /** We killed a boss (already counted as a kill): its coins. */
+    private bossReward(): void {
         const { coins } = GameplayConfig.zombies.boss;
         this.stats.coins += coins;
         this.events.emit('coins', { amount: coins, total: this.stats.coins });
+        this.hud.toast(`Brute killed  +${coins} coins — grab the loot`, 4, 'skull');
+    }
+
+    /** A boss went down (WORLD position): loot around the body, for whoever gets there first. */
+    private bossLoot(x: number, y: number, z: number): void {
         const loot = ['repair', 'gun', 'grenade', 'fuel'] as const;
         loot.forEach((type, i) => {
             const a = (i / loot.length) * Math.PI * 2;
-            this.pickups.drop(type, x + Math.sin(a) * 4, z + Math.cos(a) * 4, y, 1, a);
+            this.dropItem(type, x + Math.sin(a) * 4, z + Math.cos(a) * 4, y, 1, a);
         });
-        this.hud.toast(`Brute killed  +${coins} coins — grab the loot`, 4, 'skull');
-        this.events.emit('zombieKilled', { x, z, total: this.stats.kills });
     }
 
     /**
@@ -879,7 +1050,7 @@ export class Game {
      * within the blast radius dies (crawlers caught in it go off too). A crawler going off
      * also hurts and shoves the truck if it's close; a grenade never does.
      */
-    private detonate(x: number, y: number, z: number, kind: 'crawler' | 'grenade' | 'rocket' | 'car', radius = GameplayConfig.explosions.radius): void {
+    private detonate(x: number, y: number, z: number, kind: 'crawler' | 'grenade' | 'rocket' | 'car', radius = GameplayConfig.explosions.radius, by?: number): void {
         const ex = GameplayConfig.explosions;
         this.explosions.spawn(x, y, z, 1);
         this.audio?.explosion(x, y, z, 1);
@@ -891,10 +1062,18 @@ export class Game {
         const car = this.vehicle.root.position;
         const d = Math.hypot(car.x - x, car.z - z);
         this.followCam.shake(Math.max(0, 0.9 * (1 - d / 40)));
-        if (this.zombies && this.zctx) {
+        if (this.mirrorsHorde) {
+            // Guest: the horde is the host's. Our own grenade / rocket: ask the host to blast it.
+            // (A crawler going off was the host's doing already.)
+            if (kind === 'grenade' || kind === 'rocket') {
+                const o = this.world.origin;
+                this.net!.session.send({ k: 'zblast', x: Math.round(o.toWorldX(x) * 10) / 10, z: Math.round(o.toWorldZ(z) * 10) / 10, r: radius }, this.net!.session.room?.hostId);
+            }
+        } else if (this.zombies && this.zctx) {
             const r = emptyReport();
             this.zombies.blast(x, z, radius, this.zctx, r);
-            this.handleZombieReport(r);
+            this.handleZombieReport(r, by);
+            if (this.net && (kind === 'grenade' || kind === 'rocket')) this.net.queueBlast(x, y, z, by ?? this.net.session.myId);
         }
         if (kind === 'crawler' && d < radius) {
             const k = 1 - d / radius;
@@ -1060,7 +1239,18 @@ export class Game {
             // Grenades and rockets do their damage when they land (see detonate).
             const gun = this.weapons.weapon;
             if (rival && gun.shot === 'bullet') this.rivals.hurt(rival, Math.max(1, gun.damage), true);
-            if (this.aimHandle >= 0 && this.zombies && this.zctx) {
+            if (this.aimHandle >= 0 && this.zombies && this.mirrorsHorde) {
+                // Guest: tell the host which zombies the bullets hit; it sends the result back.
+                const from = this.weapons.muzzlePosition(new THREE.Vector3());
+                const target = this.zombies.targetPoint(this.aimHandle, new THREE.Vector3());
+                const def = this.weapons.weapon;
+                const dx = target ? target.x - from.x : Math.sin(this.vehicle.yaw);
+                const dz = target ? target.z - from.z : Math.cos(this.vehicle.yaw);
+                const ids: number[] = [];
+                for (const handle of this.zombies.findTargets(from.x, from.z, dx, dz, def.range, 1 + (def.pierce ?? 0))) ids.push(handle, this.zombies.genOf(handle));
+                const o = this.world.origin;
+                if (ids.length) this.net!.session.send({ k: 'zshoot', ids, n: Math.max(1, def.damage), x: Math.round(o.toWorldX(car.x) * 10) / 10, z: Math.round(o.toWorldZ(car.z) * 10) / 10 }, this.net!.session.room?.hostId);
+            } else if (this.aimHandle >= 0 && this.zombies && this.zctx) {
                 const r = emptyReport();
                 const from = this.weapons.muzzlePosition(new THREE.Vector3());
                 const target = this.zombies.targetPoint(this.aimHandle, new THREE.Vector3());
@@ -1281,7 +1471,10 @@ export class Game {
             : t === 'grenade' ? this.weapons.canTakeGrenade
                 : t === 'fuel' ? inv.fuel < cfg.pickups.maxCarried // cans are poured by hand (it takes time)
                     : !full(t) || inv[t] < cfg.pickups.maxCarried;
-        for (const p of this.pickups.update(dt, this.vehicle.root.position, true, accept)) {
+        const got = this.pickups.update(dt, this.vehicle.root.position, true, accept);
+        // Multiplayer: what we picked up is gone for everyone else too.
+        if (got.length && this.net) this.net.session.send({ k: 'taken', ids: got.map((p) => p.id) });
+        for (const p of got) {
             if (p.type === 'coin') {
                 const amount = Number.isFinite(p.value) ? Math.max(0, Math.floor(p.value)) : 0;
                 if (amount > 0) {
@@ -1445,7 +1638,9 @@ export class Game {
         if (playing && !this.net) this.updateRivals(simDt); // multiplayer: your friends are the rivals
         if (playing) this.survival(simDt, carWX, carWZ);
         else this.pickups.update(dt, this.vehicle.root.position, false);
-        if (!playing && this.zombies) this.updateZombies(0); // paused / game over: frozen in place
+        // Paused / game over: frozen in place. In multiplayer the match goes on for the others:
+        // the host keeps running the horde, a guest keeps drawing it.
+        if (!playing && this.zombies) this.updateZombies(this.net && this._state !== 'menu' && this._state !== 'loading' ? this.time.frameDt : 0);
         if (playing) this.tireTracks(simDt);
         this.blood.update(simDt);
         this.explosions.update(simDt);

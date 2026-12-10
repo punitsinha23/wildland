@@ -261,3 +261,67 @@ describe('the boss', () => {
         expect(swing(-6).damage).toBe(0);
     });
 });
+
+describe('multiplayer horde', () => {
+    it('a zombie goes for the nearest car, and a friend running it down gets the kill and the dent', () => {
+        const { zm, pool, put, ctx } = setup();
+        const z = put('runner', 100, 2.5, 'chase');
+        // The local truck is far away at the origin; a friend's car sits at (100, 0) driving +Z into it.
+        const friend = { x: 100, y: 0, z: 0, yaw: 0, vx: 0, vz: 20 };
+        const r = zm.update(1 / 60, { ...ctx(), others: [friend] });
+        expect(pool[z].state).toBe('dying');
+        expect(r.kills).toHaveLength(1);
+        expect(r.kills[0].car).toBe(0); // others[0]
+        expect(r.others[0].damage).toBeGreaterThan(0);
+        expect(r.damage).toBe(0); // the local truck wasn't touched
+    });
+
+    it('chasers near a friend head for the friend, not for the far-away local truck', () => {
+        const { zm, pool, put, ctx } = setup();
+        const z = put('runner', 100, 20, 'chase');
+        const friend = { x: 100, y: 0, z: 0, yaw: 0, vx: 0, vz: 0 };
+        for (let i = 0; i < 180; i++) zm.update(1 / 60, { ...ctx(), night: 1, others: [friend] });
+        expect(pool[z].z).toBeLessThan(15); // turned round and walked towards (100, 0)
+        expect(Math.abs(Number(pool[z].x) - 100)).toBeLessThan(1);
+    });
+
+    it('a guest mirrors the host from snapshots, and drops zombies the host no longer sends', () => {
+        const host = setup(), guest = setup();
+        const a = host.put('walker', 5, 10, 'wander');
+        host.put('runner', 500, 500, 'wander'); // out of the guest's range
+        const id = (v: number) => v;
+        const snap = host.zm.snapshot(0, 0, 160, id, id);
+        guest.zm.applySnapshot(snap, id, id, 0.1);
+        expect(guest.pool[a].alive).toBe(true);
+        expect(guest.pool[a].type).toBe('walker');
+        expect(guest.pool.filter((p) => p.alive)).toHaveLength(1);
+        expect(guest.zm.sameZombie(a, host.zm.genOf(a))).toBe(true);
+        // It walks on; the guest glides after it.
+        host.pool[a].x = 7;
+        guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
+        for (let i = 0; i < 60; i++) guest.zm.mirror(1 / 60, new THREE.Vector3());
+        expect(guest.pool[a].x).toBeCloseTo(7, 1);
+        // Gone on the host → gone on the guest.
+        host.pool[a].alive = false;
+        guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
+        expect(guest.pool[a].alive).toBe(false);
+    });
+});
+
+describe('multiplayer horde: two trucks side by side', () => {
+    it('a zombie clawing one truck keeps clawing when a friend parks next to it', () => {
+        const { zm, pool, put, ctx } = setup();
+        // Right in front of the local truck's bumper; the friend is parked 6 m to the side.
+        const z = put('runner', 0, 2.9, 'chase');
+        const friend = { x: 6, y: 0, z: 0, yaw: 0, vx: 0, vz: 0 };
+        let damage = 0, attacking = 0;
+        for (let i = 0; i < 120; i++) {
+            const r = zm.update(1 / 60, { ...ctx(), night: 1, others: [friend] });
+            damage += r.damage;
+            if (pool[z].state === 'attack') attacking++;
+            expect(r.others[0].damage).toBe(0); // the friend isn't the one being clawed
+        }
+        expect(attacking).toBeGreaterThan(100);
+        expect(damage).toBeCloseTo(GameplayConfig.zombies.attackDamagePerSecond * GameplayConfig.zombieTypes.runner.clawMultiplier * attacking / 60, 3);
+    });
+});

@@ -55,14 +55,38 @@ interface Zombie {
     ramCooldown: number;
     /** Boss: seconds left standing over a truck it just hit. */
     rest: number;
+    /** Bumped each time the slot is reused, so a stale network message can't hit the next zombie in it. */
+    gen: number;
+    /** Multiplayer guest: where the host says it is (RENDER space), and its heading. */
+    tx: number; ty: number; tz: number; tyaw: number;
 }
+
+/** A car the zombies go for (RENDER space): heading and horizontal velocity (m/s). */
+export interface ZombieTarget { x: number; y: number; z: number; yaw: number; vx: number; vz: number }
+
+/** What zombies did to one car this frame. The report itself holds the local truck's; `others` the rest. */
+export interface CarHits {
+    damage: number;
+    slowdown: number;
+    attackers: number;
+    contacts: HordeContact[];
+    shoves: { vx: number; vy: number; vz: number; slam: boolean }[];
+}
+
+/** Clip names by index, for the network snapshot. */
+export const CLIPS: ClipName[] = ['idle', 'walk', 'run', 'attack', 'fallBack', 'fallForward'];
+/** Numbers per zombie in a snapshot (see `snapshot`). */
+export const SNAPSHOT_STRIDE = 10;
 
 export type ZombieVoice = 'groan' | 'snarl' | 'attack' | 'scream';
 
 /** What the zombies did this frame. World positions for kills (coins), RENDER positions for effects. */
 export interface ZombieReport {
-    /** Zombies killed this frame (WORLD position), for coins and drops. */
-    kills: { x: number; y: number; z: number; type: ZombieType }[];
+    /**
+     * Zombies killed this frame (WORLD position), for coins and drops. `car`: run down by
+     * `ctx.others[car]` (multiplayer); undefined = the local truck, or whoever fired the shot.
+     */
+    kills: { x: number; y: number; z: number; type: ZombieType; car?: number }[];
     /** Health the truck lost (0..1): claws plus impacts from kills. */
     damage: number;
     /** Fraction of speed to take off the truck (it ploughed through bodies). */
@@ -89,6 +113,8 @@ export interface ZombieReport {
     slams: { x: number; y: number; z: number }[];
     /** New bosses that came this frame. */
     bosses: number;
+    /** Multiplayer host: what zombies did to each of `ctx.others`, by index. */
+    others: CarHits[];
 }
 
 /** What the manager needs to know about the truck and the world each frame. */
@@ -112,6 +138,8 @@ export interface ZombieContext {
     /** Render ↔ world for terrain queries. */
     toWorldX: (x: number) => number;
     toWorldZ: (z: number) => number;
+    /** Multiplayer host: the other players' cars. Zombies go for whichever car is nearest. */
+    others?: ZombieTarget[];
 }
 
 const FADE_TIME = 0.25;
@@ -170,6 +198,10 @@ export class ZombieManager {
     trees?: (x: number, z: number, radius: number, out: Obstacle[]) => void;
     /** Scratch list reused by every think (single-threaded, so no allocation per zombie). */
     private nearby: Obstacle[] = [];
+    /** This frame's cars: the local truck first, then `ctx.others`. */
+    private cars: ZombieTarget[] = [];
+    /** Which car the next spawn goes near (round robin, so every player gets their share). */
+    private spawnTurn = 0;
     /** How far ahead a zombie looks for trees (m). */
     private static readonly TREE_LOOKAHEAD = 9;
 
@@ -226,7 +258,89 @@ export class ZombieManager {
 
     /** Floating-origin shift. */
     shift(dx: number, dz: number): void {
-        for (const z of this.pool) { z.x -= dx; z.z -= dz; }
+        for (const z of this.pool) { z.x -= dx; z.z -= dz; z.tx -= dx; z.tz -= dz; }
+    }
+
+    // --- multiplayer -----------------------------------------------------------------------
+    // The host runs the horde; guests draw it from snapshots (no AI of their own). A zombie is
+    // known on the network by its pool slot plus `gen`, which changes whenever the slot is reused.
+
+    /**
+     * Host: every zombie within `range` of (x, z) RENDER space, SNAPSHOT_STRIDE numbers each:
+     * slot, gen, type, x, y, z (WORLD), yaw, clip, scale ×100, tint (packed).
+     */
+    snapshot(x: number, z: number, range: number, toWorldX: (x: number) => number, toWorldZ: (z: number) => number): number[] {
+        const out: number[] = [];
+        const r2 = range * range;
+        this.pool.forEach((o, i) => {
+            if (!o.alive || (o.x - x) ** 2 + (o.z - z) ** 2 > r2) return;
+            out.push(i, o.gen, ZOMBIE_TYPES.indexOf(o.type), round1(toWorldX(o.x)), round1(o.y), round1(toWorldZ(o.z)),
+                Math.round(o.yaw * 100) / 100, CLIPS.indexOf(o.clip), Math.round(o.scale * 100), packTint(o.tint));
+        });
+        return out;
+    }
+
+    /** Is slot `handle` still the zombie the network calls (`handle`, `gen`)? */
+    sameZombie(handle: number, gen: number): boolean {
+        const o = this.pool[handle];
+        return !!o && o.alive && o.gen === gen && o.state !== 'dying';
+    }
+
+    /** The `gen` of slot `handle` (for naming a zombie in a network message). */
+    genOf(handle: number): number {
+        return this.pool[handle]?.gen ?? -1;
+    }
+
+    /** Guest: the host's zombies (from `snapshot`). Any not in it are gone: dead, or out of range. */
+    applySnapshot(s: readonly number[], toRenderX: (x: number) => number, toRenderZ: (z: number) => number, interval: number): void {
+        const seen = new Set<number>();
+        for (let k = 0; k + SNAPSHOT_STRIDE <= s.length; k += SNAPSHOT_STRIDE) {
+            const i = s[k], gen = s[k + 1], type = ZOMBIE_TYPES[s[k + 2]], clip = CLIPS[s[k + 7]];
+            const z = this.pool[i];
+            if (!z || !type || !clip) continue;
+            seen.add(i);
+            const x = toRenderX(s[k + 3]), y = s[k + 4], zz = toRenderZ(s[k + 5]), yaw = s[k + 6];
+            if (!z.alive || z.gen !== gen || z.type !== type) {
+                // New to us: appear where it is (no gliding in from its slot's last zombie).
+                Object.assign(z, blank(), {
+                    alive: true, type, gen, x, y, z: zz, yaw, tx: x, ty: y, tz: zz, tyaw: yaw, scale: s[k + 8] / 100,
+                    clip, fromClip: clip, time: this.isLoop(clip) ? this.rng() * 2 : 0, state: stateOfClip(clip),
+                });
+                unpackTint(s[k + 9], z.tint);
+                continue;
+            }
+            const moved = Math.hypot(x - z.tx, zz - z.tz);
+            z.speed += (moved / Math.max(0.05, interval) - z.speed) * 0.5;
+            z.tx = x; z.ty = y; z.tz = zz; z.tyaw = yaw;
+            z.scale = s[k + 8] / 100;
+            unpackTint(s[k + 9], z.tint);
+            if (clip !== z.clip) this.setClip(z, clip, !this.isLoop(clip) || (z.type === 'boss' && clip === 'attack'));
+            z.state = stateOfClip(clip);
+        }
+        for (let i = 0; i < this.pool.length; i++) if (this.pool[i].alive && !seen.has(i)) this.pool[i].alive = false;
+    }
+
+    /**
+     * Guest, every frame: glide each zombie to where the host last put it, play its animation,
+     * groan now and then (near `car`, RENDER space), and draw. Only `voices` is filled in.
+     */
+    mirror(dt: number, car: THREE.Vector3): ZombieReport {
+        const report = emptyReport();
+        const k = Math.min(1, dt * 10);
+        for (const z of this.pool) {
+            if (!z.alive) continue;
+            if (Math.hypot(z.tx - z.x, z.tz - z.z) > 8) { z.x = z.tx; z.y = z.ty; z.z = z.tz; z.yaw = z.tyaw; }
+            z.x += (z.tx - z.x) * k; z.y += (z.ty - z.y) * k; z.z += (z.tz - z.z) * k;
+            z.yaw += wrap(z.tyaw - z.yaw) * k;
+            const t = this.types[z.type];
+            z.fade = Math.min(1, z.fade + dt / (z.type === 'boss' ? BOSS_FADE_TIME : FADE_TIME));
+            const playback = z.clip === 'walk' ? Math.min(2.2, Math.max(0.4, z.speed / t.walkSpeed)) : z.clip !== 'run' ? 1 : z.type === 'boss' ? Math.max(0.3, z.speed / BOSS_RUN_PACE) : 1;
+            z.time += dt * playback;
+            z.fromTime += dt;
+            if (dt > 0) this.voice(z, dt, Math.hypot(z.x - car.x, z.z - car.z), report);
+        }
+        this.draw();
+        return report;
     }
 
     /** Per frame while playing. `dt` 0 freezes them (paused). */
@@ -236,10 +350,17 @@ export class ZombieManager {
         this.frame++;
         this.grabbers = 0;
         for (const z of this.pool) if (z.alive && z.state === 'attack') this.grabbers++;
+        this.cars.length = 0;
+        this.cars.push(carOf(ctx));
+        for (const o of ctx.others ?? []) {
+            this.cars.push(o);
+            report.others.push({ damage: 0, slowdown: 0, attackers: 0, contacts: [], shoves: [] });
+        }
         if (dt > 0) {
-            this.spawn(dt, ctx);
-            this.spawnInTunnels(dt, ctx);
-            this.spawnBosses(dt, ctx, report);
+            const spawnCar = this.cars[this.spawnTurn++ % this.cars.length];
+            this.spawn(dt, ctx, spawnCar);
+            this.spawnInTunnels(dt, ctx, spawnCar);
+            this.spawnBosses(dt, ctx, report, spawnCar);
             // Crawlers set off by an earlier blast.
             this.chained = this.chained.filter((c) => {
                 c.t -= dt;
@@ -247,12 +368,16 @@ export class ZombieManager {
                 if (c.z.alive && c.z.state !== 'dying') this.explode(c.z, ctx, report);
                 return false;
             });
-            const cosY = Math.cos(ctx.carYaw), sinY = Math.sin(ctx.carYaw);
             for (let i = 0; i < this.pool.length; i++) {
                 const z = this.pool[i];
                 if (!z.alive) continue;
-                const dx = z.x - ctx.car.x, dz = z.z - ctx.car.z;
-                const dist = Math.hypot(dx, dz);
+                // It goes for the nearest car (with one player, always the truck).
+                let ci = 0, dist = Infinity;
+                for (let k = 0; k < this.cars.length; k++) {
+                    const d = Math.hypot(z.x - this.cars[k].x, z.z - this.cars[k].z);
+                    if (d < dist) { dist = d; ci = k; }
+                }
+                const car = this.cars[ci];
                 if (dist > this.cfg.despawnDistance) {
                     z.alive = false;
                     if (z.type === 'boss' && z.state !== 'dying') this.bossQueue?.push({ delay: this.cfg.boss.returnDelay, hp: z.hp, isNew: false });
@@ -263,11 +388,18 @@ export class ZombieManager {
                 if (dist > 45 && z.type !== 'boss' && (i + this.frame) % 4 !== 0 && z.state !== 'dying') continue;
                 const step = z.pending;
                 z.pending = 0;
-                this.think(z, step, ctx, dist, report);
+                this.think(z, step, ctx, car, dist, report);
                 if (!z.alive) continue; // a crawler that just went off
                 this.voice(z, step, dist, report);
                 if (z.justLanded) { z.justLanded = false; report.landings.push({ x: z.x, z: z.z }); }
-                if (z.state !== 'dying') this.hitTest(z, step, ctx, cosY, sinY, report);
+                if (z.state === 'dying') continue;
+                this.hitTest(z, step, ctx, ci, report);
+                // Another car right here too (players driving together): it can hit this one as well.
+                for (let k = 0; k < this.cars.length && z.alive && (z.state as ZState) !== 'dying'; k++) {
+                    if (k === ci) continue;
+                    const o = this.cars[k];
+                    if ((z.x - o.x) ** 2 + (z.z - o.z) ** 2 < 144 && Math.abs(z.y - o.y) < 8) this.hitTest(z, step, ctx, k, report, true);
+                }
             }
             this.separate();
         }
@@ -404,11 +536,11 @@ export class ZombieManager {
     // --- spawning ------------------------------------------------------------------------
 
     /** Living zombies in the active spawn/despawn ring; distant night spawns count toward the cap. */
-    private nearCount(ctx: ZombieContext): number {
+    private nearCount(car: ZombieTarget): number {
         const r2 = this.cfg.despawnDistance ** 2;
         let n = 0;
         for (const z of this.pool) {
-            if (z.alive && z.state !== 'dying' && (z.x - ctx.car.x) ** 2 + (z.z - ctx.car.z) ** 2 < r2) n++;
+            if (z.alive && z.state !== 'dying' && (z.x - car.x) ** 2 + (z.z - car.z) ** 2 < r2) n++;
         }
         return n;
     }
@@ -428,7 +560,7 @@ export class ZombieManager {
         return null;
     }
 
-    private spawn(dt: number, ctx: ZombieContext): void {
+    private spawn(dt: number, ctx: ZombieContext, car: ZombieTarget = carOf(ctx)): void {
         if (!this.spawning) return;
         const c = this.cfg;
         // The horde grows the longer you survive — at night. By day it stays a few stragglers.
@@ -439,18 +571,18 @@ export class ZombieManager {
         this.spawnTimer -= dt;
         if (this.spawnTimer > 0) return;
         this.spawnTimer = c.spawnInterval / ((1 + ctx.night) * crowd); // twice as fast at night
-        if (this.nearCount(ctx) >= target) return;
+        if (this.nearCount(car) >= target) return;
         const z = this.pool.find((p) => !p.alive);
         const type = this.pickType(ctx.night);
         if (!z || !type) return;
-        const p = this.findSpot(ctx);
+        const p = this.findSpot(ctx, car);
         if (!p) return;
         const lurk = this.rng() < 0.35 ? 'idle' : 'wander';
         this.place(z, type, p.x, p.y, p.z, ctx.night > 0.5 ? 'chase' : type === 'crawler' ? 'wander' : lurk);
     }
 
     /** At nightfall decide whether bosses come tonight, how many and when; bring each one when it's due. Dawn calls off the rest. */
-    private spawnBosses(dt: number, ctx: ZombieContext, report: ZombieReport): void {
+    private spawnBosses(dt: number, ctx: ZombieContext, report: ZombieReport, car: ZombieTarget = carOf(ctx)): void {
         if (!this.spawning || !this.renderers.has('boss')) return;
         const b = this.cfg.boss;
         const between = ([lo, hi]: [number, number]) => lo + this.rng() * (hi - lo);
@@ -466,10 +598,10 @@ export class ZombieManager {
         const returning = this.bossQueue.some((q) => !q.isNew);
         const due = this.bossQueue.find((q) => q.delay <= 0 && q.isNew !== returning);
         if (!due) return;
-        const p = this.findSpot(ctx);
+        const p = this.findSpot(ctx, car);
         if (!p) { due.delay = 1; return; } // water or cliffs all round: try again in a second
-        // A full pool gives up whichever ordinary zombie is furthest away.
-        const far = (o: Zombie) => Math.hypot(o.x - ctx.car.x, o.z - ctx.car.z);
+        // A full pool gives up whichever ordinary zombie is furthest from everyone.
+        const far = (o: Zombie) => Math.min(...this.cars.map((c) => Math.hypot(o.x - c.x, o.z - c.z)));
         const z = this.pool.find((o) => !o.alive) ?? this.pool.filter((o) => o.type !== 'boss').reduce((a, o) => (far(o) > far(a) ? o : a));
         this.chained = this.chained.filter((c) => c.z !== z);
         this.bossQueue.splice(this.bossQueue.indexOf(due), 1);
@@ -479,17 +611,17 @@ export class ZombieManager {
     }
 
     /** A spot for a new zombie (RENDER space), out of sight behind the truck; null if none turned up. */
-    private findSpot(ctx: ZombieContext): { x: number; y: number; z: number } | null {
+    private findSpot(ctx: ZombieContext, car: ZombieTarget = carOf(ctx)): { x: number; y: number; z: number } | null {
         const c = this.cfg;
         // Spawn behind or to either side of the car, never in its forward hemisphere.
-        const travelSpeed = Math.hypot(ctx.carVX, ctx.carVZ);
-        const heading = travelSpeed > 3 ? Math.atan2(ctx.carVX, ctx.carVZ) : ctx.carYaw;
+        const travelSpeed = Math.hypot(car.vx, car.vz);
+        const heading = travelSpeed > 3 ? Math.atan2(car.vx, car.vz) : car.yaw;
         const spawnMin = 80 + (c.spawnMin - 80) * ctx.night;
         const spawnMax = 140 + (c.spawnMax - 140) * ctx.night;
         for (let attempt = 0; attempt < 8; attempt++) {
             const a = heading + Math.PI + (this.rng() - 0.5) * Math.PI;
             const r = spawnMin + this.rng() * (spawnMax - spawnMin);
-            let x = ctx.car.x + Math.sin(a) * r, zz = ctx.car.z + Math.cos(a) * r;
+            let x = car.x + Math.sin(a) * r, zz = car.z + Math.cos(a) * r;
             let wx = ctx.toWorldX(x), wz = ctx.toWorldZ(zz);
             // Put most new zombies on the road when one is nearby, so mountain cuts
             // and tunnel approaches can turn into real blockades.
@@ -502,7 +634,7 @@ export class ZombieManager {
                     wz = road.z;
                 }
             }
-            const dx = x - ctx.car.x, dz = zz - ctx.car.z;
+            const dx = x - car.x, dz = zz - car.z;
             const distance = Math.hypot(dx, dz);
             const forward = dx * Math.sin(heading) + dz * Math.cos(heading);
             if (forward > 0 || distance < spawnMin || distance > spawnMax) continue;
@@ -513,14 +645,15 @@ export class ZombieManager {
     }
 
     /** Tunnels near the truck fill with lurking zombies, day or night. */
-    private spawnInTunnels(dt: number, ctx: ZombieContext): void {
+    private spawnInTunnels(dt: number, ctx: ZombieContext, car: ZombieTarget = carOf(ctx)): void {
         if (!this.spawning || !this.tunnelsNear) return;
         this.tunnelTimer -= dt;
         if (this.tunnelTimer > 0) return;
         const c = this.cfg.tunnel;
         const crowd = ctx.crowd ?? 1;
         this.tunnelTimer = c.interval / crowd;
-        const cwx = ctx.toWorldX(ctx.car.x), cwz = ctx.toWorldZ(ctx.car.z);
+        const cwx = ctx.toWorldX(car.x), cwz = ctx.toWorldZ(car.z);
+        const viewYaw = car === this.cars[0] ? ctx.viewYaw : car.yaw; // a friend's camera: roughly where they drive
         const spots = this.tunnelsNear(cwx, cwz, c.maxDistance);
         if (!spots.length) return;
         const t = spots[Math.floor(this.rng() * spots.length)];
@@ -538,10 +671,10 @@ export class ZombieManager {
             const v = (this.rng() * 2 - 1) * (TunnelConfig.halfWidth - 2);
             const p = tunnelPoint(t, u, v), y = floorAt(t, u);
             const dx = p.x - cwx, dz = p.z - cwz, d = Math.hypot(dx, dz);
-            const ahead = dx * Math.sin(ctx.viewYaw) + dz * Math.cos(ctx.viewYaw) > 0;
+            const ahead = dx * Math.sin(viewYaw) + dz * Math.cos(viewYaw) > 0;
             if (d < (ahead ? c.minAhead : c.minBehind) || d > c.maxDistance) continue;
-            if (Math.abs(y - ctx.car.y) > 14) continue; // the truck is on the mountain above
-            this.place(z, type, ctx.car.x + dx, y, ctx.car.z + dz, this.rng() < 0.6 ? 'idle' : 'wander');
+            if (Math.abs(y - car.y) > 14) continue; // the truck is on the mountain above
+            this.place(z, type, car.x + dx, y, car.z + dz, this.rng() < 0.6 ? 'idle' : 'wander');
             return;
         }
     }
@@ -551,7 +684,7 @@ export class ZombieManager {
         const c = this.cfg;
         const crawler = type === 'crawler';
         Object.assign(z, blank(), {
-            alive: true, type, state, x, y, z: zz, yaw: this.rng() * Math.PI * 2,
+            alive: true, type, state, x, y, z: zz, gen: z.gen + 1, yaw: this.rng() * Math.PI * 2,
             speedMul: 0.8 + this.rng() * 0.4, scale: 0.92 + this.rng() * 0.16,
             wanderYaw: this.rng() * Math.PI * 2, thinkTimer: 1 + this.rng() * 4,
             voiceTimer: 2 + this.rng() * 10,
@@ -587,7 +720,7 @@ export class ZombieManager {
 
     // --- behaviour -----------------------------------------------------------------------
 
-    private think(z: Zombie, dt: number, ctx: ZombieContext, dist: number, report: ZombieReport): void {
+    private think(z: Zombie, dt: number, ctx: ZombieContext, car: ZombieTarget, dist: number, report: ZombieReport): void {
         const c = this.cfg, t = this.types[z.type];
         z.fade = Math.min(1, z.fade + dt / (z.type === 'boss' ? BOSS_FADE_TIME : FADE_TIME));
         const playback = z.clip === 'walk' ? Math.min(2.2, Math.max(0.4, z.speed / t.walkSpeed)) : z.clip !== 'run' ? 1 : z.type === 'boss' ? Math.max(0.3, z.speed / BOSS_RUN_PACE) : z.speedMul;
@@ -627,16 +760,16 @@ export class ZombieManager {
             // Cut corners: aim where the truck will be in a moment — but only when it's passing
             // by or driving away. If it's coming straight at them, leading would aim past
             // themselves and they'd run off ahead of it.
-            const closing = dist > 0 ? (ctx.carVX * (z.x - ctx.car.x) + ctx.carVZ * (z.z - ctx.car.z)) / dist : 0;
+            const closing = dist > 0 ? (car.vx * (z.x - car.x) + car.vz * (z.z - car.z)) / dist : 0;
             const lead = closing > 1 ? 0 : Math.min(1.2, dist / 12);
-            const tx = ctx.car.x + ctx.carVX * lead, tz = ctx.car.z + ctx.carVZ * lead;
+            const tx = car.x + car.vx * lead, tz = car.z + car.vz * lead;
             targetYaw = Math.atan2(tx - z.x, tz - z.z);
             targetSpeed = (t.chaseSpeedDay + (t.chaseSpeedNight - t.chaseSpeedDay) * night) * z.speedMul * (ctx.pace ?? 1);
             if (z.rest > 0) targetSpeed = 0;
             if (z.type === 'boss') this.setClip(z, z.rest > 0 ? 'idle' : 'run');
             else this.setClip(z, targetSpeed < 3.2 ? 'walk' : 'run'); // stumbling after you, or sprinting
         } else if (z.state === 'attack') {
-            targetYaw = Math.atan2(ctx.car.x - z.x, ctx.car.z - z.z);
+            targetYaw = Math.atan2(car.x - z.x, car.z - z.z);
             this.setClip(z, 'attack');
         } else {
             z.thinkTimer -= dt;
@@ -740,11 +873,17 @@ export class ZombieManager {
      * zombie thrown ahead of the truck (a crawler goes off under it). Slow contact → pushed
      * out; runners and walkers start clawing, a crawler lights its fuse.
      */
-    private hitTest(z: Zombie, dt: number, ctx: ZombieContext, cosY: number, sinY: number, report: ZombieReport): void {
+    /** `bystander`: not the car this zombie is after, just close by; it can be run down, but doesn't call off an attack. */
+    private hitTest(z: Zombie, dt: number, ctx: ZombieContext, ci: number, report: ZombieReport, bystander = false): void {
         const c = this.cfg, t = this.types[z.type], boss = z.type === 'boss';
-        const dx = z.x - ctx.car.x, dz = z.z - ctx.car.z;
+        const car = this.cars[ci];
+        // Where this car's damage goes, and who gets the kill: the report itself is the local truck's.
+        const sink: CarHits = ci === 0 ? report : report.others[ci - 1];
+        const by = ci === 0 ? undefined : ci - 1;
+        const cosY = Math.cos(car.yaw), sinY = Math.sin(car.yaw);
+        const dx = z.x - car.x, dz = z.z - car.z;
         // Out of reach, or with rock between them (one in a tunnel, the other on the mountain).
-        if (dx * dx + dz * dz > (boss ? 144 : 36) || Math.abs(z.y - ctx.car.y) > 8) { if (z.state === 'attack') z.state = 'chase'; return; }
+        if (dx * dx + dz * dz > (boss ? 144 : 36) || Math.abs(z.y - car.y) > 8) { if (z.state === 'attack' && !bystander) z.state = 'chase'; return; }
         const lz = dx * sinY + dz * cosY;   // along the truck
         const lx = dx * cosY - dz * sinY;   // across it
         const r = t.radius;
@@ -757,8 +896,8 @@ export class ZombieManager {
 
         if (t.explodes) {
             if (z.state === 'fuse') return;
-            const closing = (ctx.carVX * dx + ctx.carVZ * dz) / (Math.hypot(dx, dz) || 1);
-            if (gap <= 0 && closing > c.killSpeed) { this.explode(z, ctx, report); return; } // run over: boom, right under you
+            const closing = (car.vx * dx + car.vz * dz) / (Math.hypot(dx, dz) || 1);
+            if (gap <= 0 && closing > c.killSpeed) { this.explode(z, ctx, report, by); return; } // run over: boom, right under you
             if (gap < GameplayConfig.explosions.crawlerTrigger && z.state === 'chase') {
                 z.state = 'fuse';
                 z.fuse = GameplayConfig.explosions.crawlerFuse;
@@ -768,19 +907,19 @@ export class ZombieManager {
             return;
         }
 
-        const carSpeed = Math.hypot(ctx.carVX, ctx.carVZ);
+        const carSpeed = Math.hypot(car.vx, car.vz);
         if (gap <= 0) {
             // How fast the truck is moving INTO this zombie.
             const d = Math.hypot(dx, dz) || 1;
-            const closing = (ctx.carVX * dx + ctx.carVZ * dz) / d;
-            if (boss) this.ramBoss(z, ctx, dx / d, dz / d, closing, report);
+            const closing = (car.vx * dx + car.vz * dz) / d;
+            if (boss) this.ramBoss(z, ctx, dx / d, dz / d, closing, sink, report, by);
             else if (closing > c.killSpeed) {
                 // Thrown up into the air ahead of the truck, a bit sideways.
                 const side = (this.rng() - 0.5) * 4, fwd = c.throwForward;
-                this.kill(z, ctx, ctx.carVX * fwd + Math.cos(ctx.carYaw) * side, ctx.carVZ * fwd - Math.sin(ctx.carYaw) * side,
-                    c.throwUp + closing * c.throwUpPerSpeed, report);
-                report.damage += c.killDamage * VehicleConfig.durability.ramDamageTaken;
-                report.slowdown += c.killSlowdown;
+                this.kill(z, ctx, car.vx * fwd + Math.cos(car.yaw) * side, car.vz * fwd - Math.sin(car.yaw) * side,
+                    c.throwUp + closing * c.throwUpPerSpeed, report, by);
+                sink.damage += c.killDamage * VehicleConfig.durability.ramDamageTaken;
+                sink.slowdown += c.killSlowdown;
                 return;
             }
             // Push it out through the nearest side of the box.
@@ -791,9 +930,10 @@ export class ZombieManager {
                 z.x += cosY * px * s; z.z -= sinY * px * s;
             } else if (pf < pb) { z.x += sinY * pf; z.z += cosY * pf; }
             else { z.x -= sinY * pb; z.z -= cosY * pb; }
-            if (z.state !== 'attack') report.contacts.push({ x: z.x, z: z.z, grab: false, phase: 0, bulk: boss ? c.boss.bulk : 1 });
+            if (z.state !== 'attack') sink.contacts.push({ x: z.x, z: z.z, grab: false, phase: 0, bulk: boss ? c.boss.bulk : 1 });
         }
-        if (boss) { this.bossAttack(z, dt, ctx, gap, report); return; }
+        if (bystander) return; // it's clawing (or smashing) at the car it's after, not this one
+        if (boss) { this.bossAttack(z, dt, car, gap, sink, report); return; }
         // Close to a slow truck: attack it.
         if (t.grabs && z.state === 'chase' && gap < c.attackRange && carSpeed < c.attackMaxCarSpeed && this.grabbers < c.maxGrabbers) {
             z.state = 'attack';
@@ -802,26 +942,26 @@ export class ZombieManager {
         if (z.state === 'attack') {
             if (gap > c.attackRange + 0.6 || carSpeed > c.shakeOffSpeed) z.state = 'chase';
             else {
-                report.damage += c.attackDamagePerSecond * t.clawMultiplier * dt;
-                report.attackers++;
-                report.contacts.push({ x: z.x, z: z.z, grab: true, phase: z.speedMul * 7 });
+                sink.damage += c.attackDamagePerSecond * t.clawMultiplier * dt;
+                sink.attackers++;
+                sink.contacts.push({ x: z.x, z: z.z, grab: true, phase: z.speedMul * 7 });
             }
         }
     }
 
     /** The truck touched a boss, moving at it at `closing` m/s along (nx, nz): a hard hit bounces off it. */
-    private ramBoss(z: Zombie, ctx: ZombieContext, nx: number, nz: number, closing: number, report: ZombieReport): void {
+    private ramBoss(z: Zombie, ctx: ZombieContext, nx: number, nz: number, closing: number, sink: CarHits, report: ZombieReport, by?: number): void {
         const b = this.cfg.boss;
         if (closing <= this.cfg.killSpeed || z.ramCooldown > 0) return;
         z.ramCooldown = b.ramCooldown;
-        report.damage += b.ramHurtPerSpeed * closing * VehicleConfig.durability.ramDamageTaken;
-        report.shoves.push({ vx: -nx * closing * 1.2, vy: 1, vz: -nz * closing * 1.2, slam: false });
+        sink.damage += b.ramHurtPerSpeed * closing * VehicleConfig.durability.ramDamageTaken;
+        sink.shoves.push({ vx: -nx * closing * 1.2, vy: 1, vz: -nz * closing * 1.2, slam: false });
         report.wounds.push({ x: z.x, y: z.y + 1.5, z: z.z, dx: nx, dz: nz });
-        this.hurtBoss(z, closing * b.ramDamagePerSpeed, ctx, nx * 5, nz * 5, report);
+        this.hurtBoss(z, closing * b.ramDamagePerSpeed, ctx, nx * 5, nz * 5, report, by);
     }
 
     /** A boss next to the truck (`gap` m from it): wind up, smash, repeat. Drive off during the wind-up and it misses. */
-    private bossAttack(z: Zombie, dt: number, ctx: ZombieContext, gap: number, report: ZombieReport): void {
+    private bossAttack(z: Zombie, dt: number, car: ZombieTarget, gap: number, sink: CarHits, report: ZombieReport): void {
         const b = this.cfg.boss;
         if (z.state === 'dying') return; // the ram just killed it
         if (z.state !== 'attack') {
@@ -837,10 +977,10 @@ export class ZombieManager {
         if (before < b.slamAt && z.swing >= b.slamAt) {
             report.slams.push({ x: z.x + Math.sin(z.yaw) * 1.3, y: z.y, z: z.z + Math.cos(z.yaw) * 1.3 });
             if (gap <= b.slamReach) {
-                const dx = ctx.car.x - z.x, dz = ctx.car.z - z.z, d = Math.hypot(dx, dz) || 1;
+                const dx = car.x - z.x, dz = car.z - z.z, d = Math.hypot(dx, dz) || 1;
                 z.rest = b.restAfterHit;
-                report.damage += b.slamDamage;
-                report.shoves.push({ vx: (dx / d) * b.slamPush, vy: b.slamLift, vz: (dz / d) * b.slamPush, slam: true });
+                sink.damage += b.slamDamage;
+                sink.shoves.push({ vx: (dx / d) * b.slamPush, vy: b.slamLift, vz: (dz / d) * b.slamPush, slam: true });
             }
         }
         if (z.swing >= b.swingSeconds) {
@@ -851,30 +991,30 @@ export class ZombieManager {
     }
 
     /** Take `amount` bullets' worth off a boss; at zero it topples over, pushed along (vx, vz). */
-    private hurtBoss(z: Zombie, amount: number, ctx: ZombieContext, vx: number, vz: number, report: ZombieReport): void {
+    private hurtBoss(z: Zombie, amount: number, ctx: ZombieContext, vx: number, vz: number, report: ZombieReport, by?: number): void {
         z.hp -= amount;
         if (z.hp > 0) { if (z.state === 'wander' || z.state === 'idle') this.startChase(z, ctx); return; }
         const d = Math.hypot(vx, vz) || 1;
-        this.kill(z, ctx, vx / d, vz / d, 0, report); // far too heavy to be thrown
+        this.kill(z, ctx, vx / d, vz / d, 0, report, by); // far too heavy to be thrown
     }
 
     /** A runner or walker dies: thrown with velocity (vx, vy, vz), falls, lies there, sinks away. */
-    private kill(z: Zombie, ctx: ZombieContext, vx: number, vz: number, vy: number, report: ZombieReport): void {
+    private kill(z: Zombie, ctx: ZombieContext, vx: number, vz: number, vy: number, report: ZombieReport, by?: number): void {
         z.state = 'dying';
         z.deadTime = 0;
         // Thrown the way it's facing → falls forward; thrown backwards → falls on its back.
         const forward = Math.sin(z.yaw) * vx + Math.cos(z.yaw) * vz > 0;
         this.setClip(z, forward ? 'fallForward' : 'fallBack', true);
         z.vx = vx; z.vz = vz; z.vy = vy;
-        report.kills.push({ x: ctx.toWorldX(z.x), y: z.y, z: ctx.toWorldZ(z.z), type: z.type });
+        report.kills.push({ x: ctx.toWorldX(z.x), y: z.y, z: ctx.toWorldZ(z.z), type: z.type, car: by });
         report.hits.push({ x: z.x, y: z.y, z: z.z, vx: vx * 1.5, vz: vz * 1.5 });
         report.voices.push({ x: z.x, y: z.y + 1.5, z: z.z, kind: 'scream', type: z.type });
     }
 
     /** A crawler goes off: it's gone, and the game turns this into a blast (damage, gore, kills). */
-    private explode(z: Zombie, ctx: ZombieContext, report: ZombieReport): void {
+    private explode(z: Zombie, ctx: ZombieContext, report: ZombieReport, by?: number): void {
         z.alive = false;
-        report.kills.push({ x: ctx.toWorldX(z.x), y: z.y, z: ctx.toWorldZ(z.z), type: z.type });
+        report.kills.push({ x: ctx.toWorldX(z.x), y: z.y, z: ctx.toWorldZ(z.z), type: z.type, car: by });
         report.explosions.push({ x: z.x, y: z.y + 0.4, z: z.z });
     }
 
@@ -992,7 +1132,7 @@ export class ZombieManager {
 }
 
 export function emptyReport(smears: ZombieReport['smears'] = []): ZombieReport {
-    return { kills: [], damage: 0, slowdown: 0, attackers: 0, hits: [], wounds: [], landings: [], smears, contacts: [], voices: [], explosions: [], shoves: [], slams: [], bosses: 0 };
+    return { kills: [], damage: 0, slowdown: 0, attackers: 0, hits: [], wounds: [], landings: [], smears, contacts: [], voices: [], explosions: [], shoves: [], slams: [], bosses: 0, others: [] };
 }
 
 function blank(): Zombie {
@@ -1001,7 +1141,33 @@ function blank(): Zombie {
         tint: new THREE.Color(1, 1, 1), clip: 'idle', time: 0, fromClip: 'idle', fromTime: 0, fade: 1,
         wanderYaw: 0, thinkTimer: 0, vx: 0, vy: 0, vz: 0, deadTime: 0, pending: 0,
         voiceTimer: 0, landed: false, justLanded: false, trail: 0, chaseTime: 0, calm: 0, fuse: 0, hp: 1, stagger: 0, swing: 0, ramCooldown: 0, rest: 0,
+        gen: 0, tx: 0, ty: 0, tz: 0, tyaw: 0,
     };
+}
+
+/** What a guest can tell from the clip the host plays. */
+function stateOfClip(clip: ClipName): ZState {
+    if (clip === 'fallBack' || clip === 'fallForward') return 'dying';
+    if (clip === 'run') return 'chase';
+    if (clip === 'attack') return 'attack';
+    return clip === 'idle' ? 'idle' : 'wander';
+}
+
+const round1 = (v: number) => Math.round(v * 10) / 10;
+
+/** A tint (each channel 0..2.55, the fuse flash goes above 1) in one number. */
+function packTint(c: THREE.Color): number {
+    const ch = (v: number) => Math.max(0, Math.min(255, Math.round(v * 100)));
+    return (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b);
+}
+
+function unpackTint(n: number, out: THREE.Color): void {
+    out.setRGB(((n >> 16) & 255) / 100, ((n >> 8) & 255) / 100, (n & 255) / 100);
+}
+
+/** The local truck as a zombie target. */
+function carOf(ctx: ZombieContext): ZombieTarget {
+    return { x: ctx.car.x, y: ctx.car.y, z: ctx.car.z, yaw: ctx.carYaw, vx: ctx.carVX, vz: ctx.carVZ };
 }
 
 /** Small seeded PRNG (spawns follow the seed, so a server could reproduce them). */
