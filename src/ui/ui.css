@@ -48,6 +48,7 @@ canvas { display: block; }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .btn.small { font-size: 13px; padding: 7px 12px; }
 .btn.wide { width: 100%; }
+.btn[hidden], .stack[hidden], .lobby-status[hidden] { display: none; }
 
 input[type='text'] {
     font: 15px var(--ui-mono); color: var(--ui-text); background: rgba(0, 0, 0, 0.35);
@@ -705,3 +706,53 @@ kbd {
     .guide-rule { font-size: 13px; gap: 8px; }
     .guide-keys { font-size: 12px; margin-top: 8px; }
 }
+
+/* ---------- multiplayer lobby ---------- */
+.layer.lobby { z-index: 30; }
+.lobby-panel { width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; }
+.lobby-panel > .stack > .label:first-child { margin-top: 0; }
+.lobby-status { margin-top: 10px; }
+.lobby-status.error { color: #ff9c91; }
+.lobby-back { margin-top: 12px; }
+.code-input { width: 7em; text-align: center; font-weight: 700; letter-spacing: 0.3em; text-transform: uppercase; }
+.room-code-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.room-code { font: 800 34px var(--ui-font); letter-spacing: 0.25em; color: var(--ui-accent-hi); user-select: all; }
+.lobby-players { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lobby-players li { display: grid; grid-template-columns: 12px 1fr auto auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); }
+.lobby-players .dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.4); }
+.lobby-players .pname { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lobby-players .pstate { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ui-dim); }
+.lobby-players li.ready .pstate { color: var(--ui-good); }
+.mode-row { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 6px; }
+.mode-row .btn.small { padding: 9px 4px; justify-content: center; }
+.mode-row .btn[aria-pressed='true'] { background: var(--ui-accent); border-color: var(--ui-accent-hi); color: #fff; opacity: 1; }
+.lobby-col > .btn.primary { margin-top: 10px; }
+.lobby-room { gap: 0; }
+@media (max-height: 500px) {
+    .lobby-panel { padding: 14px 18px; }
+    .lobby-panel h2 { margin-bottom: 8px; font-size: 20px; }
+    .lobby-panel .label { margin: 8px 0 4px; }
+    .room-code { font-size: 26px; }
+    .lobby-players li { padding: 5px 8px; }
+    .lobby-panel .btn.primary { padding: 10px 18px; font-size: 16px; }
+    .lobby-world { display: none; }
+}
+@media (max-height: 500px) and (min-width: 600px) {
+    .lobby-panel:has(.lobby-room:not([hidden])) { width: min(720px, calc(100vw - 24px)); }
+    .lobby-room:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+    .lobby-col > .label:first-child { margin-top: 0; }
+}
+
+/* ---------- multiplayer in game: name tags over friends' cars ---------- */
+.player-tags { position: fixed; inset: 0; pointer-events: none; z-index: 7; }
+.player-tag { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%); white-space: nowrap;
+    font: 700 13px var(--ui-font); color: #fff; text-shadow: 0 1px 3px #000; padding: 2px 8px; border-radius: 10px;
+    background: rgba(0, 0, 0, 0.45); border-bottom: 3px solid currentColor; will-change: transform; }
+.player-tag .pname { color: #fff; }
+.player-tag .pdist { margin-left: 6px; font-weight: 600; font-size: 11px; color: var(--ui-dim); }
+.player-tag[hidden] { display: none; }
+.touch .player-tag { font-size: 11px; padding: 1px 6px; }
+.hud .rival-marker.friend { color: var(--friend, #4fc3ff); }
+.net-status { position: fixed; left: 50%; bottom: 4px; transform: translateX(-50%); z-index: 25; font: 600 12px var(--ui-font);
+    color: #ffd27a; background: rgba(0, 0, 0, 0.55); padding: 3px 10px; border-radius: 8px; pointer-events: none; }
+.net-status[hidden] { display: none; }

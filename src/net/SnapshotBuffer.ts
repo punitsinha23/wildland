@@ -1,0 +1,78 @@
+import type { CarState } from '@/net/Protocol';
+
+/** How far behind the newest snapshot a friend's car is drawn (ms): smooth through jitter and a lost packet. */
+export const INTERP_DELAY_MS = 110;
+/** Past the newest snapshot, keep going on its velocity this long (ms), then stop and wait. */
+export const MAX_EXTRAPOLATE_MS = 250;
+
+interface Snap { t: number; s: CarState }
+
+/**
+ * A friend's car states over time, and where to draw it now. Their clock and ours differ, so the
+ * offset between them is learned from arrival times: the quickest packet seen sets it, and it
+ * creeps up slowly if the network gets slower. No clock sync needed.
+ */
+export class SnapshotBuffer {
+    private snaps: Snap[] = [];
+    /** Our clock minus theirs (ms), plus the one-way delay of the quickest packet; null until the first. */
+    private offset: number | null = null;
+    /** Their clock time last drawn, so the car never goes backwards when timing wobbles. */
+    private lastT = -Infinity;
+
+    get latest(): CarState | null { return this.snaps.length ? this.snaps[this.snaps.length - 1].s : null; }
+    get empty(): boolean { return this.snaps.length === 0; }
+
+    /** A snapshot sent at `ts` (their clock) arrived at `now` (ours). Old or repeated ones are ignored. */
+    push(ts: number, s: CarState, now: number): void {
+        const sample = now - ts;
+        if (this.offset === null || sample < this.offset) this.offset = sample;
+        else this.offset += (sample - this.offset) * 0.01;
+        const last = this.snaps[this.snaps.length - 1];
+        if (last && ts <= last.t) return;
+        this.snaps.push({ t: ts, s });
+        if (this.snaps.length > 40) this.snaps.shift();
+    }
+
+    /** Where the car is at `now` (our clock), into `out`; false if there's nothing yet. */
+    sample(now: number, out: CarState): boolean {
+        if (!this.snaps.length || this.offset === null) return false;
+        const t = Math.max(this.lastT, now - this.offset - INTERP_DELAY_MS);
+        this.lastT = t;
+        const snaps = this.snaps;
+        // Drop snapshots we're fully past (keep one before t to interpolate from).
+        while (snaps.length > 2 && snaps[1].t <= t) snaps.shift();
+        const a = snaps[0];
+        if (t <= a.t) { Object.assign(out, a.s); return true; }
+        const b = snaps[1];
+        if (b && t <= b.t) {
+            lerpCar(a.s, b.s, (t - a.t) / (b.t - a.t), out);
+            return true;
+        }
+        // Past the newest: carry on along its velocity for a moment (a late packet).
+        const last = snaps[snaps.length - 1];
+        const ahead = Math.min(t - last.t, MAX_EXTRAPOLATE_MS) / 1000;
+        Object.assign(out, last.s);
+        out.x += last.s.vx * ahead;
+        out.y += last.s.vy * ahead;
+        out.z += last.s.vz * ahead;
+        return true;
+    }
+}
+
+/** a → b by k (0..1); rotation by normalised quaternion lerp (short way round). */
+export function lerpCar(a: CarState, b: CarState, k: number, out: CarState): void {
+    const l = (p: number, q: number) => p + (q - p) * k;
+    out.x = l(a.x, b.x); out.y = l(a.y, b.y); out.z = l(a.z, b.z);
+    out.vx = l(a.vx, b.vx); out.vy = l(a.vy, b.vy); out.vz = l(a.vz, b.vz);
+    out.steer = l(a.steer, b.steer); out.speed = l(a.speed, b.speed); out.health = b.health;
+    const dot = a.qx * b.qx + a.qy * b.qy + a.qz * b.qz + a.qw * b.qw;
+    const sgn = dot < 0 ? -1 : 1;
+    let qx = l(a.qx, sgn * b.qx), qy = l(a.qy, sgn * b.qy), qz = l(a.qz, sgn * b.qz), qw = l(a.qw, sgn * b.qw);
+    const n = Math.hypot(qx, qy, qz, qw) || 1;
+    qx /= n; qy /= n; qz /= n; qw /= n;
+    out.qx = qx; out.qy = qy; out.qz = qz; out.qw = qw;
+}
+
+export function emptyCar(): CarState {
+    return { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, vx: 0, vy: 0, vz: 0, steer: 0, speed: 0, health: 1 };
+}

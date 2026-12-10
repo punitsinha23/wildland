@@ -22,6 +22,7 @@ export class PauseMenu extends Layer {
     private status = h('p', { class: 'save-status' });
     private saveBtn: HTMLButtonElement;
     private saveTimer = 0;
+    private quitLabel = h('span', {}, 'Quit to menu');
 
     constructor(a: PauseActions) {
         super('pause dim');
@@ -34,7 +35,7 @@ export class PauseMenu extends Layer {
                     this.saveBtn,
                     h('button', { class: 'btn wide', onclick: a.settings }, 'Settings'),
                     confirmButton('btn wide', ['Restart run'], 'Tap again: lose this run', () => a.hasSave() || a.hasUnsaved(), a.restart),
-                    confirmButton('btn wide', ['Quit to menu'], 'Tap again: lose unsaved coins', a.hasUnsaved, a.quit),
+                    confirmButton('btn wide', [this.quitLabel], 'Tap again: lose unsaved coins', a.hasUnsaved, a.quit),
                 ),
                 this.status,
             ),
@@ -42,9 +43,14 @@ export class PauseMenu extends Layer {
         ));
     }
 
-    /** `saveBlocked`: zombies are chasing, so no saving this time. */
-    open(bindings: Bindings, saveStatus: string, saveBlocked: boolean): void {
+    /**
+     * `saveBlocked`: zombies are chasing, so no saving this time. `multiplayer`: no saving at all
+     * (coins are banked when you leave), and the world doesn't stop for the others.
+     */
+    open(bindings: Bindings, saveStatus: string, saveBlocked: boolean, multiplayer = false): void {
         this.side.replaceChildren(controlsCard(bindings));
+        this.saveBtn.hidden = multiplayer;
+        this.quitLabel.textContent = multiplayer ? 'Leave the match' : 'Quit to menu';
         this.saveBtn.disabled = saveBlocked;
         this.setSaveStatus(saveStatus, saveBlocked);
         this.show();

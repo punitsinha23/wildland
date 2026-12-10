@@ -98,7 +98,47 @@ export class Vehicle {
     render(alpha: number): void {
         this.root.position.lerpVectors(this.prevPos, this.currPos, alpha);
         this.root.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
+        this.drawWheels();
+    }
 
+    /**
+     * Make this a car driven from outside (a friend's, over the network): its body no longer
+     * falls or drives, it goes where `moveTo` puts it, and the local car still bumps into it.
+     */
+    makeKinematic(): void {
+        this.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+    }
+
+    /**
+     * Kinematic cars only: put the car at `pos`/`quat` (render coordinates) this frame, front
+     * wheels at `steer`, all wheels rolling at `speed` (m/s). `teleport` jumps there at once
+     * (spawns, origin shifts) instead of sweeping the body through everything in between.
+     */
+    moveTo(pos: THREE.Vector3, quat: THREE.Quaternion, steer: number, speed: number, dt: number, teleport = false): void {
+        if (teleport) {
+            this.body.setTranslation(pos, true);
+            this.body.setRotation(quat, true);
+        } else {
+            this.body.setNextKinematicTranslation(pos);
+            this.body.setNextKinematicRotation(quat);
+        }
+        this.prevPos.copy(pos);
+        this.currPos.copy(pos);
+        this.prevQuat.copy(quat);
+        this.currQuat.copy(quat);
+        this.root.position.copy(pos);
+        this.root.quaternion.copy(quat);
+        const rest = this.config.suspension.restLength * 0.75;
+        for (const w of this.physics.wheels) {
+            w.steerAngle = w.isFront ? steer : 0;
+            w.spinAngle += (speed / w.radius) * dt;
+            w.suspensionLength = rest;
+        }
+        this.drawWheels();
+    }
+
+    /** Wheels follow the physics wheels: suspension travel, steering and rolling. */
+    private drawWheels(): void {
         this.physics.wheels.forEach((w, i) => {
             const pivot = this.wheelPivots[i];
             pivot.position.copy(w.mountLocal);

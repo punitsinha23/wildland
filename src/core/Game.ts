@@ -54,6 +54,9 @@ import { Houses, type Obstacle } from '@/world/Houses';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyFlip, applyHordeForces, applyShove, type Flip, type HordeContact } from '@/gameplay/zombies/HordePhysics';
+import { NetPlay } from '@/net/NetPlay';
+import type { NetSession } from '@/net/NetSession';
+import type { MatchInfo } from '@/net/Protocol';
 
 /**
  * What the simulation is doing:
@@ -70,6 +73,8 @@ const HIT_TRIGGER = 2.5;
 /** How far the tyres keep printing blood after a kill. */
 const BLOODY_TIRE_METRES = 30;
 const _screen = new THREE.Vector3();
+/** Multiplayer: start spots by seat, metres to the side of the spawn point (cars side by side). */
+const SEAT_OFFSETS = [0, 6, -6, 12];
 
 export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'gameOver';
 
@@ -224,6 +229,10 @@ export class Game {
     readonly seed: string;
     /** The vehicle currently built (save files and the garage both need it). */
     private _vehicleId: VehicleId;
+    /** Multiplayer (null = single-player): friends' cars, clock and weather from the host. */
+    private net: NetPlay | null = null;
+    /** Multiplayer seat: where on the start line this player spawns. */
+    private spawnSeat = 0;
 
     constructor(o: GameOptions) {
         this.settings = o.settings;
@@ -336,6 +345,34 @@ export class Game {
 
     /** Which vehicle is in the world right now. */
     get vehicleId(): VehicleId { return this._vehicleId; }
+
+    /** In a multiplayer match. */
+    get multiplayer(): boolean { return this.net !== null; }
+
+    /**
+     * Join a multiplayer match in this world (its seed must be this world's): friends' cars
+     * appear, the host's clock and weather take over, and rivals are off. Call before `restart`
+     * so the car starts at its seat on the start line.
+     */
+    startNet(session: NetSession, match: MatchInfo): void {
+        this.stopNet();
+        this.spawnSeat = session.me?.seat ?? 0;
+        this.rivals.clear();
+        this.testRivals = 0;
+        this.net = new NetPlay(session, match, {
+            scene: this.scene, physics: this.physics, origin: this.world.origin, camera: this.camera,
+            surfaceAt: (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y),
+            vehicle: () => this.vehicle, health: () => this.stats.health,
+            dayNight: this.dayNight, weather: this.weather,
+        });
+    }
+
+    /** Back to single-player (left the match). */
+    stopNet(): void {
+        this.net?.dispose();
+        this.net = null;
+        this.spawnSeat = 0;
+    }
 
     setState(s: RunState): void {
         if (s === this._state) return;
@@ -565,7 +602,7 @@ export class Game {
         this.pickups.reset();
         this.zombies?.clear();
         this.rivals.clear();
-        this.testRivals = RivalConfig.spawn.testAtStart;
+        this.testRivals = this.net ? 0 : RivalConfig.spawn.testAtStart;
         this.blood.clear();
         this.explosions.clear();
         this.weapons.reset();
@@ -582,7 +619,7 @@ export class Game {
         this.dayNight.time = this.settings.timeOfDay;
         this.controller.state.throttle = this.controller.state.brake = this.controller.state.steer = 0;
         this.dropRng = alea(saved ? `${this.seed}:drops:${saved.stats.kills}` : `${this.seed}:drops`);
-        let wx = this.spawnWX, wz = this.spawnWZ, yaw = 0;
+        let wx = this.spawnWX + (SEAT_OFFSETS[this.spawnSeat] ?? 0), wz = this.spawnWZ, yaw = 0;
         if (saved) {
             Object.assign(this.stats, structuredClone(saved.stats), { inventory: Object.assign(inv, saved.stats.inventory) });
             this.weapons.restore({ ...saved.weapons, activeWeaponId: saved.activeWeaponId });
@@ -1395,6 +1432,7 @@ export class Game {
         }
 
         this.vehicle.render(this.time.alpha);
+        this.net?.update(this.time.frameDt, playing, this._state !== 'menu' && this._state !== 'loading' && !this.hud.el.hidden);
         this.dashboard.visible = this._state !== 'menu' && this.followCam.mode === 'cockpit' && VehicleConfig.layout.dashboard;
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
@@ -1404,7 +1442,7 @@ export class Game {
             this.houses.update(carWX, carWZ);
             if (this.zombies) this.zombies.obstacles = this.houses.obstacles;
         }
-        if (playing) this.updateRivals(simDt);
+        if (playing && !this.net) this.updateRivals(simDt); // multiplayer: your friends are the rivals
         if (playing) this.survival(simDt, carWX, carWZ);
         else this.pickups.update(dt, this.vehicle.root.position, false);
         if (!playing && this.zombies) this.updateZombies(0); // paused / game over: frozen in place
@@ -1523,7 +1561,7 @@ export class Game {
                     bearing: compassBearing(this.guide.x - carWX, this.guide.z - carWZ),
                     distance: Math.hypot(this.guide.x - carWX, this.guide.z - carWZ),
                 },
-                rivals: this.rivals.rivals.filter((o) => o.state !== 'wreck').map((o) => ({
+                rivals: this.net ? this.net.markers(carWX, carWZ, compassBearing) : this.rivals.rivals.filter((o) => o.state !== 'wreck').map((o) => ({
                     id: o.id, hostile: o.engaged,
                     bearing: compassBearing(o.x - carWX, o.z - carWZ), distance: Math.hypot(o.x - carWX, o.z - carWZ),
                 })).filter((o) => o.distance < RivalConfig.senses.compassRange),

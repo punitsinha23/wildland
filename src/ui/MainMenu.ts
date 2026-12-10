@@ -30,7 +30,7 @@ export class MainMenu extends Layer {
     private onPlay: (seed: string) => void;
 
     constructor(initialSeed: string, onPlay: (seed: string) => void, onContinue: () => void, onGarage: () => void,
-        onSettings: () => void, onBest: () => void, onGuide: () => void) {
+        onSettings: () => void, onBest: () => void, onGuide: () => void, onFriends: () => void) {
         super('main-menu');
         this.onPlay = onPlay;
         this.seed = h('input', { type: 'text', value: initialSeed, maxlength: 32, spellcheck: false, 'aria-label': 'World seed' });
@@ -60,6 +60,7 @@ export class MainMenu extends Layer {
                     h('div', { class: 'seed-row' }, this.seed, dice),
                     h('div', { class: 'hint' }, 'Same seed, same world. Share it with friends.'),
                     h('div', { class: 'menu-gap' }),
+                    h('button', { class: 'btn wide', onclick: onFriends }, icon('car'), 'Play with friends'),
                     h('button', { class: 'btn wide garage-btn', onclick: onGarage }, icon('garage'), 'Garage',
                         this.equippedName,
                         h('span', { class: 'bank-chip', title: 'Coins in the bank' }, icon('coin'), this.bankAmount)),
@@ -72,6 +73,12 @@ export class MainMenu extends Layer {
                 ),
             ),
         ), this.side, fullscreenButton('menu-fullscreen') ?? '');
+    }
+
+    /** The seed in the box (the host's world for a multiplayer match); a random one if it's empty. */
+    get seedValue(): string {
+        if (!this.seed.value.trim()) this.seed.value = randomSeed();
+        return this.seed.value.trim();
     }
 
     /** Show with an up-to-date controls card. */

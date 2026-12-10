@@ -1,0 +1,135 @@
+/**
+ * Every message between the browser and the relay server (server/relay.ts), in one place.
+ * The relay imports this file too, so it must stay free of imports and browser/Three.js code.
+ *
+ * All positions are WORLD coordinates (`origin.toWorldX/Z`): each client has its own floating
+ * origin, so render coordinates mean nothing to anyone else.
+ */
+
+/** Bumped when messages change shape: an old page and a new relay refuse each other. */
+export const PROTOCOL_VERSION = 1;
+export const MAX_PLAYERS = 4;
+/** Room codes: 4 letters, no look-alikes (I/O/0/1). */
+export const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const CODE_LENGTH = 4;
+export const NAME_MAX = 16;
+/** Largest message the relay accepts (bytes); zombie snapshots later stay well under it. */
+export const MAX_MESSAGE_BYTES = 32 * 1024;
+/** How long a dropped player (page reload, flaky phone network) keeps their seat. */
+export const REJOIN_GRACE_SECONDS = 45;
+/** Player colours by seat (CSS hex). */
+export const PLAYER_COLORS = ['#ffb43c', '#4fc3ff', '#7be36a', '#ff6fb1'] as const;
+
+export type GameMode = 'coop' | 'pvp' | 'lastStanding';
+export const GAME_MODES: readonly GameMode[] = ['coop', 'pvp', 'lastStanding'];
+export const MODE_INFO: Record<GameMode, { name: string; hint: string }> = {
+    coop: { name: 'Co-op', hint: 'Survive the zombies together.' },
+    pvp: { name: 'PvP', hint: 'Fight each other. The zombies are still about.' },
+    lastStanding: { name: 'Last one standing', hint: 'No friendly fire: who survives longest?' },
+};
+
+export interface PlayerInfo {
+    id: number;
+    name: string;
+    /** Seat 0..3: colour and spawn spot. */
+    seat: number;
+    /** Equipped vehicle id (see config/VehicleIds.ts). */
+    vehicle: string;
+    ready: boolean;
+    /** False while they reconnect (seat kept for REJOIN_GRACE_SECONDS). */
+    connected: boolean;
+}
+
+export interface MatchInfo {
+    seed: string;
+    difficulty: string;
+    mode: GameMode;
+}
+
+export interface RoomInfo {
+    code: string;
+    hostId: number;
+    mode: GameMode;
+    players: PlayerInfo[];
+    /** Set once the host pressed Start; late joiners go straight in. */
+    match: MatchInfo | null;
+}
+
+/** Browser → relay. */
+export type ClientMsg =
+    | { t: 'create'; v: number; name: string; vehicle: string }
+    | { t: 'join'; v: number; code: string; name: string; vehicle: string }
+    | { t: 'rejoin'; v: number; code: string; token: string }
+    | { t: 'ready'; ready: boolean }
+    | { t: 'mode'; mode: GameMode }
+    | { t: 'start'; seed: string; difficulty: string }
+    | { t: 'leave' }
+    /** Passed on to everyone else in the room, or only to `to`. */
+    | { t: 'game'; to?: number; m: GameMsg };
+
+/** Relay → browser. */
+export type ServerMsg =
+    | { t: 'joined'; id: number; token: string; room: RoomInfo }
+    | { t: 'room'; room: RoomInfo }
+    | { t: 'start'; match: MatchInfo }
+    | { t: 'error'; reason: string }
+    /** The room is gone (host left, or it timed out). */
+    | { t: 'closed'; reason: string }
+    | { t: 'game'; from: number; m: GameMsg };
+
+/** Player ↔ player, through the relay. */
+export type GameMsg =
+    /** Own car, ~20×/s. `ts` is the sender's clock (ms); `s` is a packed CarState. */
+    | { k: 'car'; ts: number; s: number[] }
+    /** Host → guests, 1×/s: time of day (hours), game minutes per second, rain 0..1. */
+    | { k: 'env'; hour: number; timeScale: number; rain: number };
+
+/** A car as it goes over the wire. */
+export interface CarState {
+    x: number; y: number; z: number;
+    qx: number; qy: number; qz: number; qw: number;
+    vx: number; vy: number; vz: number;
+    /** Front wheel angle (rad) and forward speed (m/s), for the wheels. */
+    steer: number;
+    speed: number;
+    /** 0..1 */
+    health: number;
+}
+
+const round = (v: number, places: number) => { const k = 10 ** places; return Math.round(v * k) / k; };
+
+/** CarState → a short number array (about half the JSON of an object). */
+export function packCar(c: CarState): number[] {
+    return [
+        round(c.x, 2), round(c.y, 2), round(c.z, 2),
+        round(c.qx, 4), round(c.qy, 4), round(c.qz, 4), round(c.qw, 4),
+        round(c.vx, 2), round(c.vy, 2), round(c.vz, 2),
+        round(c.steer, 3), round(c.speed, 2), round(c.health, 3),
+    ];
+}
+
+/** The reverse of packCar; null if the array isn't a car (old or garbled message). */
+export function unpackCar(s: unknown): CarState | null {
+    if (!Array.isArray(s) || s.length < 13 || !s.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+    const [x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health] = s as number[];
+    return { x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health };
+}
+
+/** Trimmed, single-spaced, printable, at most NAME_MAX characters; '' if nothing is left. */
+export function cleanName(name: unknown): string {
+    if (typeof name !== 'string') return '';
+    return name.replace(/\s+/g, ' ').replace(/[\p{C}<>]/gu, '').trim().slice(0, NAME_MAX);
+}
+
+/** Upper-cased code if it looks like a room code, else null. */
+export function cleanCode(code: unknown): string | null {
+    if (typeof code !== 'string') return null;
+    const c = code.trim().toUpperCase();
+    if (c.length !== CODE_LENGTH) return null;
+    for (const ch of c) if (!CODE_LETTERS.includes(ch)) return null;
+    return c;
+}
+
+export function isGameMode(m: unknown): m is GameMode {
+    return typeof m === 'string' && (GAME_MODES as readonly string[]).includes(m);
+}

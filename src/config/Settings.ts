@@ -58,6 +58,8 @@ export interface PlayerSettings extends QualitySettings {
     seenTips: string[];
     /** World seed: same seed → same world. */
     seed: string;
+    /** Name shown to friends in multiplayer ('' = "Player N"). */
+    playerName: string;
     /** Difficulty of the next new run (a saved run keeps its own). */
     difficulty: DifficultyLevel;
     cameraMode: CameraMode;
@@ -87,7 +89,7 @@ const KEY = 'settings.v1';
 
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
-        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, brightness: 1, glare: 1, weather: true, tips: true, seenTips: [],
+        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, brightness: 1, glare: 1, weather: true, tips: true, seenTips: [], playerName: '',
         seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,

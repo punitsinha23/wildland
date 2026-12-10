@@ -1,0 +1,19 @@
+# Render Blueprint for the multiplayer relay (server/relay.ts). The game itself stays on Vercel.
+# Render dashboard → New → Blueprint → pick this repo. See MultiplayerPlan.md.
+services:
+  - type: web
+    name: wildlands-relay
+    runtime: node
+    plan: free
+    # Only `ws` is needed at runtime; skip the dev tools.
+    buildCommand: npm ci --omit=dev
+    # Node 24 runs the TypeScript directly (type stripping), no build step.
+    startCommand: node server/relay.ts
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # Your game's address, e.g. https://wildlands.vercel.app (comma separated for several).
+      # Leave empty to allow any site.
+      - key: ALLOWED_ORIGINS
+        sync: false

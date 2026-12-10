@@ -30,7 +30,7 @@ export interface HudState {
     /** Compass bearing of the view in degrees: 0 = north (−Z), 90 = east (+X). */
     bearing: number;
     /** Rival survivors to show on the compass; `hostile` = after you right now. */
-    rivals: { id: number; bearing: number; distance: number; hostile: boolean }[];
+    rivals: { id: number; bearing: number; distance: number; hostile: boolean; friend?: string }[];
     /** Something to steer towards (nearest fuel when low), shown on the compass; null hides it. */
     target: { bearing: number; distance: number; icon: IconName } | null;
     /** Weapons: shown once you have them. `ammo` null = no gun yet. */
@@ -309,6 +309,9 @@ export class HUD {
             const off = ((r.bearing - bearing + 540) % 360) - 180; // −180..180
             m.el.style.transform = `translateX(${Math.max(-limit, Math.min(limit, off * PX_PER_DEG))}px)`;
             m.el.classList.toggle('hostile', r.hostile);
+            // A friend in multiplayer: their colour.
+            m.el.classList.toggle('friend', !!r.friend);
+            if (r.friend) m.el.style.setProperty('--friend', r.friend);
             const text = `${Math.round(r.distance / 5) * 5} m`;
             if (m.label.textContent !== text) m.label.textContent = text;
         }
