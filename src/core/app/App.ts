@@ -27,6 +27,11 @@ import { GameOverScreen } from '@/ui/GameOver';
 import { BestScreen } from '@/ui/BestScreen';
 import { GuideScreen } from '@/ui/GuideScreen';
 import { keyLabel } from '@/input/InputManager';
+import { Lobby } from '@/ui/Lobby';
+import { h } from '@/ui/dom';
+import { inviteCode, NetSession } from '@/net/NetSession';
+import type { MatchInfo } from '@/net/Protocol';
+import { toDifficultyLevel } from '@/gameplay/Difficulty';
 
 
 export interface Assets {
@@ -63,8 +68,16 @@ export class App {
     private audio?: AudioManager;
     private assets: Promise<Assets>;
     private game?: Game;
-    /** Play / Continue was clicked before the world existed: start as soon as it does. */
-    private pending: 'play' | 'continue' | null = null;
+    /** Play / Continue / a multiplayer match was started before the world existed: go in as soon as it does. */
+    private pending: 'play' | 'continue' | 'match' | null = null;
+    /**
+     * Multiplayer room this tab is in (null = none yet). Restored after the reload that Start
+     * does, so the match carries on in the new world.
+     */
+    private session: NetSession | null = NetSession.restore();
+    private lobby: Lobby;
+    /** "Reconnecting…" while a match has lost its connection. */
+    private netStatus = h('div', { class: 'net-status', role: 'status' });
 
     private mainMenu: MainMenu;
     private loading = new LoadingScreen();
@@ -104,7 +117,19 @@ export class App {
             equipWeapon: (id) => this.equipWeapon(id),
         });
         this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.continueRun(), () => this.openGarage(),
-            () => this.openSettings(), () => this.bestScreen.open(this.progress, () => {}), () => this.guide.open(this.input.bindings, false, () => {}));
+            () => this.openSettings(), () => this.bestScreen.open(this.progress, () => {}), () => this.guide.open(this.input.bindings, false, () => {}),
+            () => this.openLobby());
+        this.lobby = new Lobby({
+            session: () => this.netSession(),
+            name: () => this.settings.playerName,
+            setName: (name) => { this.settings.playerName = name; saveSettings(this.settings); },
+            vehicle: () => this.progress.equipped,
+            seed: () => this.mainMenu.seedValue,
+            difficulty: () => this.settings.difficulty,
+        });
+        this.netStatus.hidden = true;
+        document.body.append(this.netStatus);
+        if (this.session) this.listenSession(this.session);
         this.mainMenu.setDifficulty(this.settings.difficulty, (level) => {
             this.settings.difficulty = level;
             saveSettings(this.settings);
@@ -141,13 +166,27 @@ export class App {
         // After a reload into another world (see play / continueRun): go straight in.
         let autoplay: string | null = null;
         try { autoplay = sessionStorage.getItem(AUTOPLAY); sessionStorage.removeItem(AUTOPLAY); } catch { /* blocked */ }
-        if (autoplay === 'play' || (autoplay === 'continue' && this.saved)) {
+        if (this.session?.match) {
+            // Reloaded into a multiplayer match's world (Start, or a reload mid-match).
+            this.pending = 'match';
+            this.loading.set(0.05, 'Joining the match…');
+            this.loading.show();
+        } else if (autoplay === 'play' || (autoplay === 'continue' && this.saved)) {
             this.pending = autoplay;
             this.loading.set(0.05, 'Loading truck, trees and sounds…');
             this.loading.show();
         } else {
             this.mainMenu.open(this.input.bindings);
             this.mainMenu.setStatus('Preparing the world…');
+            // An invite link (?room=ABCD): straight to the lobby with the code filled in.
+            const code = inviteCode();
+            if (code) this.openLobby(code);
+        }
+        // Don't reopen the lobby on later reloads (a new seed, a match starting).
+        if (inviteCode()) {
+            const u = new URL(location.href);
+            u.searchParams.delete('room');
+            history.replaceState(null, '', u);
         }
         void this.createWorld();
     }
@@ -158,7 +197,9 @@ export class App {
             const assets = await this.assets;
             if (this.pending) this.loading.set(0.25, 'Building the world…');
             await nextPaint(); // let the screen draw before the heavy synchronous world setup
-            this.game = new Game({ seed: this.settings.seed, settings: this.settings, input: this.input, audio: this.audio, ...assets });
+            // In a match the world is the host's seed, not the one in the menu.
+            const seed = this.session?.match?.seed ?? this.settings.seed;
+            this.game = new Game({ seed, settings: this.settings, input: this.input, audio: this.audio, ...assets });
             this.game.hud.onPause = () => this.pause();
         } catch (err) {
             console.error(err);
@@ -170,7 +211,8 @@ export class App {
         this.game.events.on('runOver', ({ reason }) => {
             const kept = this.savedCoins(), lost = this.unsavedCoins();
             const res = this.finalizeCurrentRun();
-            this.discardSave(); // the run is over: its save goes with it
+            // The run is over: its save goes with it. (A multiplayer run has none; the save is a single-player one.)
+            if (!this.game!.multiplayer) this.discardSave();
             this.gameOver.open(reason, this.game!.stats, {
                 bank: this.progress.bank,
                 kept,
@@ -187,6 +229,7 @@ export class App {
         this.pending = null;
         if (pending === 'play') this.enter();
         else if (pending === 'continue') void this.enterSaved();
+        else if (pending === 'match' && this.session?.match) void this.enterMatch(this.session.match);
     }
 
     /** Settings changed (menu, keys): save and push them everywhere. */
@@ -306,12 +349,13 @@ export class App {
 
     /** Coins collected since the last save: lost if the run ends now. */
     private unsavedCoins(): number {
+        if (this.game?.multiplayer) return 0; // banked when the match ends or you leave
         return Math.max(0, (this.game?.stats.coins ?? 0) - this.savedCoins());
     }
 
     /** Save the run as it is now (pause menu) and immediately bank any newly collected coins. */
     private saveGame(): void {
-        if (!this.game || this.game.state !== 'paused' || this.game.hunted) return;
+        if (!this.game || this.game.state !== 'paused' || this.game.hunted || this.game.multiplayer) return;
         const res = saveRunAndBank(this.game.seed, this.game.snapshot(), this.runId);
         if (!res.ok || !res.saved) {
             this.pauseMenu.flashSaveFailed();
@@ -329,6 +373,7 @@ export class App {
     }
 
     private saveStatus(): string {
+        if (this.game?.multiplayer) return 'Multiplayer: the match goes on while you\'re paused. Coins are banked when you leave.';
         if (this.game?.hunted) return 'Zombies are after you! Get away from them to save.';
         if (!this.runSaved || !this.saved) {
             const coins = this.unsavedCoins();
@@ -406,7 +451,7 @@ export class App {
     private pause(): void {
         if (this.game?.state !== 'playing') return;
         this.game.setState('paused');
-        this.pauseMenu.open(this.input.bindings, this.saveStatus(), this.game.hunted);
+        this.pauseMenu.open(this.input.bindings, this.saveStatus(), this.game.hunted, this.game.multiplayer);
     }
 
     private resume(): void {
@@ -421,7 +466,8 @@ export class App {
         this.runFinished = true;
         const s = this.game.stats;
         if (s.time < 1 && s.coins === 0) return { ok: true, records: [] }; // quit straight away: not a run
-        const res = finalizeAndSaveRun(this.runId, s, this.savedCoins());
+        // Multiplayer has no saves: everything collected is banked when the run ends.
+        const res = finalizeAndSaveRun(this.runId, s, this.game.multiplayer ? s.coins : this.savedCoins());
         this.progress = res.progress;
         this.mainMenu.setBank(this.progress.bank);
         return { ok: res.ok, records: res.records };
@@ -430,6 +476,7 @@ export class App {
     /** Count an unsaved active run (records, not coins) if the tab is closed or refreshed mid-run. */
     private bankOnUnload(): void {
         if (!this.game || this.runFinished) return;
+        if (this.game.multiplayer) return; // a reload mid-match rejoins it: the run isn't over
         if (this.game.state !== 'playing' && this.game.state !== 'paused') return;
         if (this.runSaved && this.saved) return;
         this.finalizeCurrentRun();
@@ -570,6 +617,118 @@ export class App {
         return task;
     }
 
+    /** The relay session, made on first use (the lobby). */
+    private netSession(): NetSession {
+        if (!this.session) {
+            this.session = new NetSession();
+            this.listenSession(this.session);
+        }
+        return this.session;
+    }
+
+    private listenSession(s: NetSession): void {
+        s.onRoom = (room) => this.lobby.roomChanged(room);
+        s.onError = (reason) => {
+            this.lobby.error(reason);
+            if (!this.lobby.visible && this.pending === 'match') this.matchClosed(reason);
+        };
+        s.onStatus = (st) => {
+            this.lobby.statusChanged(st);
+            const inMatch = !!this.game?.multiplayer || this.pending === 'match';
+            this.netStatus.hidden = !(inMatch && st === 'reconnecting');
+            this.netStatus.textContent = 'Connection lost: reconnecting…';
+        };
+        s.onStart = (match) => void this.startMatch(match);
+        s.onClosed = (reason) => this.matchClosed(reason);
+    }
+
+    private openLobby(code?: string | null): void {
+        this.lobby.open(() => this.mainMenu.el.querySelector<HTMLButtonElement>('.btn.primary')?.focus(), code);
+    }
+
+    /**
+     * The host pressed Start (or we joined a running match). The match is played in the host's
+     * world: if that isn't the one built here, reload into it (the session survives the reload
+     * and rejoins; see the constructor).
+     */
+    private async startMatch(match: MatchInfo): Promise<void> {
+        if (this.game?.multiplayer) return; // already in it
+        this.lobby.hide();
+        if (match.seed !== (this.game?.seed ?? this.settings.seed)) {
+            this.mainMenu.hide();
+            this.loading.set(0.05, 'Joining the match…');
+            this.loading.show();
+            location.reload();
+            return;
+        }
+        if (!this.game) {
+            this.pending = 'match';
+            this.mainMenu.hide();
+            this.loading.set(0.1, 'Loading truck, trees and sounds…');
+            this.loading.show();
+            return;
+        }
+        await this.enterMatch(match);
+    }
+
+    /** Into the match in this world: a fresh run at our seat on the start line, friends around. */
+    private async enterMatch(match: MatchInfo): Promise<void> {
+        const game = this.game, session = this.session;
+        if (!game || !session) return;
+        // Phones: wait until the phone is turned sideways (the rotate cover is up meanwhile).
+        while (isPortraitPhone()) await new Promise((r) => setTimeout(r, 400));
+        // The seat comes with the room info: wait for the rejoin after a reload.
+        for (let i = 0; i < 50 && !session.me; i++) await new Promise((r) => setTimeout(r, 100));
+        if (!session.match) return; // the room closed meanwhile
+        await this.showVehicle(this.progress.equipped).catch((err) => {
+            console.warn('Could not load the equipped vehicle; driving the current one:', err);
+        });
+        applyUpgrades(this.progress.upgrades);
+        this.runId = newRunId();
+        this.runSaved = false;
+        this.runFinished = false;
+        this.pauseMenu.hide();
+        this.gameOver.hide();
+        this.mainMenu.hide();
+        this.lobby.hide();
+        game.startNet(session, match);
+        game.difficulty = toDifficultyLevel(match.difficulty);
+        game.restart('loading');
+        this.waitForWorld();
+        const others = session.players.length - 1;
+        game.hud.toast(others > 0 ? `${others} ${others === 1 ? 'friend' : 'friends'} in the match` : 'Waiting for friends…', 3, 'car');
+    }
+
+    /** Leave the match for good (pause → Leave, game over → Quit). Coins are banked by the caller. */
+    private leaveMatch(): void {
+        this.game?.stopNet();
+        this.session?.leave();
+        this.session = null;
+        this.netStatus.hidden = true;
+    }
+
+    /** The room is gone (host left, connection lost for good): back to the menu with the reason. */
+    private matchClosed(reason: string): void {
+        this.netStatus.hidden = true;
+        this.session = null;
+        this.lobby.roomClosed(reason);
+        if (this.pending === 'match') {
+            this.pending = null;
+            this.loading.hide();
+            this.mainMenu.open(this.input.bindings);
+        }
+        if (this.game?.multiplayer) {
+            this.finalizeCurrentRun(); // bank what was collected
+            this.game.stopNet();
+            this.pauseMenu.hide();
+            this.gameOver.hide();
+            this.game.restart('menu');
+            this.mainMenu.setBank(this.progress.bank);
+            this.mainMenu.open(this.input.bindings);
+        }
+        this.mainMenu.setStatus(reason);
+    }
+
     private openSettings(): void {
         // Settings sits on top of the menu that opened it; Back returns there with focus restored.
         const from = document.activeElement as HTMLElement | null;
@@ -584,7 +743,7 @@ export class App {
     private async restartRun(): Promise<void> {
         if (!this.game) return;
         this.finalizeCurrentRun();
-        this.discardSave();
+        if (!this.game.multiplayer) this.discardSave();
         // The next run uses whatever the garage has equipped (buying/equipping on the game-over
         // screen can change it without a live preview).
         if (this.game.state === 'paused') this.game.setState('menu');
@@ -604,6 +763,10 @@ export class App {
     /** Back to the main menu: the car goes back to the start and waits there behind the menu. */
     private toMenu(): void {
         if (!this.game) return;
+        if (this.game.multiplayer) {
+            this.finalizeCurrentRun(); // bank the match's coins first (multiplayer banks them all)
+            this.leaveMatch();
+        }
         // A saved run isn't over: its saved coins are already in the bank (Continue resumes from the save).
         // An unsaved run is over, and its coins are lost.
         if (this.runSaved && this.saved) this.runFinished = true;

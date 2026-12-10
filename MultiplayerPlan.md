@@ -15,7 +15,7 @@ still about) or **last one standing** (no friendly fire: who survives longest).
 | Who runs the world | **The host's browser** (whoever made the room) | Zombies, the boss, pickups, time of day and weather are simulated once, on the host, and sent to the others. No game logic on the server. |
 | Who runs each car | **Its own player** | Every player drives their own Rapier car locally, so driving feels exactly like single-player (no input lag). They send their position ~20×/s. |
 | Cheating | **Not prevented** | You play with friends. Hits are decided by the shooter. (A real server could take over later: the rules are already pure and seeded.) |
-| Saving | **No save in multiplayer** | Coins earned in a room are banked when you leave or the match ends. |
+| Saving | **No save in multiplayer** | Coins earned in a room go into the garage bank when you leave, die or the match ends. |
 | Rival AI survivors | **Off in multiplayer at first** | Your friends are the rivals. Back on later, run by the host like the zombies. |
 | Host leaves | **The match ends** for everyone (v1) | Host migration is hard; do it last, if at all. |
 
@@ -103,6 +103,26 @@ the clip the host says. Effects (blood, sounds) run locally from the events.
 
 Each one is playable and tested before the next.
 
+**Status (2026-12-10): MP0 and MP1 done.** Two browsers can create/join a room, start together and
+drive around seeing each other (tested end to end). Zombies, pickups and coins are still each
+player's own until MP2.
+
+How to play it locally:
+```bash
+npm run relay        # the relay, ws://<this machine>:8787
+npm run dev -- --host  # the game; open it on both devices (same Wi-Fi)
+```
+Production: deploy `server/` (any Node 24 host; `node server/relay.ts`, `PORT` from the host) and
+build the game with `VITE_RELAY_URL=wss://your-relay…`. `?relay=wss://…` in the address overrides
+it for testing. Optional `ALLOWED_ORIGINS=https://your-game.vercel.app` locks the relay to your site.
+
+Deviations from the plan so far:
+- `Game` was not split into `LocalPlayer` yet: multiplayer lives in `net/NetPlay.ts`, which `Game`
+  calls through `startNet()` / `stopNet()`. The split is needed for MP2 (zombies chasing several cars).
+- `Room.ts` became `net/NetSession.ts` (lobby state + the reconnect token kept in sessionStorage,
+  which is also what makes "reload into the match world" and reconnect-after-a-drop work).
+- Pausing doesn't stop the match for others; your car just stands still.
+
 ### MP0: Rooms and lobby
 Relay server; NetClient; Lobby screen (Create room → code + invite link `?room=ABCD`, Join with
 code, player list, Ready, host picks mode, Start). Start sends seed + difficulty + mode; everyone
@@ -147,9 +167,9 @@ quick emotes, rivals back (host-run), bandwidth trimming.
 
 ---
 
-## 7. Open questions
+## 7. Decided (2026-12-10)
 
-1. Max players: **4** OK?
-2. Hosting the relay: Render, Fly.io or Railway (all have free tiers)? Needs an account.
-3. Should PvP kills / co-op progress give **garage coins**, or is multiplayer just for fun?
-4. Player names: type one in the lobby, or none for now?
+1. Max players: **4**.
+2. Relay hosting: **Render** (free web service, see `render.yaml`).
+3. Coins earned in multiplayer **go into the garage bank** (banked when you leave, die or the match ends).
+4. Player names: typed in the lobby (kept in Settings as `playerName`).

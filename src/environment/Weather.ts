@@ -18,6 +18,8 @@ export class Weather {
     enabled = true;
     /** Debug / testing: 'rain' or 'clear' overrides the schedule. */
     force: 'auto' | 'rain' | 'clear' = 'auto';
+    /** Multiplayer guests: the host's rain (0..1) replaces the local schedule; null = own schedule. */
+    remote: number | null = null;
     /** Lightning: 1 at a strike, fading in a fraction of a second (it lights up the sky and ground). */
     flash = 0;
     private thunderTimer = 8;
@@ -35,19 +37,30 @@ export class Weather {
         this.timer = between(this.cfg.firstRain);
     }
 
+    /** The rain level being faded towards (the host sends this to the guests). */
+    get goal(): number {
+        return !this.enabled || this.force === 'clear' ? 0 : this.force === 'rain' ? 1 : this.target;
+    }
+
     /** Seconds of play. Returns true on the frame a shower starts (for a HUD message). */
     update(dt: number): boolean {
         const c = this.cfg;
         let started = false;
-        this.timer -= dt;
-        if (this.timer <= 0) {
-            if (this.target > 0) {
-                this.target = 0;
-                this.timer = between(c.clearSeconds);
-            } else {
-                this.target = 0.55 + Math.random() * 0.45; // drizzle … downpour
-                this.timer = between(c.rainSeconds);
-                started = true;
+        if (this.remote !== null) {
+            // Guest: the host's weather, faded in at the usual rate.
+            started = this.target === 0 && this.remote > 0;
+            this.target = this.remote;
+        } else {
+            this.timer -= dt;
+            if (this.timer <= 0) {
+                if (this.target > 0) {
+                    this.target = 0;
+                    this.timer = between(c.clearSeconds);
+                } else {
+                    this.target = 0.55 + Math.random() * 0.45; // drizzle … downpour
+                    this.timer = between(c.rainSeconds);
+                    started = true;
+                }
             }
         }
         const want = !this.enabled || this.force === 'clear' ? 0 : this.force === 'rain' ? 1 : this.target;

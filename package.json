@@ -8,12 +8,15 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run --passWithNoTests",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "relay": "node server/relay.ts",
+    "dev:mp": "node server/relay.ts & vite --host"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/stats.js": "^0.17.4",
     "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
     "lil-gui": "^0.21.0",
     "stats.js": "^0.17.0",
     "typescript": "~7.0.2",
@@ -24,6 +27,7 @@
     "@dimforge/rapier3d-compat": "^0.21.0",
     "alea": "^1.0.1",
     "simplex-noise": "^4.0.3",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "ws": "^8.23.2"
   }
 }
