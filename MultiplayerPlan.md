@@ -1,0 +1,155 @@
+# Wildlands — Multiplayer Plan
+
+Friends make a room, join with a code or link, spawn together in the same world, and play
+one of three modes: **co-op** (survive the zombies together), **PvP** (fight each other, zombies
+still about) or **last one standing** (no friendly fire: who survives longest).
+
+---
+
+## 1. Decisions (defaults; change any of them here)
+
+| Question | Decision | Why |
+|---|---|---|
+| Players per room | **2–4** | Physics, zombies and bandwidth all scale with it; 4 is plenty with friends. |
+| Server | **A small WebSocket relay** (Node + `ws`) in `server/`, hosted on Render, Fly.io or Railway | The game itself stays static on Vercel, which can't hold open connections. The relay only passes messages around, so it's ~200 lines and runs on a free tier. |
+| Who runs the world | **The host's browser** (whoever made the room) | Zombies, the boss, pickups, time of day and weather are simulated once, on the host, and sent to the others. No game logic on the server. |
+| Who runs each car | **Its own player** | Every player drives their own Rapier car locally, so driving feels exactly like single-player (no input lag). They send their position ~20×/s. |
+| Cheating | **Not prevented** | You play with friends. Hits are decided by the shooter. (A real server could take over later: the rules are already pure and seeded.) |
+| Saving | **No save in multiplayer** | Coins earned in a room are banked when you leave or the match ends. |
+| Rival AI survivors | **Off in multiplayer at first** | Your friends are the rivals. Back on later, run by the host like the zombies. |
+| Host leaves | **The match ends** for everyone (v1) | Host migration is hard; do it last, if at all. |
+
+---
+
+## 2. How it fits the current code
+
+Already in our favour:
+- **Same seed = same world.** Terrain, trees, houses, tunnels and pickup spots are generated from
+  the seed, so only the seed has to be sent; the world itself never goes over the network.
+- **WORLD vs RENDER coordinates.** Each client has its own floating origin. The network always uses
+  WORLD coordinates (`origin.toWorldX/Z`), so this just works.
+- **Events** (`GameEvents`) already carry everything that more than one system cares about.
+- **Pure rules** (`Survival.ts`, `RunStats.ts`, `Difficulty.ts`) and seeded spawns.
+
+What has to change:
+- **`ZombieManager` assumes ONE truck** (`ctx.car`). It needs a list of players: spawn around all
+  of them, despawn only when far from everyone, chase the nearest, hit-test against each car.
+  This is the biggest refactor.
+- **`Game.ts`** (1600 lines) mixes local player and world. Split out `LocalPlayer` (car, input,
+  stats, weapons, HUD) from `World` systems, so it can also hold `RemotePlayer`s.
+- **Pickups:** taking one must be agreed by the host (two players driving over the same can).
+
+---
+
+## 3. Architecture
+
+```
+            ┌───────────── relay server (server/) ─────────────┐
+            │  rooms: code → players, host; forwards messages  │
+            └───────▲───────────────▲───────────────▲──────────┘
+                    │ WebSocket     │               │
+               Host browser     Guest browser   Guest browser
+               ─────────────    ─────────────   ─────────────
+               own car          own car         own car
+               zombies, boss    (shown from     (shown from
+               pickups, time    host snapshots) host snapshots)
+               weather
+```
+
+### New code
+| File | What |
+|---|---|
+| `server/relay.ts` | Rooms (4-letter code), join/leave, host flag, forwards messages; drops empty rooms. |
+| `src/net/NetClient.ts` | Connects, reconnects, sends/receives typed messages. |
+| `src/net/Protocol.ts` | Every message type (shared with the server). |
+| `src/net/Room.ts` | Lobby state: players, names, colours, chosen vehicle, mode, ready. |
+| `src/net/RemotePlayer.ts` | A friend's car: kinematic body + model, interpolated ~100 ms behind, name tag. |
+| `src/net/HostSync.ts` / `GuestSync.ts` | Host: sends world snapshots. Guest: applies them. |
+| `src/ui/Lobby.ts` | Create room / join with code, player list, mode, Start. |
+| `src/gameplay/Match.ts` | Mode rules, scores, win/lose, results screen. |
+
+### Messages (all WORLD coordinates)
+| Message | From → to | Rate |
+|---|---|---|
+| `car` position, rotation, speed, wheel spin, health | each player → all | 20/s |
+| `zombies` snapshot: id, type, x, z, yaw, clip, hp | host → guests | 10/s, only within ~150 m of someone |
+| `shot` / `grenade` / `hitZombie` | guest → host | on event |
+| `kill`, `explosion`, `slam`, `pickupTaken`, `drop` | host → all | on event |
+| `hitPlayer` (damage, who) | shooter → victim | on event |
+| `time` (hour, weather, boss queue) | host → guests | 1/s |
+| `chat`/`emote` (optional) | anyone | on event |
+
+Zombies on guests are drawn from snapshots with the same instanced renderer, interpolated, playing
+the clip the host says. Effects (blood, sounds) run locally from the events.
+
+---
+
+## 4. Game modes
+
+| Mode | Friendly fire | Ends when | Winner |
+|---|---|---|---|
+| **Co-op survival** | Off | Everyone is wrecked or out of fuel | Team score: nights survived, kills |
+| **PvP** | On (bullets, grenades, ramming) | Time limit or kill target | Most player kills |
+| **Last one standing** | Off | One player left | The survivor |
+
+- **Wrecked in co-op:** spectate a friend for 30 s, then respawn next to them with half health
+  (the team loses only when everyone is down at once).
+- **PvP kill:** victim respawns at a random spot ~300 m away; killer gets coins.
+- **Spawning:** everyone at the same place, cars side by side, facing the same way.
+
+---
+
+## 5. Milestones
+
+Each one is playable and tested before the next.
+
+### MP0: Rooms and lobby
+Relay server; NetClient; Lobby screen (Create room → code + invite link `?room=ABCD`, Join with
+code, player list, Ready, host picks mode, Start). Start sends seed + difficulty + mode; everyone
+reloads into the same world.
+**Done when:** two browsers on different networks join the same room and start together.
+
+### MP1: See each other
+Split `LocalPlayer` out of `Game`. Send own car 20/s; show friends' cars (their chosen vehicle,
+coloured, name tag) with interpolation; kinematic bodies so you can bump each other. Host syncs
+time of day and weather.
+**Done when:** two players drive around together smoothly with ~150 ms ping.
+
+### MP2: A shared horde
+`ZombieManager` handles several players. Host runs it and sends snapshots; guests draw them.
+Guests' shots and grenades go to the host as requests; kills, blood and drops come back as events.
+Host decides pickups. The boss is shared.
+**Done when:** both players fight the same zombies and see the same kills, pickups and boss.
+
+### MP3: Fighting each other
+Aim at a player's car (auto-aim includes them in PvP); `hitPlayer` damage; ramming damage between
+cars; explosions hurt everyone nearby; kill feed.
+**Done when:** a PvP fight works both ways, with damage and kills agreed on both screens.
+
+### MP4: Modes, scores and results
+`Match.ts`: the three modes, scoreboard (Tab), spectate/respawn, results screen, coins banked.
+
+### MP5: Polish
+Reconnect after a drop, host leaving handled gracefully, ping display, mobile layout of the lobby,
+quick emotes, rivals back (host-run), bandwidth trimming.
+
+---
+
+## 6. Risks
+
+| Risk | Plan |
+|---|---|
+| Host's machine runs everyone's zombies and physics | Zombie count already scales by difficulty; cap at 90; only send ones near a player. |
+| Bumping into a friend's car feels spongy (it's a kinematic copy) | Ramming uses the relative speed both clients see; tune in MP3. |
+| Two players far apart load two separate worlds of terrain | Each client only builds terrain round itself (as now); the host only simulates zombies near players. |
+| `Game.ts` refactor breaks single-player | Single-player = a room of one with no network; keep all existing tests green at every step. |
+| Free server tier sleeps when idle | First connection takes a few seconds; show "Connecting…". |
+
+---
+
+## 7. Open questions
+
+1. Max players: **4** OK?
+2. Hosting the relay: Render, Fly.io or Railway (all have free tiers)? Needs an account.
+3. Should PvP kills / co-op progress give **garage coins**, or is multiplayer just for fun?
+4. Player names: type one in the lobby, or none for now?

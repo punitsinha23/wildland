@@ -1497,7 +1497,6 @@ export class Game {
                 distance: this.stats.distance,
                 nights: this.stats.nights,
                 goal: this.currentGoal(),
-                boss: this.zombies?.bossHealth(this.vehicle.root.position.x, this.vehicle.root.position.z) ?? null,
                 ammo: this.weapons.hasGun ? this.weapons.ammo : null,
                 rifleAmmo: this.weapons.rifleAmmoCount,
                 rifleName: 'Rifle',

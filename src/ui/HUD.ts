@@ -18,8 +18,6 @@ export interface HudState {
     /** Metres driven, and nights survived. */
     distance: number;
     nights: number;
-    /** Health (0..1) of the boss hunting you, or null. */
-    boss: number | null;
     /** The current goal (shown at night), or null. */
     goal: string | null;
     /** Carried items and the keys that use them. */
@@ -86,8 +84,6 @@ export class HUD {
     private distance = h('div', { class: 'distance', title: 'Distance driven' }, icon('road'), this.distanceCount);
     private nights = h('div', { class: 'nights', title: 'Nights survived' }, icon('moon'), this.nightCount);
     private goal = h('div', { class: 'goal' });
-    private bossFill = h('div', { class: 'fill' });
-    private bossBar = h('div', { class: 'boss-bar' }, h('div', { class: 'boss-label' }, icon('skull'), 'Brute'), h('div', { class: 'track' }, this.bossFill));
     /** Called when a prompt with `use` is tapped. */
     onUse?: (item: 'fuel' | 'repair') => void;
     /** Called when the on-screen pause button is clicked. */
@@ -138,7 +134,6 @@ export class HUD {
         this.healthMeter.title = 'Vehicle health';
         this.compass.append(this.strip);
         this.refuelBar.hidden = true;
-        this.bossBar.hidden = true;
         this.tipEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.tipTimer = Math.min(this.tipTimer, 0.01); });
         this.buildCompass();
         this.ammoIndicators.append(this.equippedAmmo, this.rifleAmmo, this.weaponSwitch);
@@ -151,7 +146,6 @@ export class HUD {
             this.markerLabel,
             h('div', { class: 'tally' }, this.distance, this.nights, this.kills, this.coins, fullscreenButton('pause-btn'), this.pauseBtn),
             this.goal,
-            this.bossBar,
             this.toastEl,
             this.tipEl,
             this.bannerEl,
@@ -211,7 +205,8 @@ export class HUD {
             this.tipTimer = 0.8;
         } else if (this.tipTimer <= 0 && this.tipQueue.length && this.bannerTimer <= 0) {
             const t = this.tipQueue.shift()!;
-            this.tipEl.replaceChildren(icon('bulb'), h('div', {}, h('b', {}, t.title), h('span', {}, t.text)));
+            this.tipEl.replaceChildren(icon('bulb'), h('div', {}, h('b', {}, t.title), h('span', {}, t.text)),
+                h('span', { class: 'tip-close', 'aria-label': 'Dismiss tip' }, '×'));
             this.tipEl.classList.add('show');
             this.tipTimer = 7 + t.text.length / 30; // long enough to read
         }
@@ -242,10 +237,6 @@ export class HUD {
         this.set('health', Math.round(s.health * 200), (v) => {
             this.healthFill.style.width = `${(v as number) / 2}%`;
             this.healthMeter.classList.toggle('low', s.health < 0.25);
-        });
-        this.set('boss', s.boss === null ? -1 : Math.ceil(s.boss * 100), (v) => {
-            this.bossBar.hidden = v === -1;
-            this.bossFill.style.width = `${v}%`;
         });
         this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}|${s.touch}`, () => this.items(this.fuelItems, 'fuel', s.fuelCans, s.fuelKey, s.touch));
         this.set('repairItems', `${s.repairKits}|${s.repairKey}|${s.touch}`, () => this.items(this.repairItems, 'repair', s.repairKits, s.repairKey, s.touch));
