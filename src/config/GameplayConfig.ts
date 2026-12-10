@@ -276,6 +276,15 @@ export const GameplayConfig = {
      * by day, by night and in tunnels, and how fast they're replaced; `rivals` = how many rival
      * survivors by day, and how tough and deadly they are.
      */
+    /**
+     * Multiplayer: pickups are shared (whoever drives over one first takes it, for everyone), so
+     * a match puts more in the world. Multiplies the difficulty's `items`: how many cells hold a
+     * fuel can, repair kit, rifle or grenade, and how often zombies drop fuel and weapons.
+     * Fixed per match (not per player count) so every player's world has the same pickups.
+     */
+    multiplayer: {
+        items: 2,
+    },
     difficultyLevels: {
         easy: { name: 'Easy', items: 1.5, zombies: 0.6, rivals: 0.7, hint: 'More items, fewer zombies.' },
         medium: { name: 'Medium', items: 1, zombies: 1, rivals: 1, hint: 'The way it\'s meant to be.' },

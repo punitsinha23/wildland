@@ -103,10 +103,12 @@ the clip the host says. Effects (blood, sounds) run locally from the events.
 
 Each one is playable and tested before the next.
 
-**Status (2026-12-10): MP0, MP1 and MP2 done.** Friends create/join a room, start together, see
+**Status (2026-12-10): MP0–MP3 done, plus respawning (from MP4).** Friends create/join a room, start together, see
 each other drive, and fight one shared horde: the host runs the zombies (and the boss) for everyone,
 guests draw them from snapshots, guests' shots and grenades go to the host, kills are credited to
 whoever made them, and drops and taken pickups are the same for everyone (tested end to end).
+Nobody's wreck ends the match any more (the host's included): you respawn and the world goes on.
+In PvP, players shoot, blast and ram each other, with a kill feed (tested end to end).
 
 How to play it locally:
 ```bash
@@ -150,10 +152,33 @@ Guests' shots and grenades go to the host as requests; kills, blood and drops co
 Host decides pickups. The boss is shared.
 **Done when:** both players fight the same zombies and see the same kills, pickups and boss.
 
-### MP3: Fighting each other
+### Respawning (done 2026-12-10, pulled forward from MP4)
+In a match a wreck (or running dry) never ends the run and never resets the world. Before, it went
+through single-player Game Over → `restart()`, which put the host's clock (everyone's clock) back to
+the start time, reset the weather and the horde's growth, and sent the player to the start line.
+Now (`gameplay/Respawn.ts`, `Game.wreck` / `respawn`):
+- state `wrecked` for 5 s ("Back in 3…"), then back **next to the nearest friend still driving**
+  (co-op), or where you went down if nobody is; PvP: 300 m away from the fight.
+- half health, at least half a tank, 3 s shield; coins, kills, weapons and run time are kept.
+- the clock and weather keep running while you're paused or wrecked (they used to freeze the
+  host's clock for everyone); "Restart run" is hidden in a match (it reset the world too).
+- every wreck goes in the kill feed for everyone.
+
+### MP3: Fighting each other (done 2026-12-10)
 Aim at a player's car (auto-aim includes them in PvP); `hitPlayer` damage; ramming damage between
 cars; explosions hurt everyone nearby; kill feed.
 **Done when:** a PvP fight works both ways, with damage and kills agreed on both screens.
+
+As built (`gameplay/Pvp.ts`, PvP mode only; friendly fire stays off in the other modes):
+- Messages `hit` (attacker → victim: damage, weapon, attacker position) and `down` (→ everyone).
+  The attacker decides a hit; the victim refuses it only outside PvP, while paused / wrecked or shielded.
+- Auto-aim covers other players all round (like rivals), nearest target wins, needs a clear line.
+  A rifle round is 2.5% health (× the weapon's damage); grenades and rockets up to 45% at the centre.
+- Ramming: checked every physics step against the speed going in; whichever car did more of the
+  closing reports it (both screens run the same rule): 2.5% per m/s over 6 m/s, at most 40%.
+- Kill credit: the last player to hurt you within 10 s gets the kill (+50 coins, counted as a
+  player kill in `stats.rivals`), even if zombies finished you off.
+- Kill feed (HUD, top right): "Ann wrecked Bob · Rifle", "Bob ran out of fuel".
 
 ### MP4: Modes, scores and results
 `Match.ts`: the three modes, scoreboard (Tab), spectate/respawn, results screen, coins banked.

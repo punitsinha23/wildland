@@ -23,10 +23,13 @@ export class PauseMenu extends Layer {
     private saveBtn: HTMLButtonElement;
     private saveTimer = 0;
     private quitLabel = h('span', {}, 'Quit to menu');
+    /** Hidden in a match: a restart would reset the shared world (and the clock) for everyone. */
+    private restartBtn: HTMLElement;
 
     constructor(a: PauseActions) {
         super('pause dim');
         this.saveBtn = h('button', { class: 'btn wide', onclick: a.save }, icon('save'), 'Save game');
+        this.restartBtn = confirmButton('btn wide', ['Restart run'], 'Tap again: lose this run', () => a.hasSave() || a.hasUnsaved(), a.restart);
         this.el.append(h('div', { class: 'menu-wrap' },
             h('div', { class: 'panel' },
                 h('h2', {}, 'Paused'),
@@ -34,7 +37,7 @@ export class PauseMenu extends Layer {
                     h('button', { class: 'btn primary wide', onclick: a.resume }, 'Resume'),
                     this.saveBtn,
                     h('button', { class: 'btn wide', onclick: a.settings }, 'Settings'),
-                    confirmButton('btn wide', ['Restart run'], 'Tap again: lose this run', () => a.hasSave() || a.hasUnsaved(), a.restart),
+                    this.restartBtn,
                     confirmButton('btn wide', [this.quitLabel], 'Tap again: lose unsaved coins', a.hasUnsaved, a.quit),
                 ),
                 this.status,
@@ -50,6 +53,7 @@ export class PauseMenu extends Layer {
     open(bindings: Bindings, saveStatus: string, saveBlocked: boolean, multiplayer = false): void {
         this.side.replaceChildren(controlsCard(bindings));
         this.saveBtn.hidden = multiplayer;
+        this.restartBtn.hidden = multiplayer;
         this.quitLabel.textContent = multiplayer ? 'Leave the match' : 'Quit to menu';
         this.saveBtn.disabled = saveBlocked;
         this.setSaveStatus(saveStatus, saveBlocked);

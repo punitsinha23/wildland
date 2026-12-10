@@ -114,6 +114,8 @@ export class HUD {
     private hurtLevel = 0;
     private hitArrow = h('div', { class: 'hit-arrow' });
     private hitArrowLevel = 0;
+    /** Multiplayer: who wrecked whom, newest at the bottom. */
+    private feedEl = h('div', { class: 'kill-feed', role: 'log' });
     private refuelFill = h('div', { class: 'fill' });
     private refuelBar = h('div', { class: 'refuel', role: 'status' },
         h('div', { class: 'refuel-label' }, icon('fuel'), 'Refuelling — the truck can\'t move'),
@@ -146,6 +148,7 @@ export class HUD {
             this.markerLabel,
             h('div', { class: 'tally' }, this.distance, this.nights, this.kills, this.coins, fullscreenButton('pause-btn'), this.pauseBtn),
             this.goal,
+            this.feedEl,
             this.toastEl,
             this.tipEl,
             this.bannerEl,
@@ -342,6 +345,23 @@ export class HUD {
     hitFrom(angle: number): void {
         this.hitArrowLevel = 1.4;
         this.hitArrow.style.transform = `rotate(${angle}rad)`;
+    }
+
+    /**
+     * A line in the kill feed (multiplayer), e.g. [Ann] wrecked [Bob] · Rifle. Parts with a colour
+     * are player names. Lines fade after a few seconds; only the last few are kept.
+     */
+    feed(parts: { text: string; color?: string }[], seconds = 6): void {
+        const line = h('div', { class: 'feed-line' }, ...parts.map((p) => {
+            if (!p.color) return p.text;
+            const name = h('b', {}, p.text);
+            name.style.color = p.color;
+            return name;
+        }));
+        this.feedEl.append(line);
+        while (this.feedEl.childElementCount > 4) this.feedEl.firstElementChild?.remove();
+        setTimeout(() => line.classList.add('gone'), seconds * 1000);
+        setTimeout(() => line.remove(), seconds * 1000 + 600);
     }
 
     /** Big message across the middle of the screen (start of a run, nightfall). */

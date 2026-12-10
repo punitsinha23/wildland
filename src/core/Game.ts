@@ -33,6 +33,9 @@ import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/PickupField';
 import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
+import { RespawnConfig, respawnPoint, reviveStats } from '@/gameplay/Respawn';
+import { blastDamage, killCredit, PvpConfig, pvpRespawnPoint, ramDamage, ramming, type LastHit } from '@/gameplay/Pvp';
+import type { RemotePlayer } from '@/net/RemotePlayer';
 import { baseValue } from '@/gameplay/Progression';
 import { difficulty, toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
 import { Weather } from '@/environment/Weather';
@@ -74,10 +77,13 @@ const HIT_TRIGGER = 2.5;
 /** How far the tyres keep printing blood after a kill. */
 const BLOODY_TIRE_METRES = 30;
 const _screen = new THREE.Vector3();
+const _from = new THREE.Vector3();
+const _to = new THREE.Vector3();
 /** Multiplayer: start spots by seat, metres to the side of the spawn point (cars side by side). */
 const SEAT_OFFSETS = [0, 6, -6, 12];
 
-export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'gameOver';
+/** `wrecked`: multiplayer only, down for a few seconds before respawning (the match goes on). */
+export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'wrecked' | 'gameOver';
 
 export interface GameOptions {
     seed: string;
@@ -237,6 +243,15 @@ export class Game {
     /** Multiplayer host: friends' cars for the zombies this frame, and their player ids (same order). */
     private netTargets: ZombieTarget[] = [];
     private netTargetIds: number[] = [];
+    /** Multiplayer, while wrecked: seconds until we're back, and the last whole second shown. */
+    private respawnIn = 0;
+    private respawnShown = -1;
+    private wreckReason = '';
+    /** Seconds left of the just-respawned shield (nothing hurts the truck). */
+    private shieldTime = 0;
+    /** PvP: the last player who hurt us (for the kill credit), and per-player ram cooldowns. */
+    private lastAttack: LastHit | null = null;
+    private ramCooldown = new Map<number, number>();
     /** Multiplayer guest: zombies touching our truck, as the host last said (RENDER space), and when. */
     private netGrabs: HordeContact[] = [];
     private netGrabsAt = 0;
@@ -373,6 +388,7 @@ export class Game {
             vehicle: () => this.vehicle, health: () => this.stats.health,
             dayNight: this.dayNight, weather: this.weather, zombies: () => this.zombies,
         });
+        this.pickups.setAbundance(this.itemAbundance); // a match has more to find
         this.net.onMessage = (from, m) => this.netMessage(from, m);
         // Someone new (or back after a reload): tell them which pickups are already gone.
         this.net.onPlayerJoined = (id) => {
@@ -483,6 +499,35 @@ export class Game {
                 this.handleZombieReport(r, from);
                 return;
             }
+            case 'hit': {
+                // A player hurt us (PvP). Their call; we only refuse it outside PvP or while shielded.
+                if (!this.net?.pvp || !playing || this.shielded || this.cheats.invincible) return;
+                const dmg = Number.isFinite(m.dmg) ? Math.min(1, Math.max(0, m.dmg)) : 0;
+                if (dmg <= 0) return;
+                const lost = applyDamage(this.stats, dmg);
+                if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
+                const weapon = typeof m.w === 'string' ? m.w.slice(0, 24) : '?';
+                this.lastAttack = { by: from, weapon, at: this.time.elapsedReal };
+                if (Number.isFinite(m.x) && Number.isFinite(m.z)) {
+                    // Hit arrow: where the attacker is, relative to where we're facing.
+                    const p = this.vehicle.position;
+                    const a = Math.atan2(rx(m.x) - p.x, rz(m.z) - p.z) - this.vehicle.yaw;
+                    this.hud.hitFrom(-a);
+                }
+                if (weapon === 'Ram') this.followCam.shake(0.8);
+                return;
+            }
+            case 'down': {
+                // Someone went down: the kill feed, and the coins if it was our kill.
+                this.feedDown(from, typeof m.by === 'number' ? m.by : -1, typeof m.w === 'string' ? m.w.slice(0, 24) : '');
+                if (m.by === this.net?.session.myId && this.net.pvp) {
+                    this.stats.rivals++;
+                    this.stats.coins += PvpConfig.killCoins;
+                    this.events.emit('coins', { amount: PvpConfig.killCoins, total: this.stats.coins });
+                    this.hud.toast(`You wrecked ${this.net.who(from).name} +${PvpConfig.killCoins}`, 2.5, 'skull');
+                }
+                return;
+            }
             case 'zblast': {
                 // A guest's grenade / rocket: show it here and blast the horde. The kills are theirs.
                 if (!this.net?.isHost) return;
@@ -495,7 +540,7 @@ export class Game {
 
     /** Health off our truck (claws, rams; already scaled per hit), with the screen flash in visible steps. */
     private hurtLocal(amount: number, kill: boolean): void {
-        if (amount <= 0 || this.cheats.invincible || this._state !== 'playing') return;
+        if (amount <= 0 || this.cheats.invincible || this.shielded || this._state !== 'playing') return;
         const lost = applyDamage(this.stats, amount * VehicleConfig.durability.damageTaken);
         this.clawDamage += lost;
         if (this.clawDamage >= 0.02 || (kill && lost > 0)) {
@@ -515,6 +560,7 @@ export class Game {
         this.net?.dispose();
         this.net = null;
         this.spawnSeat = 0;
+        this.pickups.setAbundance(this.itemAbundance); // back to single-player amounts
     }
 
     setState(s: RunState): void {
@@ -524,7 +570,7 @@ export class Game {
         this.input.clearPresses(); // no stale key presses from the menu
         this.time.discard();     // no physics catch-up for time spent in menus
         this.audio?.setGameSounds(playing);
-        this.hud.setVisible(playing || s === 'paused' || s === 'gameOver');
+        this.hud.setVisible(playing || s === 'paused' || s === 'wrecked' || s === 'gameOver');
         this.touch?.setVisible(playing);
         if (playing) this.perf.grace = 5; // let the world settle before judging the frame rate
         // Hidden behind a loading screen, terrain can take big bites per frame; behind the menu
@@ -694,7 +740,12 @@ export class Game {
     get difficulty(): DifficultyLevel { return this._difficulty; }
     set difficulty(level: DifficultyLevel) {
         this._difficulty = level;
-        this.pickups.setAbundance(GameplayConfig.difficultyLevels[level].items);
+        this.pickups.setAbundance(this.itemAbundance);
+    }
+
+    /** How plentiful items are: the difficulty's share, more in a match (pickups are shared there). */
+    private get itemAbundance(): number {
+        return GameplayConfig.difficultyLevels[this._difficulty].items * (this.net ? GameplayConfig.multiplayer.items : 1);
     }
     private _difficulty: DifficultyLevel = 'medium';
 
@@ -756,6 +807,9 @@ export class Game {
         this.horde = [];
         this.flip = null;
         this.clawDamage = 0;
+        this.shieldTime = this.respawnIn = 0;
+        this.lastAttack = null;
+        this.ramCooldown.clear();
         this.emptyTime = this.stalledTime = this.warnTimer = 0;
         this.refuel = null;
         this.weather.reset();
@@ -834,6 +888,142 @@ export class Game {
         this.resetVehicle(p.x, p.z, yaw);
     }
 
+    /** Just respawned: nothing can hurt the truck for a moment. */
+    private get shielded(): boolean { return this.shieldTime > 0; }
+
+    /** Kill feed: player `who` went down, wrecked by player `by` (-1: nobody) with `how`. */
+    private feedDown(who: number, by: number, how: string): void {
+        if (!this.net) return;
+        const victim = this.net.who(who);
+        if (by >= 0) {
+            const killer = this.net.who(by);
+            this.hud.feed([{ text: killer.name, color: killer.color }, { text: ' wrecked ' }, { text: victim.name, color: victim.color }, { text: ` · ${how}` }]);
+        } else {
+            this.hud.feed([{ text: victim.name, color: victim.color }, { text: how === 'Out of fuel' ? ' ran out of fuel' : ' was wrecked' }]);
+        }
+    }
+
+    /** PvP: we hurt player `id` with `weapon`; they take it (see the 'hit' message). */
+    private hitPlayer(id: number, dmg: number, weapon: string): void {
+        if (!this.net?.pvp || dmg <= 0) return;
+        const p = this.vehicle.position, o = this.world.origin;
+        this.net.session.send({ k: 'hit', dmg: Math.round(dmg * 10000) / 10000, w: weapon, x: Math.round(o.toWorldX(p.x)), z: Math.round(o.toWorldZ(p.z)) }, id);
+    }
+
+    /**
+     * PvP: the nearest other player's car within `range` and `cone` (radians either side of
+     * (dx, dz)) with nothing solid in between, or null.
+     */
+    private nearestFoe(dx: number, dz: number, cone: number, range: number): RemotePlayer | null {
+        if (!this.net?.pvp) return null;
+        const car = this.vehicle.root.position;
+        const from = _from.copy(car).setY(car.y + 0.6);
+        const len = Math.hypot(dx, dz) || 1;
+        let best: RemotePlayer | null = null, bestD = range;
+        for (const r of this.net.targetable()) {
+            const p = r.car!.root.position;
+            const ox = p.x - car.x, oz = p.z - car.z, d = Math.hypot(ox, oz);
+            if (d > bestD || d < 0.1) continue;
+            const cos = (ox * dx + oz * dz) / (d * len);
+            if (Math.acos(Math.max(-1, Math.min(1, cos))) > cone) continue;
+            if (!this.clearLine(from, _to.copy(p).setY(p.y + 0.8), this.vehicle, r.car!)) continue;
+            best = r; bestD = d;
+        }
+        return best;
+    }
+
+    /**
+     * PvP ramming, every physics step: when our car touches another player's, whichever
+     * of us is doing more of the closing reports the hit (both screens run this same rule).
+     * Our own crash damage comes from the ordinary crash check, as with any solid object.
+     * `(vx, vz)`: our velocity before this step (the impact has already slowed us after it).
+     */
+    private checkRams(dt: number, vx: number, vz: number): void {
+        if (!this.net?.pvp) return;
+        for (const [id, t] of this.ramCooldown) {
+            if (t - dt <= 0) this.ramCooldown.delete(id);
+            else this.ramCooldown.set(id, t - dt);
+        }
+        const me = this.vehicle.body.translation();
+        const myCollider = this.vehicle.body.collider(0);
+        for (const r of this.net.targetable()) {
+            if (this.ramCooldown.has(r.id)) continue;
+            const p = r.car!.root.position;
+            const dx = p.x - me.x, dz = p.z - me.z, d = Math.hypot(dx, dz);
+            if (d > 8 || d < 0.01) continue;
+            let touching = false;
+            const theirs = r.car!.body.collider(0);
+            if (myCollider && theirs) this.physics.world.contactPair(myCollider, theirs, (m) => { if (m.numContacts() > 0) touching = true; });
+            if (!touching) continue;
+            const ram = ramming(vx, vz, r.state.vx, r.state.vz, dx / d, dz / d);
+            const dmg = ramDamage(ram.closing);
+            this.ramCooldown.set(r.id, PvpConfig.ramCooldown);
+            if (ram.iRammed && dmg > 0) {
+                this.hitPlayer(r.id, dmg, 'Ram');
+                this.followCam.shake(0.7);
+            }
+        }
+    }
+
+    /**
+     * Wrecked or stranded. Alone, that's the end of the run. In a match it isn't: the world goes
+     * on for the others (host included: it keeps the clock and the horde), and after a few
+     * seconds we come back next to a friend. Nothing about the shared world is reset.
+     */
+    private wreck(reason: string): void {
+        if (!this.net) { this.endRun(reason); return; }
+        if (this._state !== 'playing') return;
+        // Tell everyone (kill feed); in PvP the last player to hurt us recently gets the kill.
+        const credit = this.net.pvp && this.stats.health <= 0 ? killCredit(this.lastAttack, this.time.elapsedReal) : null;
+        const how = credit ? credit.weapon : this.stats.health <= 0 ? 'Wrecked' : 'Out of fuel';
+        this.net.session.send({ k: 'down', by: credit?.by ?? -1, w: how });
+        this.feedDown(this.net.session.myId, credit?.by ?? -1, how);
+        if (credit) reason = `Wrecked by ${this.net.who(credit.by).name}`;
+        this.lastAttack = null;
+        this.wreckReason = reason;
+        this.respawnIn = RespawnConfig.delay;
+        this.respawnShown = -1;
+        this.setState('wrecked');
+        this.audio?.crash(1);
+        this.followCam.shake(0.8);
+    }
+
+    /** While wrecked (every frame): the countdown, then back in. */
+    private tickRespawn(dt: number): void {
+        this.respawnIn -= dt;
+        const left = Math.ceil(Math.max(0, this.respawnIn));
+        if (left !== this.respawnShown && left > 0) {
+            this.respawnShown = left;
+            this.hud.banner(this.wreckReason, `Back in ${left}…`, 1.5, 'warning');
+        }
+        if (this.respawnIn <= 0) this.respawn();
+    }
+
+    /**
+     * Back in after a wreck: next to the nearest friend still driving (or where we went down),
+     * patched up, with a short shield. Coins, kills, weapons and the clock carry on.
+     */
+    private respawn(): void {
+        const o = this.world.origin, gen = this.world.generator;
+        const p = this.vehicle.position;
+        const here = { x: o.toWorldX(p.x), z: o.toWorldZ(p.z), yaw: this.vehicle.yaw };
+        // Co-op: back with the team. PvP: away from the fight (next to the one who wrecked you would be no fun).
+        let spot = this.net?.pvp ? pvpRespawnPoint(here, Math.random()) : respawnPoint(here, this.net?.friendPlaces() ?? []);
+        if (gen.isUnderwater(spot.x, spot.z)) spot = { ...gen.dryNear(spot.x, spot.z), yaw: spot.yaw };
+        reviveStats(this.stats);
+        this.flip = null;
+        this.horde = [];
+        this.refuel = null;
+        this.clawDamage = 0;
+        this.emptyTime = this.stalledTime = 0;
+        this.vehicle.physics.engineOn = true;
+        this.controller.state.throttle = this.controller.state.brake = this.controller.state.steer = 0;
+        this.resetVehicle(o.toRenderX(spot.x), o.toRenderZ(spot.z), spot.yaw);
+        this.shieldTime = RespawnConfig.shield;
+        this.setState('playing');
+        this.hud.banner('Back in', `Shielded for ${RespawnConfig.shield} seconds`, 2.5, 'shield');
+    }
+
     /** End the run (out of fuel, wrecked, …). */
     endRun(reason: string): void {
         if (this._state !== 'playing') return;
@@ -855,8 +1045,11 @@ export class Game {
         // Burn with the pedal that's actually driving (S drives in reverse).
         const pedal = v.drivetrain.gear < 0 ? controls.brake : controls.throttle;
         if (!this.refuel && burnFuel(this.stats, VehicleConfig.fuel, pedal, v.boosting, dt)) this.events.emit('fuelEmpty', {});
+        // The speed going in: after the step a crash has already taken it off (for ram damage).
+        const pre = this.vehicle.body.linvel(), preVX = pre.x, preVZ = pre.z;
         this.physics.step();
         this.vehicle.postPhysics();
+        this.checkRams(dt, preVX, preVZ);
         this.rivals.postPhysics();
         this.detectImpacts(dt);
     }
@@ -914,7 +1107,7 @@ export class Game {
         hit.cooldown = 0.25; // the 0.2 s history still remembers this crash; don't count it twice
         // Solid crashes (not landings) get the crunch sound, louder the harder they were.
         if (hit.crash > d.safeCrashSpeed) this.audio?.crash(Math.min(1, (hit.crash - d.safeCrashSpeed) / 15));
-        const damage = this.cheats.invincible ? 0 : crashDamage(hit.crash, hit.landing, d);
+        const damage = this.cheats.invincible || this.shielded ? 0 : crashDamage(hit.crash, hit.landing, d);
         this.lastHit = { crash: hit.crash, landing: hit.landing, damage };
         if (damage > 0) {
             const lost = applyDamage(this.stats, damage * VehicleConfig.durability.damageTaken);
@@ -1007,7 +1200,7 @@ export class Game {
             // Loot falls for everyone, whoever made the kill (the host decides it).
             if (k.type === 'boss') { this.bossLoot(k.x, k.y, k.z); continue; }
             // Drops are rare (see GameplayConfig.zombies): most zombies leave nothing.
-            const { items } = GameplayConfig.difficultyLevels[this.difficulty];
+            const items = this.itemAbundance;
             if (this.dropRng() < zc.coinDropChance) this.dropItem('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
             if (this.dropRng() < zc.weaponDropChance * items) this.dropItem(this.dropRng() < 0.5 ? 'gun' : 'grenade', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
             if (this.dropRng() < zc.fuelDropChance * items) this.dropItem('fuel', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
@@ -1062,6 +1255,15 @@ export class Game {
         const car = this.vehicle.root.position;
         const d = Math.hypot(car.x - x, car.z - z);
         this.followCam.shake(Math.max(0, 0.9 * (1 - d / 40)));
+        // PvP: our own grenade / rocket hurts the players it catches (the thrower decides, like bullets).
+        const ours = by === undefined || by === this.net?.session.myId;
+        if (this.net?.pvp && ours && (kind === 'grenade' || kind === 'rocket')) {
+            for (const r of this.net.targetable()) {
+                const p = r.car!.root.position;
+                const dmg = blastDamage(Math.hypot(p.x - x, p.z - z), radius);
+                if (dmg > 0) this.hitPlayer(r.id, dmg, kind === 'rocket' ? 'Rocket' : 'Grenade');
+            }
+        }
         if (this.mirrorsHorde) {
             // Guest: the horde is the host's. Our own grenade / rocket: ask the host to blast it.
             // (A crawler going off was the host's doing already.)
@@ -1077,7 +1279,7 @@ export class Game {
         }
         if (kind === 'crawler' && d < radius) {
             const k = 1 - d / radius;
-            if (!this.cheats.invincible) {
+            if (!this.cheats.invincible && !this.shielded) {
                 const lost = applyDamage(this.stats, ex.crawlerDamage * k * VehicleConfig.durability.damageTaken);
                 if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
             }
@@ -1206,6 +1408,7 @@ export class Game {
         const manual = this.settings.aimMode === 'manual' && !this.touch;
         this.aimHandle = -1;
         let rival: Rival | null = null;
+        let foe: RemotePlayer | null = null;
         let aim: THREE.Vector3 | null = null;
         // No rounds left: nothing to aim at (no reticle either).
         if (this.weapons.hasGun && this.weapons.ammo > 0) {
@@ -1226,6 +1429,14 @@ export class Game {
                 this.aimHandle = -1;
                 aim = this.rivals.targetPoint(rival, this.aimTarget);
             }
+            // PvP: other players too, all round like rivals (they come at you from behind). Nearest wins.
+            foe = this.nearestFoe(dx, dz, manual ? w.manualCone : Math.PI, aim ? Math.min(range, aim.distanceTo(car)) : range);
+            if (foe) {
+                this.aimHandle = -1;
+                rival = null;
+                const fp = foe.car!.root.position;
+                aim = this.aimTarget.set(fp.x, fp.y + 0.8, fp.z);
+            }
             // Manual with nothing in the crosshair: shoot where the camera looks anyway (the tracer stops at the gun's range).
             if (!aim && manual) aim = this.weapons.muzzlePosition(this.aimTarget).addScaledVector(this.bearingDir, this.weapons.weapon.range);
         }
@@ -1233,12 +1444,13 @@ export class Game {
         if (pressed && !this.weapons.hasGun) this.hud.toast('No gun yet — look for a rifle (blue beam)', 2, 'ammo');
         else if (pressed && this.weapons.ammo <= 0) this.hud.toast('Out of ammo — find another rifle', 2, 'ammo');
         // Automatic aim only pulls the trigger when it has a target (no wasted rounds).
-        const trigger = this.input.isDown('fire') && (manual || this.aimHandle >= 0 || rival !== null);
+        const trigger = this.input.isDown('fire') && (manual || this.aimHandle >= 0 || rival !== null || foe !== null);
         if (this.weapons.update(dt, aim, trigger)) {
             this.audio?.gunshot();
             // Grenades and rockets do their damage when they land (see detonate).
             const gun = this.weapons.weapon;
             if (rival && gun.shot === 'bullet') this.rivals.hurt(rival, Math.max(1, gun.damage), true);
+            if (foe && gun.shot === 'bullet') this.hitPlayer(foe.id, PvpConfig.bulletDamage * Math.max(1, gun.damage), gun.name);
             if (this.aimHandle >= 0 && this.zombies && this.mirrorsHorde) {
                 // Guest: tell the host which zombies the bullets hit; it sends the result back.
                 const from = this.weapons.muzzlePosition(new THREE.Vector3());
@@ -1266,7 +1478,7 @@ export class Game {
         }
         // Reticle over the target (screen pixels).
         this.reticle = null;
-        if (this.aimHandle >= 0 || rival) {
+        if (this.aimHandle >= 0 || rival || foe) {
             const p = _screen.copy(this.aimTarget).project(this.camera);
             if (p.z < 1) this.reticle = { x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight };
         }
@@ -1289,6 +1501,8 @@ export class Game {
         if (group) return out.set(group.x, car.y, group.z);
         const rival = this.rivals.findTarget(car.x, car.z, 0, 1, Math.PI, w.throwRange, () => true);
         if (rival) return this.rivals.targetPoint(rival, out);
+        const foe = this.nearestFoe(0, 1, Math.PI, w.throwRange);
+        if (foe) return out.copy(foe.car!.root.position);
         return out.set(car.x + Math.sin(this.vehicle.yaw) * 10, car.y, car.z + Math.cos(this.vehicle.yaw) * 10);
     }
 
@@ -1464,6 +1678,7 @@ export class Game {
     /** Per frame while playing: pickups, warnings and the ways a run ends. */
     private survival(dt: number, carWX: number, carWZ: number): void {
         const cfg = GameplayConfig;
+        this.shieldTime = Math.max(0, this.shieldTime - dt);
         // Pickups: use them now if they're needed, otherwise keep them for later.
         const inv = this.stats.inventory;
         const full = (t: Carried) => this.meter(t) >= cfg.pickups.storeAbove;
@@ -1524,12 +1739,12 @@ export class Game {
         this.updateWeapons(dt);
 
         // How a run ends.
-        if (this.stats.health <= 0) { this.endRun('Your truck is wrecked'); return; }
+        if (this.stats.health <= 0) { this.wreck('Your truck is wrecked'); return; }
         if (fuel <= 0 && !this.refuel) {
             this.emptyTime += dt;
             this.stalledTime = Math.abs(this.vehicle.physics.speed) < 0.8 ? this.stalledTime + dt : 0;
             if (this.stalledTime > cfg.run.stalledSeconds || this.emptyTime > cfg.run.maxCoastSeconds) {
-                this.endRun('Out of fuel — stranded in the wild');
+                this.wreck('Out of fuel — stranded in the wild');
             }
         }
     }
@@ -1626,6 +1841,7 @@ export class Game {
 
         this.vehicle.render(this.time.alpha);
         this.net?.update(this.time.frameDt, playing, this._state !== 'menu' && this._state !== 'loading' && !this.hud.el.hidden);
+        if (this._state === 'wrecked') this.tickRespawn(this.time.frameDt);
         this.dashboard.visible = this._state !== 'menu' && this.followCam.mode === 'cockpit' && VehicleConfig.layout.dashboard;
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
@@ -1649,7 +1865,9 @@ export class Game {
         this.water?.update(dt, carWX, carWZ);
         this.dust.update(dt, this.vehicle.physics, this.controller.state.throttle,
             this.dayNight.state.daylight * (1 - gloom), this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))));
-        this.dayNight.update(playing ? dt : 0);
+        // In a match the world doesn't stop while we're paused or wrecked: the host's clock is everyone's.
+        const worldDt = playing ? dt : this.net && (this._state === 'paused' || this._state === 'wrecked') ? this.time.frameDt : 0;
+        this.dayNight.update(worldDt);
         // Dusk and dawn: tell the player the rules are changing.
         const light = this.dayNight.state.daylight;
         if (playing && this.lastDaylight >= 0.45 && light < 0.45) {
@@ -1665,7 +1883,7 @@ export class Game {
         this.lastDaylight = light;
         // Weather: showers come and go while playing; rain tints the light, closes the fog in,
         // drums on the roof and makes the ground slippery.
-        if (this.weather.update(playing ? dt : 0)) this.hud.toast('Rain — the ground is getting slippery', 2.6, 'rain');
+        if (this.weather.update(worldDt)) this.hud.toast('Rain — the ground is getting slippery', 2.6, 'rain');
         const strike = this.weather.lightning(playing ? dt : 0);
         if (strike !== null) this.audio?.thunder(strike);
         this.weather.tint(this.dayNight.state);

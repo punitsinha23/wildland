@@ -7,9 +7,10 @@ import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { Vehicle } from '@/vehicle/Vehicle';
 import type { SurfaceQuery } from '@/vehicle/VehiclePhysics';
 import type { NetSession } from '@/net/NetSession';
-import { packCar, unpackCar, type GameMsg, type MatchInfo } from '@/net/Protocol';
+import { packCar, PLAYER_COLORS, unpackCar, type GameMsg, type MatchInfo } from '@/net/Protocol';
 import { RemoteCars, RemotePlayer } from '@/net/RemotePlayer';
 import type { CarHits, ZombieManager, ZombieReport, ZombieTarget } from '@/gameplay/zombies/ZombieManager';
+import type { FriendPlace } from '@/gameplay/Respawn';
 
 /** Own car updates per second while driving, and while paused / on the game-over screen. */
 const SEND_HZ = 20;
@@ -160,6 +161,34 @@ export class NetPlay {
         this.fx.nades.push(r1(o.toWorldX(x)), r1(y), r1(o.toWorldZ(z)), by);
     }
 
+    /** PvP is on: players can hurt each other. */
+    get pvp(): boolean { return this.match.mode === 'pvp'; }
+
+    /** Friends' cars that can be hit right now: drawn, and not wrecked. */
+    targetable(): RemotePlayer[] {
+        const out: RemotePlayer[] = [];
+        for (const r of this.remotes.values()) if (r.shown && r.car && r.state.health > 0) out.push(r);
+        return out;
+    }
+
+    /** A player's name and colour (for the kill feed); ourselves included. */
+    who(id: number): { name: string; color: string } {
+        const p = this.session.players.find((q) => q.id === id);
+        return { name: p?.name || 'Someone', color: PLAYER_COLORS[(p?.seat ?? 0) % PLAYER_COLORS.length] };
+    }
+
+    /** Where each friend's car is now (WORLD), its heading and health: for respawning next to one. */
+    friendPlaces(): FriendPlace[] {
+        const out: FriendPlace[] = [];
+        for (const r of this.remotes.values()) {
+            if (!r.shown) continue;
+            const s = r.state;
+            _fwd.set(0, 0, 1).applyQuaternion(_q.set(s.qx, s.qy, s.qz, s.qw));
+            out.push({ x: s.x, z: s.z, yaw: Math.atan2(_fwd.x, _fwd.z), health: s.health });
+        }
+        return out;
+    }
+
     /** Friends on the compass, by bearing and distance from (carWX, carWZ) (WORLD). */
     markers(carWX: number, carWZ: number, bearing: (dx: number, dz: number) => number): FriendMarker[] {
         const out: FriendMarker[] = [];
@@ -296,5 +325,6 @@ export class NetPlay {
 
 const _v = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+const _q = new THREE.Quaternion();
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const r2 = (v: number) => Math.round(v * 100) / 100;

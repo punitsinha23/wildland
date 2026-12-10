@@ -123,4 +123,19 @@ describe('difficulty and pickups', () => {
         expect(ids(l.easy.items).length).toBeGreaterThan(medium.length);
         for (const id of hard) expect(medium).toContain(id);
     });
+
+    it('a match has about twice the pickups, the solo ones included', () => {
+        const gen = new TerrainGenerator('difficulty-test');
+        const ids = (abundance: number) => {
+            const out: string[] = [];
+            for (let z = -8; z < 8; z++) for (let x = -8; x < 8; x++) {
+                out.push(...pickupsInCell(gen, x, z, 0, 0, GameplayConfig.pickups, abundance).map((p) => p.id));
+            }
+            return out;
+        };
+        const medium = GameplayConfig.difficultyLevels.medium.items;
+        const solo = ids(medium), match = ids(medium * GameplayConfig.multiplayer.items);
+        expect(match.length).toBeGreaterThan(solo.length * 1.6);
+        for (const id of solo) expect(match).toContain(id); // same world, just more in it
+    });
 });

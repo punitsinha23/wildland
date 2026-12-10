@@ -108,7 +108,15 @@ export type GameMsg =
     /** Host → everyone: something dropped (by a zombie or the boss), with its id for everyone. */
     | { k: 'drop'; id: string; type: string; x: number; y: number; z: number; v: number; a: number }
     /** Anyone → everyone: these pickups were taken (gone for all). */
-    | { k: 'taken'; ids: string[] };
+    | { k: 'taken'; ids: string[] }
+    // --- fighting each other (MP3, PvP mode only) ---
+    /**
+     * Attacker → victim: you lost `dmg` health (0..1) to my `w` (weapon name, or 'Ram').
+     * (x, z): where the attacker is (WORLD), for the hit arrow. The attacker decides; no checks.
+     */
+    | { k: 'hit'; dmg: number; w: string; x: number; z: number }
+    /** Anyone → everyone: I went down. `by`: the player who gets the kill (-1: nobody), `w`: how. */
+    | { k: 'down'; by: number; w: string };
 
 /** A car as it goes over the wire. */
 export interface CarState {
