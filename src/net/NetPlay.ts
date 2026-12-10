@@ -92,7 +92,7 @@ export class NetPlay {
         this.sendTimer -= dt > 0 ? dt : 1 / 60; // paused frames have dt = 0: keep a heartbeat anyway
         if (this.sendTimer <= 0) {
             this.sendTimer = 1 / (active ? SEND_HZ : IDLE_SEND_HZ);
-            this.sendCar(now);
+            this.sendCar(now, active);
         }
         // Host: the clock and the weather. (Guests take them from the host's 'env' messages.)
         if (this.isHost) {
@@ -205,15 +205,20 @@ export class NetPlay {
         }
     }
 
-    private sendCar(now: number): void {
+    /**
+     * `moving` false (paused, wrecked): the car is standing still, whatever velocity its frozen
+     * body still holds. Sending that velocity made friends' screens run the car on ahead between
+     * updates and snap it back at each one (a jittery parked car with spinning wheels).
+     */
+    private sendCar(now: number, moving: boolean): void {
         const v = this.deps.vehicle();
         const p = v.position, q = v.quaternion, lv = v.body.linvel();
         const front = v.physics.wheels.find((w) => w.isFront);
         this.session.send({ k: 'car', ts: Math.round(now), s: packCar({
             x: this.deps.origin.toWorldX(p.x), y: p.y, z: this.deps.origin.toWorldZ(p.z),
             qx: q.x, qy: q.y, qz: q.z, qw: q.w,
-            vx: lv.x, vy: lv.y, vz: lv.z,
-            steer: front?.steerAngle ?? 0, speed: v.physics.speed, health: this.deps.health(),
+            vx: moving ? lv.x : 0, vy: moving ? lv.y : 0, vz: moving ? lv.z : 0,
+            steer: front?.steerAngle ?? 0, speed: moving ? v.physics.speed : 0, health: this.deps.health(),
         }) });
     }
 

@@ -68,3 +68,36 @@ describe('snapshot interpolation', () => {
         expect(b.latest!.x).toBe(1);
     });
 });
+
+describe('a paused friend', () => {
+    it('stays perfectly still between slow updates when it says it is not moving', () => {
+        const b = new SnapshotBuffer();
+        const out = emptyCar();
+        const xs = new Set<number>();
+        // 4 updates a second, a little jittery, the car parked at x = 50 with zero velocity.
+        for (let i = 0; i < 20; i++) {
+            const sent = i * 250;
+            b.push(sent, car(50, 0), sent + 40 + (i % 3) * 25);
+            for (let f = 0; f < 15; f++) {
+                b.sample(sent + 40 + f * 16.7, out);
+                xs.add(Math.round(out.x * 1000) / 1000);
+            }
+        }
+        expect([...xs]).toEqual([50]);
+    });
+
+    it('(the old bug) a stale velocity made it run ahead and snap back', () => {
+        const b = new SnapshotBuffer();
+        const out = emptyCar();
+        let min = Infinity, max = -Infinity;
+        for (let i = 0; i < 20; i++) {
+            const sent = i * 250;
+            b.push(sent, car(50, 8), sent + 40); // parked, but still reporting 8 m/s
+            for (let f = 0; f < 15; f++) {
+                b.sample(sent + 40 + f * 16.7, out);
+                min = Math.min(min, out.x); max = Math.max(max, out.x);
+            }
+        }
+        expect(max - min).toBeGreaterThan(0.5); // metres of jitter: why paused cars now send zero velocity
+    });
+});
