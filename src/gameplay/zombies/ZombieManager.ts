@@ -321,6 +321,27 @@ export class ZombieManager {
     }
 
     /**
+     * We've just become the host (the old one left): the zombies we were drawing from their
+     * snapshots become ours to run, where they stand, chasing if it's night. Each gets a new
+     * `gen`, so the other players' screens pick them up afresh from our first snapshot.
+     */
+    adoptMirrored(night: number): void {
+        for (const z of this.pool) {
+            if (!z.alive) continue;
+            if (z.state === 'dying') { z.alive = false; continue; }
+            const { type, x, y, z: zz, yaw, scale } = z;
+            const tint = z.tint.clone();
+            const state: ZState = type === 'boss' || night > 0.5 || z.state === 'chase' || z.state === 'attack' ? 'chase' : 'wander';
+            this.place(z, type, x, y, zz, state);
+            z.yaw = yaw;
+            z.scale = scale;
+            z.tint.copy(tint);
+            z.fade = 1; // already on screen: no fade-in
+        }
+        this.bossQueue = null;
+    }
+
+    /**
      * Guest, every frame: glide each zombie to where the host last put it, play its animation,
      * groan now and then (near `car`, RENDER space), and draw. Only `voices` is filled in.
      */

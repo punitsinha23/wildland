@@ -237,3 +237,31 @@ export function describeRun(s: RunSnapshot): string {
     const night = st.nights === 0 ? 'Day 1' : `${st.nights} ${st.nights === 1 ? 'night' : 'nights'} survived`;
     return `${GameplayConfig.difficultyLevels[toDifficultyLevel(s.difficulty)].name} · ${night} · ${st.kills} zombies · ${st.coins} coins`;
 }
+
+/**
+ * A co-op world to carry on later (multiplayer): the world (seed, difficulty, time of day,
+ * pickups already taken) and the saving player's truck, where it stood. Kept apart from the
+ * single-player save. Its coins were banked when the match was left, so they aren't restored.
+ */
+export const COOP_WORLD_KEY = 'coop.v1';
+
+/** A saved co-op world, and the room it was played in (to go back into it, or open it again under the same code). */
+export interface CoopWorld extends SavedRun { room: string | null }
+
+export function saveCoopWorld(seed: string, snap: RunSnapshot, room?: string | null, store: SaveService = saves): boolean {
+    const s: SavedRun & { room: string | null } = { ...structuredClone(snap), version: 1, seed, savedAt: Date.now(), runId: 'coop', bankedCoins: 0, room: room ?? null };
+    return store.save(COOP_WORLD_KEY, s);
+}
+
+export function loadCoopWorld(store: SaveService = saves): CoopWorld | null {
+    const raw = store.load<unknown>(COOP_WORLD_KEY);
+    const s = sanitizeSavedRun(raw);
+    if (!s) return null;
+    s.stats.coins = 0; // already in the bank
+    const room = isRecord(raw) && typeof raw.room === 'string' && /^[A-Z]{4}$/.test(raw.room) ? raw.room : null;
+    return { ...s, room };
+}
+
+export function clearCoopWorld(store: SaveService = saves): boolean {
+    return store.remove(COOP_WORLD_KEY);
+}

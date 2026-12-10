@@ -23,12 +23,13 @@ export class PauseMenu extends Layer {
     private saveBtn: HTMLButtonElement;
     private saveTimer = 0;
     private quitLabel = h('span', {}, 'Quit to menu');
+    private saveLabel = h('span', {}, 'Save game');
     /** Hidden in a match: a restart would reset the shared world (and the clock) for everyone. */
     private restartBtn: HTMLElement;
 
     constructor(a: PauseActions) {
         super('pause dim');
-        this.saveBtn = h('button', { class: 'btn wide', onclick: a.save }, icon('save'), 'Save game');
+        this.saveBtn = h('button', { class: 'btn wide', onclick: a.save }, icon('save'), this.saveLabel);
         this.restartBtn = confirmButton('btn wide', ['Restart run'], 'Tap again: lose this run', () => a.hasSave() || a.hasUnsaved(), a.restart);
         this.el.append(h('div', { class: 'menu-wrap' },
             h('div', { class: 'panel' },
@@ -50,9 +51,11 @@ export class PauseMenu extends Layer {
      * `saveBlocked`: zombies are chasing, so no saving this time. `multiplayer`: no saving at all
      * (coins are banked when you leave), and the world doesn't stop for the others.
      */
-    open(bindings: Bindings, saveStatus: string, saveBlocked: boolean, multiplayer = false): void {
+    open(bindings: Bindings, saveStatus: string, saveBlocked: boolean, multiplayer = false, coop = false): void {
         this.side.replaceChildren(controlsCard(bindings));
-        this.saveBtn.hidden = multiplayer;
+        // A co-op world can be saved to carry on later; a battle can't.
+        this.saveBtn.hidden = multiplayer && !coop;
+        this.saveLabel.textContent = multiplayer ? 'Save this world' : 'Save game';
         this.restartBtn.hidden = multiplayer;
         this.quitLabel.textContent = multiplayer ? 'Leave the match' : 'Quit to menu';
         this.saveBtn.disabled = saveBlocked;
@@ -75,7 +78,7 @@ export class PauseMenu extends Layer {
         this.saveBtn.classList.remove('save-failed');
         this.saveBtn.classList.add('saved');
         this.saveTimer = window.setTimeout(() => {
-            this.saveBtn.replaceChildren(icon('save'), 'Save game');
+            this.saveBtn.replaceChildren(icon('save'), this.saveLabel); // keep the live label ('Save this world' in co-op)
             this.saveBtn.classList.remove('saved');
         }, bankedNow > 0 ? 1800 : 1500);
     }
@@ -88,7 +91,7 @@ export class PauseMenu extends Layer {
         this.saveBtn.classList.add('save-failed');
         this.setSaveStatus('Could not save — browser storage is blocked or full.', true);
         this.saveTimer = window.setTimeout(() => {
-            this.saveBtn.replaceChildren(icon('save'), 'Save game');
+            this.saveBtn.replaceChildren(icon('save'), this.saveLabel);
             this.saveBtn.classList.remove('save-failed');
         }, 2000);
     }

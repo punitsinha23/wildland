@@ -7,7 +7,7 @@
  */
 
 /** Bumped when messages change shape: an old page and a new relay refuse each other. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_PLAYERS = 4;
 /** Room codes: 4 letters, no look-alikes (I/O/0/1). */
 export const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -20,13 +20,18 @@ export const REJOIN_GRACE_SECONDS = 45;
 /** Player colours by seat (CSS hex). */
 export const PLAYER_COLORS = ['#ffb43c', '#4fc3ff', '#7be36a', '#ff6fb1'] as const;
 
-export type GameMode = 'coop' | 'pvp' | 'lastStanding';
-export const GAME_MODES: readonly GameMode[] = ['coop', 'pvp', 'lastStanding'];
+/**
+ * co-op: survive together; a wreck is a respawn next to a friend; it never ends (save it, come back).
+ * battle: everyone against everyone (zombies too), one life each; the last one driving wins.
+ */
+export type GameMode = 'coop' | 'battle';
+export const GAME_MODES: readonly GameMode[] = ['coop', 'battle'];
 export const MODE_INFO: Record<GameMode, { name: string; hint: string }> = {
-    coop: { name: 'Co-op', hint: 'Survive the zombies together.' },
-    pvp: { name: 'PvP', hint: 'Fight each other. The zombies are still about.' },
-    lastStanding: { name: 'Last one standing', hint: 'No friendly fire: who survives longest?' },
+    coop: { name: 'Co-op', hint: 'Survive the zombies together. Wrecked? You\'re back next to a friend. Save the world and carry on later.' },
+    battle: { name: 'Battle', hint: 'Shoot, blast and ram each other — the zombies are still about. One life each: the last one driving wins.' },
 };
+/** Seconds a dropped host has to come back before another player takes over the world. */
+export const HOST_HANDOVER_SECONDS = 8;
 
 export interface PlayerInfo {
     id: number;
@@ -44,6 +49,8 @@ export interface MatchInfo {
     seed: string;
     difficulty: string;
     mode: GameMode;
+    /** Where everyone starts (WORLD x, z), when not the world's own spawn: a saved co-op world carried on. */
+    spawn?: { x: number; z: number };
 }
 
 export interface RoomInfo {
@@ -57,12 +64,15 @@ export interface RoomInfo {
 
 /** Browser → relay. */
 export type ClientMsg =
-    | { t: 'create'; v: number; name: string; vehicle: string }
+    /** `code`: open the room under this code if it's free (a saved co-op world, so friends keep the code they know). */
+    | { t: 'create'; v: number; name: string; vehicle: string; code?: string }
     | { t: 'join'; v: number; code: string; name: string; vehicle: string }
     | { t: 'rejoin'; v: number; code: string; token: string }
     | { t: 'ready'; ready: boolean }
     | { t: 'mode'; mode: GameMode }
-    | { t: 'start'; seed: string; difficulty: string }
+    | { t: 'start'; seed: string; difficulty: string; spawn?: { x: number; z: number } }
+    /** Host: the match is over (a battle was won); the room goes back to the lobby. */
+    | { t: 'end' }
     | { t: 'leave' }
     /** Passed on to everyone else in the room, or only to `to`. */
     | { t: 'game'; to?: number; m: GameMsg };
@@ -72,6 +82,8 @@ export type ServerMsg =
     | { t: 'joined'; id: number; token: string; room: RoomInfo }
     | { t: 'room'; room: RoomInfo }
     | { t: 'start'; match: MatchInfo }
+    /** The match is over: back to the lobby (still in the room). */
+    | { t: 'end' }
     | { t: 'error'; reason: string }
     /** The room is gone (host left, or it timed out). */
     | { t: 'closed'; reason: string }
@@ -116,7 +128,9 @@ export type GameMsg =
      */
     | { k: 'hit'; dmg: number; w: string; x: number; z: number }
     /** Anyone → everyone: I went down. `by`: the player who gets the kill (-1: nobody), `w`: how. */
-    | { k: 'down'; by: number; w: string };
+    | { k: 'down'; by: number; w: string }
+    /** Host → everyone: the battle is over. `order`: everyone, winner first then by how long they lasted. */
+    | { k: 'over'; order: number[] };
 
 /** A car as it goes over the wire. */
 export interface CarState {

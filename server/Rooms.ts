@@ -4,8 +4,8 @@
  * lobby (names, ready, mode, Start) and passes game messages on; it runs no game logic.
  */
 import {
-    cleanCode, cleanName, CODE_LENGTH, CODE_LETTERS, isGameMode, MAX_MESSAGE_BYTES, MAX_PLAYERS, PROTOCOL_VERSION,
-    REJOIN_GRACE_SECONDS, type ClientMsg, type GameMode, type MatchInfo, type RoomInfo, type ServerMsg,
+    cleanCode, cleanName, CODE_LENGTH, CODE_LETTERS, HOST_HANDOVER_SECONDS, isGameMode, MAX_MESSAGE_BYTES, MAX_PLAYERS,
+    PROTOCOL_VERSION, REJOIN_GRACE_SECONDS, type ClientMsg, type GameMode, type MatchInfo, type RoomInfo, type ServerMsg,
 } from '../src/net/Protocol.ts';
 
 /** One connection (a WebSocket in relay.ts). */
@@ -31,11 +31,15 @@ interface Room {
     mode: GameMode;
     players: Seat[];
     match: MatchInfo | null;
+    /** Running while the host is disconnected: when it fires, another player takes over. */
+    handover: ReturnType<typeof setTimeout> | null;
 }
 
 export interface RoomsOptions {
     /** Seconds a dropped player keeps their seat. */
     graceSeconds?: number;
+    /** Seconds a dropped host has before someone else becomes host. */
+    handoverSeconds?: number;
     /** Random 0..1 (tests pass a seeded one). */
     random?: () => number;
     /** Rejoin tokens (default: crypto.randomUUID). */
@@ -48,12 +52,14 @@ export class Rooms {
     private where = new Map<Conn, { room: Room; player: Seat }>();
     private nextId = 1;
     private graceMs: number;
+    private handoverMs: number;
     private random: () => number;
     private makeToken: () => string;
     private log: (line: string) => void;
 
     constructor(o: RoomsOptions = {}) {
         this.graceMs = (o.graceSeconds ?? REJOIN_GRACE_SECONDS) * 1000;
+        this.handoverMs = (o.handoverSeconds ?? HOST_HANDOVER_SECONDS) * 1000;
         this.random = o.random ?? Math.random;
         this.makeToken = o.token ?? (() => crypto.randomUUID());
         this.log = o.log ?? (() => {});
@@ -89,11 +95,22 @@ export class Rooms {
                 const seed = typeof msg.seed === 'string' ? msg.seed.slice(0, 32) : '';
                 const difficulty = typeof msg.difficulty === 'string' ? msg.difficulty.slice(0, 16) : 'medium';
                 if (!seed) return this.error(conn, 'No world seed.');
+                if (room.mode === 'battle' && room.players.length < 2) return this.error(conn, 'A battle needs at least 2 players.');
                 room.match = { seed, difficulty, mode: room.mode };
+                const sp = msg.spawn;
+                if (room.mode === 'coop' && sp && Number.isFinite(sp.x) && Number.isFinite(sp.z)) room.match.spawn = { x: sp.x, z: sp.z };
                 this.log(`room ${room.code}: started (${room.mode}, ${room.players.length} players)`);
                 this.broadcast(room, { t: 'start', match: room.match });
                 return this.broadcastRoom(room);
             }
+            case 'end':
+                // The battle was won: back to the lobby, everyone un-ready, ready for another.
+                if (player.id !== room.hostId || !room.match) return;
+                room.match = null;
+                for (const p of room.players) p.ready = false;
+                this.log(`room ${room.code}: match over`);
+                this.broadcast(room, { t: 'end' });
+                return this.broadcastRoom(room);
             case 'leave':
                 return this.remove(room, player, 'left');
             case 'game': {
@@ -120,15 +137,24 @@ export class Rooms {
         if (player.conn !== conn) return; // already replaced by a rejoin
         player.conn = null;
         player.dropTimer = setTimeout(() => this.remove(room, player, 'timed out'), this.graceMs);
+        // The host runs the world for everyone: if they don't come back soon, someone else takes it on.
+        if (player.id === room.hostId && !room.handover) {
+            room.handover = setTimeout(() => {
+                room.handover = null;
+                const host = room.players.find((p) => p.id === room.hostId);
+                if (host && !host.conn) this.newHost(room);
+            }, this.handoverMs);
+        }
         this.broadcastRoom(room);
     }
 
     private create(conn: Conn, msg: Extract<ClientMsg, { t: 'create' }>): void {
         if (msg.v !== PROTOCOL_VERSION) return this.error(conn, 'Your game is out of date: reload the page.');
         this.detach(conn);
-        let code: string;
-        do code = this.makeCode(); while (this.rooms.has(code));
-        const room: Room = { code, hostId: 0, mode: 'coop', players: [], match: null };
+        const wanted = cleanCode(msg.code);
+        let code = wanted && !this.rooms.has(wanted) ? wanted : '';
+        while (!code || this.rooms.has(code)) code = this.makeCode();
+        const room: Room = { code, hostId: 0, mode: 'coop', players: [], match: null, handover: null };
         this.rooms.set(code, room);
         const player = this.seat(room, conn, msg.name, msg.vehicle);
         room.hostId = player.id;
@@ -142,6 +168,7 @@ export class Rooms {
         const room = code ? this.rooms.get(code) : undefined;
         if (!room) return this.error(conn, 'No room with that code.');
         if (room.players.length >= MAX_PLAYERS) return this.error(conn, `That room is full (${MAX_PLAYERS} players).`);
+        if (room.match?.mode === 'battle') return this.error(conn, 'A battle is on in that room: join when it\'s over.');
         this.detach(conn);
         const player = this.seat(room, conn, msg.name, msg.vehicle);
         this.welcome(room, player);
@@ -191,23 +218,36 @@ export class Rooms {
         this.broadcastRoom(room, player);
     }
 
-    /** Take `player` out; if they were the host, the room closes for everyone (v1: no host migration). */
+    /**
+     * Take `player` out. If they were the host, another player becomes host and the world
+     * carries on for them; the room closes only when the last player has gone.
+     */
     private remove(room: Room, player: Seat, why: string): void {
         if (player.dropTimer) clearTimeout(player.dropTimer);
         if (player.conn) this.where.delete(player.conn);
         room.players = room.players.filter((p) => p !== player);
-        if (player.id === room.hostId || room.players.length === 0) {
-            this.log(`room ${room.code}: closed (host ${why})`);
-            for (const p of room.players) {
-                if (p.dropTimer) clearTimeout(p.dropTimer);
-                if (p.conn) {
-                    this.send(p.conn, { t: 'closed', reason: 'The host left: the match is over.' });
-                    this.where.delete(p.conn);
-                }
-            }
+        if (room.players.length === 0) {
+            if (room.handover) clearTimeout(room.handover);
+            this.log(`room ${room.code}: closed (last player ${why})`);
             this.rooms.delete(room.code);
             return;
         }
+        if (player.id === room.hostId) {
+            this.log(`room ${room.code}: host ${why}`);
+            this.newHost(room);
+            return;
+        }
+        this.broadcastRoom(room);
+    }
+
+    /** Someone else becomes host: the first player still connected (by seat), else the first at all. */
+    private newHost(room: Room): void {
+        if (room.handover) { clearTimeout(room.handover); room.handover = null; }
+        const bySeat = [...room.players].sort((a, b) => a.seat - b.seat);
+        const next = bySeat.find((p) => p.conn && p.id !== room.hostId) ?? bySeat.find((p) => p.id !== room.hostId);
+        if (!next) return;
+        room.hostId = next.id;
+        this.log(`room ${room.code}: ${next.name} is the host now`);
         this.broadcastRoom(room);
     }
 

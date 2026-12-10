@@ -193,3 +193,22 @@ export const VehicleConfig = {
 };
 
 export type VehicleConfigType = typeof VehicleConfig;
+
+/**
+ * Tyre traction for every vehicle, on top of each one's own tyre tune (and upgrades).
+ * Tuned so the tyres slide about 30% less than the original tune: less scrub and pushing wide in
+ * fast corners, the same turn rate, and slides (handbrake, mud, rain) still happen.
+ * - `sideSlip`: share of the sideways slide a tyre lets through each step (1 = as tuned, 0.7 = 30% less).
+ * - `friction`: multiplier on tyre friction (μ): how hard a tyre can push before it lets go. It is
+ *   also climbing grip: 1.1 lets the lighter cars flip backwards on 30° hills.
+ * - `cap`: multiplier on the cornering cap. Raise it with care: the cap is what turns a too-hard
+ *   corner into a slide instead of a rollover (1.3 nearly rolls the truck).
+ * - `steerFalloff`: multiplier on each vehicle's `steering.speedFalloff`. At speed the wheels used to
+ *   turn far past what the tyres can hold, so the fronts scrubbed sideways; this trims that.
+ */
+export const TractionConfig = {
+    sideSlip: 0.7,
+    friction: 1,
+    cap: 1,
+    steerFalloff: 1.8,
+};

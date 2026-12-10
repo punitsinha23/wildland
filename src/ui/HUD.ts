@@ -116,6 +116,14 @@ export class HUD {
     private hitArrowLevel = 0;
     /** Multiplayer: who wrecked whom, newest at the bottom. */
     private feedEl = h('div', { class: 'kill-feed', role: 'log' });
+    /** Out of a battle: whose car we're watching, with buttons to switch. */
+    private spectateName = h('b', {});
+    private spectateEl = h('div', { class: 'spectate', role: 'status' },
+        h('button', { class: 'btn small', 'aria-label': 'Watch the previous player', onclick: () => this.onSpectate?.(-1) }, '◀'),
+        h('span', {}, 'Watching ', this.spectateName),
+        h('button', { class: 'btn small', 'aria-label': 'Watch the next player', onclick: () => this.onSpectate?.(1) }, '▶'));
+    /** Spectator arrows pressed (−1 previous, +1 next). */
+    onSpectate?: (step: 1 | -1) => void;
     private refuelFill = h('div', { class: 'fill' });
     private refuelBar = h('div', { class: 'refuel', role: 'status' },
         h('div', { class: 'refuel-label' }, icon('fuel'), 'Refuelling — the truck can\'t move'),
@@ -136,6 +144,7 @@ export class HUD {
         this.healthMeter.title = 'Vehicle health';
         this.compass.append(this.strip);
         this.refuelBar.hidden = true;
+        this.spectateEl.hidden = true;
         this.tipEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.tipTimer = Math.min(this.tipTimer, 0.01); });
         this.buildCompass();
         this.ammoIndicators.append(this.equippedAmmo, this.rifleAmmo, this.weaponSwitch);
@@ -149,6 +158,7 @@ export class HUD {
             h('div', { class: 'tally' }, this.distance, this.nights, this.kills, this.coins, fullscreenButton('pause-btn'), this.pauseBtn),
             this.goal,
             this.feedEl,
+            this.spectateEl,
             this.toastEl,
             this.tipEl,
             this.bannerEl,
@@ -362,6 +372,15 @@ export class HUD {
         while (this.feedEl.childElementCount > 4) this.feedEl.firstElementChild?.remove();
         setTimeout(() => line.classList.add('gone'), seconds * 1000);
         setTimeout(() => line.remove(), seconds * 1000 + 600);
+    }
+
+    /** Out of a battle: show who we're watching (null hides the bar). */
+    setSpectating(who: { name: string; color: string } | null): void {
+        this.spectateEl.hidden = !who;
+        this.el.classList.toggle('is-spectating', !!who);
+        if (!who) return;
+        this.spectateName.textContent = who.name;
+        this.spectateName.style.color = who.color;
     }
 
     /** Big message across the middle of the screen (start of a run, nightfall). */

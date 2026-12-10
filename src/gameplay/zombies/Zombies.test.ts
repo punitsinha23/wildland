@@ -306,6 +306,22 @@ describe('multiplayer horde', () => {
         guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
         expect(guest.pool[a].alive).toBe(false);
     });
+
+    it('a guest who becomes host takes over the zombies where they stand, and they come for it', () => {
+        const host = setup(), guest = setup();
+        const a = host.put('runner', 0, 30, 'chase');
+        const id = (v: number) => v;
+        guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
+        const oldGen = guest.zm.genOf(a);
+        guest.zm.adoptMirrored(1); // night: they chase
+        expect(guest.pool[a].alive).toBe(true);
+        expect(guest.pool[a].x).toBe(0);
+        expect(guest.pool[a].z).toBe(30);
+        expect(guest.zm.genOf(a)).not.toBe(oldGen); // the other screens see it as new
+        // Now it runs on this machine: it heads for our truck at the origin.
+        for (let i = 0; i < 120; i++) guest.zm.update(1 / 60, { ...guest.ctx(), night: 1 });
+        expect(Number(guest.pool[a].z)).toBeLessThan(25);
+    });
 });
 
 describe('multiplayer horde: two trucks side by side', () => {

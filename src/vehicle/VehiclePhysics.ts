@@ -6,6 +6,7 @@ import type { VehicleConfigType } from '@/config/VehicleConfig';
 import { SurfaceProperties, type SurfaceType } from '@/world/Surface';
 import { WheelState, suspensionForce } from '@/vehicle/Suspension';
 import { Drivetrain } from '@/vehicle/Drivetrain';
+import { TractionConfig } from '@/config/VehicleConfig';
 
 /** Ground lookup for tire grip. Anything that isn't terrain counts as dirt. */
 export type SurfaceQuery = (x: number, z: number, collider: RAPIER.Collider) => SurfaceType;
@@ -168,7 +169,7 @@ export class VehiclePhysics {
         });
 
         // --- Driver intent → direction, drive and brake amounts ----------------
-        const maxSteer = THREE.MathUtils.degToRad(cfg.steering.maxAngle) / (1 + absSpeed * cfg.steering.speedFalloff);
+        const maxSteer = THREE.MathUtils.degToRad(cfg.steering.maxAngle) / (1 + absSpeed * cfg.steering.speedFalloff * TractionConfig.steerFalloff);
         const steerAngle = controls.steer * maxSteer;
 
         // Moving forward: W drives, S brakes. Moving backward: S drives, W brakes.
@@ -263,15 +264,19 @@ export class VehiclePhysics {
 
             // Cornering stability cap: excess lateral demand becomes a slide instead of a
             // rollover. Keep the slope compensation separate so parked vehicles can still hold hills.
-            const lateralCap = cfg.tire.maxLateralAccel * wheelMass * dt;
+            // Traction (every vehicle): how much of the sideways slide the tyre takes out each step,
+            // and how much cornering it holds before letting go.
+            const tr = TractionConfig;
+            const sideGrip = 1 - (1 - cfg.tire.grip) * tr.sideSlip;
+            const lateralCap = cfg.tire.maxLateralAccel * tr.cap * wheelMass * dt;
             const corneringImp = parked ? 0 : THREE.MathUtils.clamp(
-                -vS * wheelMass * cfg.tire.grip, -lateralCap, lateralCap,
+                -vS * wheelMass * sideGrip, -lateralCap, lateralCap,
             );
             const slopeSideImp = GRAVITY * _tSide.y * wheelMass * dt;
             let latImp = corneringImp + slopeSideImp;
 
             // Friction circle: total tire force ≤ μ · load.
-            let mu = cfg.tire.friction * surface.friction * this.gripScale;
+            let mu = cfg.tire.friction * tr.friction * surface.friction * this.gripScale;
             if (!w.isFront && handbrakeSlide) mu *= cfg.tire.handbrakeRearFriction;
             const maxImp = mu * load * dt;
             const mag = Math.hypot(longImp, latImp);

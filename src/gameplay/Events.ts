@@ -12,6 +12,8 @@ export interface GameEvents {
     zombieKilled: { x: number; z: number; total: number };
     coins: { amount: number; total: number };
     runOver: { reason: string };
+    /** Multiplayer battle won by someone: standings winner first (`me`: this player), our prize. */
+    battleOver: { standings: { id: number; name: string; color: string; me: boolean }[]; won: boolean; prize: number };
 }
 
 /** Tiny typed event bus. */

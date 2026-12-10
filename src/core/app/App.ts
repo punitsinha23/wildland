@@ -2,7 +2,8 @@ import { installRotateCover, isPortraitPhone} from '@/ui/Screen';
 import { BrowserManager } from './BrowserManager';
 import { Garage } from '@/ui/Garage';
 import { saves } from '@/core/SaveService';
-import { clearSavedRun, describeRun, loadSavedRun, SAVED_RUN_KEY, saveRunAndBank, type SavedRun } from '@/gameplay/SaveGame';
+import { clearSavedRun, describeRun, loadCoopWorld, loadSavedRun, SAVED_RUN_KEY, saveCoopWorld, saveRunAndBank, type SavedRun } from '@/gameplay/SaveGame';
+import { MatchResults } from '@/ui/MatchResults';
 import {
     applyUpgrades, equipVehicleAndSave, equipWeaponAndSave, finalizeAndSaveRun, loadProgress, newRunId, PROGRESS_KEY,
     purchaseUpgrade, purchaseVehicle, purchaseWeapon, type BestKey, type Progress,
@@ -47,6 +48,8 @@ export interface Assets {
 const MAX_LOAD_SECONDS = 20;
 /** sessionStorage flag: after a reload for a new seed, go straight into the game. */
 const AUTOPLAY = 'wildlands.autoplay';
+/** Set (sessionStorage) when the host starts a room from a saved co-op world: restore their truck on entering. */
+const COOP_RESUME = 'wildlands.coopResume';
 
 /**
  * The game's screens and how you move between them:
@@ -84,6 +87,9 @@ export class App {
     private pauseMenu: PauseMenu;
     private settingsMenu: SettingsMenu;
     private gameOver: GameOverScreen;
+    private results: MatchResults;
+    /** What the pause menu interrupted (playing, wrecked or spectating), to go back to on Resume. */
+    private pausedFrom: 'playing' | 'wrecked' | 'spectating' = 'playing';
     private bestScreen = new BestScreen();
     private guide = new GuideScreen();
     /** Coins, upgrades and personal bests kept between runs (M8). */
@@ -126,6 +132,10 @@ export class App {
             vehicle: () => this.progress.equipped,
             seed: () => this.mainMenu.seedValue,
             difficulty: () => this.settings.difficulty,
+            coopWorld: () => loadCoopWorld(),
+            describe: (s) => describeRun(s),
+            markResume: () => { try { sessionStorage.setItem(COOP_RESUME, '1'); } catch { /* blocked */ } },
+            clearResume: () => { try { sessionStorage.removeItem(COOP_RESUME); } catch { /* blocked */ } },
         });
         this.netStatus.hidden = true;
         document.body.append(this.netStatus);
@@ -149,6 +159,7 @@ export class App {
         this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings());
         applyBrightness(this.settings);
         this.gameOver = new GameOverScreen(() => this.restart(), () => this.openGarage(), () => this.toMenu());
+        this.results = new MatchResults(() => this.backToLobby(), () => { this.results.hide(); this.toMenu(); });
         this.applySettings();
         
         // Registered after InputManager's listener, which swallows keys while a rebind is waiting.
@@ -220,6 +231,11 @@ export class App {
                 records: res.records,
                 savedOk: res.ok,
             });
+        });
+        this.game.events.on('battleOver', ({ standings, won, prize }) => {
+            this.finalizeCurrentRun(); // multiplayer banks everything collected, the prize included
+            this.pauseMenu.hide();
+            this.results.open(standings, won, prize, this.progress.bank);
         });
         this.game.setState('menu');
         this.game.start();
@@ -355,7 +371,8 @@ export class App {
 
     /** Save the run as it is now (pause menu) and immediately bank any newly collected coins. */
     private saveGame(): void {
-        if (!this.game || this.game.state !== 'paused' || this.game.hunted || this.game.multiplayer) return;
+        if (this.game?.multiplayer) { this.saveCoop(); return; }
+        if (!this.game || this.game.state !== 'paused' || this.game.hunted) return;
         const res = saveRunAndBank(this.game.seed, this.game.snapshot(), this.runId);
         if (!res.ok || !res.saved) {
             this.pauseMenu.flashSaveFailed();
@@ -373,7 +390,12 @@ export class App {
     }
 
     private saveStatus(): string {
-        if (this.game?.multiplayer) return 'Multiplayer: the match goes on while you\'re paused. Coins are banked when you leave.';
+        if (this.game?.matchMode === 'coop') {
+            const s = loadCoopWorld();
+            const when = s && s.seed === this.game.seed ? ` Last saved ${Math.max(0, Math.round((Date.now() - s.savedAt) / 60000))} min ago.` : '';
+            return `Co-op: the match goes on while you're paused. Save this world to carry on later (Play with friends → Continue).${when}`;
+        }
+        if (this.game?.multiplayer) return 'Battle: the fight goes on while you\'re paused. Leaving now counts as being out.';
         if (this.game?.hunted) return 'Zombies are after you! Get away from them to save.';
         if (!this.runSaved || !this.saved) {
             const coins = this.unsavedCoins();
@@ -444,20 +466,43 @@ export class App {
         if (this.bestScreen.visible) { this.bestScreen.close(); return; }
         if (this.guide.visible) { this.guide.hide(); return; } // Esc: back without starting
         const state = this.game?.state;
-        if (state === 'playing') this.pause();
+        if (state === 'playing' || state === 'wrecked' || state === 'spectating') this.pause();
         else if (state === 'paused') this.resume();
     }
 
     private pause(): void {
-        if (this.game?.state !== 'playing') return;
-        this.game.setState('paused');
-        this.pauseMenu.open(this.input.bindings, this.saveStatus(), this.game.hunted, this.game.multiplayer);
+        const st = this.game?.state;
+        if (st !== 'playing' && st !== 'wrecked' && st !== 'spectating') return;
+        this.pausedFrom = st;
+        this.game!.setState('paused');
+        const g = this.game!;
+        this.pauseMenu.open(this.input.bindings, this.saveStatus(), g.hunted && !g.multiplayer, g.multiplayer, g.matchMode === 'coop');
     }
 
     private resume(): void {
         if (this.game?.state !== 'paused') return;
         this.pauseMenu.hide();
-        this.game.setState('playing');
+        this.game.setState(this.pausedFrom);
+    }
+
+    /** A battle is over: leave the world, back to the room's lobby (the host can start another). */
+    private backToLobby(): void {
+        this.results.hide();
+        if (!this.game) return;
+        this.finalizeCurrentRun();
+        this.game.stopNet();
+        this.game.restart('menu');
+        this.mainMenu.setBank(this.progress.bank);
+        this.mainMenu.open(this.input.bindings);
+        if (this.session?.room) this.openLobby();
+    }
+
+    /** Co-op (pause menu): keep this world (and our truck in it) to carry on later from the lobby. */
+    private saveCoop(): void {
+        if (!this.game || this.game.state !== 'paused' || this.game.matchMode !== 'coop') return;
+        if (saveCoopWorld(this.game.seed, this.game.snapshot(), this.session?.room?.code)) this.pauseMenu.flashSaved(0);
+        else this.pauseMenu.flashSaveFailed();
+        this.pauseMenu.setSaveStatus(this.saveStatus());
     }
 
     /** The current run is over: update the personal bests (once per runId). Unsaved coins are lost. */
@@ -640,6 +685,7 @@ export class App {
         };
         s.onStart = (match) => void this.startMatch(match);
         s.onClosed = (reason) => this.matchClosed(reason);
+        s.onEnd = () => { if (this.lobby.visible && s.room) this.lobby.roomChanged(s.room); };
     }
 
     private openLobby(code?: string | null): void {
@@ -693,7 +739,17 @@ export class App {
         this.lobby.hide();
         game.startNet(session, match);
         game.difficulty = toDifficultyLevel(match.difficulty);
-        game.restart('loading');
+        // Carrying on a saved co-op world (a room opened from it, or back into the room where friends
+        // are still playing it): our truck comes back where it was. The clock is the host's either way.
+        let resume: SavedRun | null = null;
+        try {
+            if (sessionStorage.getItem(COOP_RESUME)) {
+                sessionStorage.removeItem(COOP_RESUME);
+                const s = loadCoopWorld();
+                if (s && match.mode === 'coop' && s.seed === match.seed) resume = { ...s, vehicleId: this.progress.equipped };
+            }
+        } catch { /* storage blocked */ }
+        game.restart('loading', resume ?? undefined);
         this.waitForWorld();
         const others = session.players.length - 1;
         game.hud.toast(others > 0 ? `${others} ${others === 1 ? 'friend' : 'friends'} in the match` : 'Waiting for friends…', 3, 'car');

@@ -73,6 +73,8 @@ export class NetPlay {
     onMessage?: (from: number, m: GameMsg) => void;
     /** A player turned up (joined late, or back after a reload): the host catches them up. */
     onPlayerJoined?: (id: number) => void;
+    /** A player left the match for good (left, or never came back): in a battle they're out. */
+    onPlayerLeft?: (id: number) => void;
 
     constructor(session: NetSession, match: MatchInfo, deps: NetPlayDeps) {
         this.session = session;
@@ -161,14 +163,20 @@ export class NetPlay {
         this.fx.nades.push(r1(o.toWorldX(x)), r1(y), r1(o.toWorldZ(z)), by);
     }
 
-    /** PvP is on: players can hurt each other. */
-    get pvp(): boolean { return this.match.mode === 'pvp'; }
+    /** Battle: players can hurt each other, one life each. */
+    get battle(): boolean { return this.match.mode === 'battle'; }
 
     /** Friends' cars that can be hit right now: drawn, and not wrecked. */
     targetable(): RemotePlayer[] {
         const out: RemotePlayer[] = [];
         for (const r of this.remotes.values()) if (r.shown && r.car && r.state.health > 0) out.push(r);
         return out;
+    }
+
+    /** Player `id`'s car while it's on screen (to watch it while out of a battle), or null. */
+    friend(id: number): RemotePlayer | null {
+        const r = this.remotes.get(id);
+        return r && r.shown && r.car ? r : null;
     }
 
     /** A player's name and colour (for the kill feed); ourselves included. */
@@ -283,6 +291,7 @@ export class NetPlay {
             this.remotes.delete(id);
             this.tags.get(id)?.el.remove();
             this.tags.delete(id);
+            this.onPlayerLeft?.(id);
         }
         for (const p of players) {
             if (p.id === this.session.myId) continue;

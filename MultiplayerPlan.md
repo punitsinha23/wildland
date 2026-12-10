@@ -17,7 +17,7 @@ still about) or **last one standing** (no friendly fire: who survives longest).
 | Cheating | **Not prevented** | You play with friends. Hits are decided by the shooter. (A real server could take over later: the rules are already pure and seeded.) |
 | Saving | **No save in multiplayer** | Coins earned in a room go into the garage bank when you leave, die or the match ends. |
 | Rival AI survivors | **Off in multiplayer at first** | Your friends are the rivals. Back on later, run by the host like the zombies. |
-| Host leaves | **The match ends** for everyone (v1) | Host migration is hard; do it last, if at all. |
+| Host leaves | **A friend takes over as host** (done 2026-12-10) | The world carries on; the room closes only when the last player goes. |
 
 ---
 
@@ -86,6 +86,19 @@ the clip the host says. Effects (blood, sounds) run locally from the events.
 
 ## 4. Game modes
 
+### Modes as built (2026-12-10): PvP and Last one standing merged into **Battle**
+| | Co-op | Battle |
+|---|---|---|
+| Friendly fire | Off | On: bullets, grenades, rockets, ramming |
+| Wrecked / out of fuel | Respawn after 5 s next to a friend (half health, 3 s shield) | **Out**: watch the others (◀ ▶ to switch) |
+| Ends | Never. Any player can **Save this world** (pause menu) and later **Continue co-op world** from the lobby: their truck where it was. The save remembers its room: Continue rejoins that room if friends are still playing it (the live world), else reopens it **under the same code** (if free) so friends use the code they know | When one player is left: "You win" (+100 coins), results for everyone, room back to the lobby |
+| Host leaves | A friend takes over (immediately, or 8 s after the host drops) and runs the world | Same; leaving counts as being out |
+| Joining | Any time | Not while a battle is on; needs 2+ players to start |
+
+Pickups are 2× as plentiful in any match (`GameplayConfig.multiplayer.items`).
+
+### Original plan (kept for reference)
+
 | Mode | Friendly fire | Ends when | Winner |
 |---|---|---|---|
 | **Co-op survival** | Off | Everyone is wrecked or out of fuel | Team score: nights survived, kills |
@@ -103,7 +116,7 @@ the clip the host says. Effects (blood, sounds) run locally from the events.
 
 Each one is playable and tested before the next.
 
-**Status (2026-12-10): MP0–MP3 done, plus respawning (from MP4).** Friends create/join a room, start together, see
+**Status (2026-12-10): MP0–MP3 done; modes reworked into Co-op and Battle (see "Modes as built" below).** Friends create/join a room, start together, see
 each other drive, and fight one shared horde: the host runs the zombies (and the boss) for everyone,
 guests draw them from snapshots, guests' shots and grenades go to the host, kills are credited to
 whoever made them, and drops and taken pickups are the same for everyone (tested end to end).

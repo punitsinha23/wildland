@@ -34,6 +34,7 @@ import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/PickupField';
 import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
 import { RespawnConfig, respawnPoint, reviveStats } from '@/gameplay/Respawn';
+import { Battle, BattleConfig } from '@/gameplay/Battle';
 import { blastDamage, killCredit, PvpConfig, pvpRespawnPoint, ramDamage, ramming, type LastHit } from '@/gameplay/Pvp';
 import type { RemotePlayer } from '@/net/RemotePlayer';
 import { baseValue } from '@/gameplay/Progression';
@@ -58,7 +59,7 @@ import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyFlip, applyHordeForces, applyShove, type Flip, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { NetPlay } from '@/net/NetPlay';
-import type { GameMsg } from '@/net/Protocol';
+import type { GameMode, GameMsg } from '@/net/Protocol';
 import type { NetSession } from '@/net/NetSession';
 import type { MatchInfo } from '@/net/Protocol';
 
@@ -82,8 +83,11 @@ const _to = new THREE.Vector3();
 /** Multiplayer: start spots by seat, metres to the side of the spawn point (cars side by side). */
 const SEAT_OFFSETS = [0, 6, -6, 12];
 
-/** `wrecked`: multiplayer only, down for a few seconds before respawning (the match goes on). */
-export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'wrecked' | 'gameOver';
+/**
+ * `wrecked`: co-op, down for a few seconds before respawning (the match goes on).
+ * `spectating`: out of a battle, watching the others until it's won.
+ */
+export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'wrecked' | 'spectating' | 'gameOver';
 
 export interface GameOptions {
     seed: string;
@@ -251,6 +255,15 @@ export class Game {
     private shieldTime = 0;
     /** PvP: the last player who hurt us (for the kill credit), and per-player ram cooldowns. */
     private lastAttack: LastHit | null = null;
+    /** Battle mode: who's still in (every player keeps the same book), and whether it's been called. */
+    private battle: Battle | null = null;
+    private battleOver = false;
+    /** Out of a battle: the player we're watching. */
+    private watching = -1;
+    /** Multiplayer: we were running the world last frame (to notice becoming host mid-match). */
+    private wasHost = false;
+    /** Where this match starts (WORLD), when not the world's own spawn: a saved co-op world carried on. */
+    private matchSpawn: { x: number; z: number } | null = null;
     private ramCooldown = new Map<number, number>();
     /** Multiplayer guest: zombies touching our truck, as the host last said (RENDER space), and when. */
     private netGrabs: HordeContact[] = [];
@@ -265,6 +278,7 @@ export class Game {
         this.input = o.input;
         if (isTouchDevice()) this.touch = new TouchControls(this.input);
         this.hud.onUse = (item) => { if (this.state === 'playing') this.useItem(item); };
+        this.hud.onSpectate = (step) => this.cycleSpectate(step);
         this.audio = o.audio;
         this.renderer.setPixelRatio(1);
         this.renderer.setSize(innerWidth, innerHeight);
@@ -372,6 +386,9 @@ export class Game {
     /** In a multiplayer match. */
     get multiplayer(): boolean { return this.net !== null; }
 
+    /** The match's mode (null when playing alone). */
+    get matchMode(): GameMode | null { return this.net?.match.mode ?? null; }
+
     /**
      * Join a multiplayer match in this world (its seed must be this world's): friends' cars
      * appear, the host's clock and weather take over, and rivals are off. Call before `restart`
@@ -380,6 +397,11 @@ export class Game {
     startNet(session: NetSession, match: MatchInfo): void {
         this.stopNet();
         this.spawnSeat = session.me?.seat ?? 0;
+        this.matchSpawn = match.spawn ?? null;
+        this.battle = match.mode === 'battle' ? new Battle(session.players.map((p) => p.id)) : null;
+        this.battleOver = false;
+        this.watching = -1;
+        this.wasHost = session.isHost;
         this.rivals.clear();
         this.testRivals = 0;
         this.net = new NetPlay(session, match, {
@@ -390,6 +412,8 @@ export class Game {
         });
         this.pickups.setAbundance(this.itemAbundance); // a match has more to find
         this.net.onMessage = (from, m) => this.netMessage(from, m);
+        // Leaving a battle counts as being out.
+        this.net.onPlayerLeft = (id) => this.battle?.knockOut(id);
         // Someone new (or back after a reload): tell them which pickups are already gone.
         this.net.onPlayerJoined = (id) => {
             if (!this.net?.isHost) return;
@@ -501,7 +525,7 @@ export class Game {
             }
             case 'hit': {
                 // A player hurt us (PvP). Their call; we only refuse it outside PvP or while shielded.
-                if (!this.net?.pvp || !playing || this.shielded || this.cheats.invincible) return;
+                if (!this.net?.battle || !playing || this.shielded || this.cheats.invincible) return;
                 const dmg = Number.isFinite(m.dmg) ? Math.min(1, Math.max(0, m.dmg)) : 0;
                 if (dmg <= 0) return;
                 const lost = applyDamage(this.stats, dmg);
@@ -520,12 +544,19 @@ export class Game {
             case 'down': {
                 // Someone went down: the kill feed, and the coins if it was our kill.
                 this.feedDown(from, typeof m.by === 'number' ? m.by : -1, typeof m.w === 'string' ? m.w.slice(0, 24) : '');
-                if (m.by === this.net?.session.myId && this.net.pvp) {
+                this.battle?.knockOut(from);
+                if (m.by === this.net?.session.myId && this.net.battle) {
                     this.stats.rivals++;
                     this.stats.coins += PvpConfig.killCoins;
                     this.events.emit('coins', { amount: PvpConfig.killCoins, total: this.stats.coins });
                     this.hud.toast(`You wrecked ${this.net.who(from).name} +${PvpConfig.killCoins}`, 2.5, 'skull');
                 }
+                return;
+            }
+            case 'over': {
+                // The host called the battle: results for everyone.
+                if (from !== this.net?.session.room?.hostId || !Array.isArray(m.order)) return;
+                this.finishBattle(m.order.filter((id): id is number => typeof id === 'number'));
                 return;
             }
             case 'zblast': {
@@ -560,6 +591,8 @@ export class Game {
         this.net?.dispose();
         this.net = null;
         this.spawnSeat = 0;
+        this.battle = null;
+        this.matchSpawn = null;
         this.pickups.setAbundance(this.itemAbundance); // back to single-player amounts
     }
 
@@ -570,7 +603,8 @@ export class Game {
         this.input.clearPresses(); // no stale key presses from the menu
         this.time.discard();     // no physics catch-up for time spent in menus
         this.audio?.setGameSounds(playing);
-        this.hud.setVisible(playing || s === 'paused' || s === 'wrecked' || s === 'gameOver');
+        this.hud.setVisible(playing || s === 'paused' || s === 'wrecked' || s === 'spectating' || s === 'gameOver');
+        this.hud.setSpectating(s === 'spectating' ? this.watchingLabel() : null);
         this.touch?.setVisible(playing);
         if (playing) this.perf.grace = 5; // let the world settle before judging the frame rate
         // Hidden behind a loading screen, terrain can take big bites per frame; behind the menu
@@ -819,7 +853,9 @@ export class Game {
         this.dayNight.time = this.settings.timeOfDay;
         this.controller.state.throttle = this.controller.state.brake = this.controller.state.steer = 0;
         this.dropRng = alea(saved ? `${this.seed}:drops:${saved.stats.kills}` : `${this.seed}:drops`);
-        let wx = this.spawnWX + (SEAT_OFFSETS[this.spawnSeat] ?? 0), wz = this.spawnWZ, yaw = 0;
+        const base = this.matchSpawn ?? { x: this.spawnWX, z: this.spawnWZ };
+        let wx = base.x + (SEAT_OFFSETS[this.spawnSeat] ?? 0), wz = base.z, yaw = 0;
+        if (this.matchSpawn && this.world.generator.isUnderwater(wx, wz)) ({ x: wx, z: wz } = this.world.generator.dryNear(wx, wz));
         if (saved) {
             Object.assign(this.stats, structuredClone(saved.stats), { inventory: Object.assign(inv, saved.stats.inventory) });
             this.weapons.restore({ ...saved.weapons, activeWeaponId: saved.activeWeaponId });
@@ -905,7 +941,7 @@ export class Game {
 
     /** PvP: we hurt player `id` with `weapon`; they take it (see the 'hit' message). */
     private hitPlayer(id: number, dmg: number, weapon: string): void {
-        if (!this.net?.pvp || dmg <= 0) return;
+        if (!this.net?.battle || dmg <= 0) return;
         const p = this.vehicle.position, o = this.world.origin;
         this.net.session.send({ k: 'hit', dmg: Math.round(dmg * 10000) / 10000, w: weapon, x: Math.round(o.toWorldX(p.x)), z: Math.round(o.toWorldZ(p.z)) }, id);
     }
@@ -915,7 +951,7 @@ export class Game {
      * (dx, dz)) with nothing solid in between, or null.
      */
     private nearestFoe(dx: number, dz: number, cone: number, range: number): RemotePlayer | null {
-        if (!this.net?.pvp) return null;
+        if (!this.net?.battle) return null;
         const car = this.vehicle.root.position;
         const from = _from.copy(car).setY(car.y + 0.6);
         const len = Math.hypot(dx, dz) || 1;
@@ -939,7 +975,7 @@ export class Game {
      * `(vx, vz)`: our velocity before this step (the impact has already slowed us after it).
      */
     private checkRams(dt: number, vx: number, vz: number): void {
-        if (!this.net?.pvp) return;
+        if (!this.net?.battle) return;
         for (const [id, t] of this.ramCooldown) {
             if (t - dt <= 0) this.ramCooldown.delete(id);
             else this.ramCooldown.set(id, t - dt);
@@ -974,18 +1010,87 @@ export class Game {
         if (!this.net) { this.endRun(reason); return; }
         if (this._state !== 'playing') return;
         // Tell everyone (kill feed); in PvP the last player to hurt us recently gets the kill.
-        const credit = this.net.pvp && this.stats.health <= 0 ? killCredit(this.lastAttack, this.time.elapsedReal) : null;
+        const credit = this.net.battle && this.stats.health <= 0 ? killCredit(this.lastAttack, this.time.elapsedReal) : null;
         const how = credit ? credit.weapon : this.stats.health <= 0 ? 'Wrecked' : 'Out of fuel';
         this.net.session.send({ k: 'down', by: credit?.by ?? -1, w: how });
         this.feedDown(this.net.session.myId, credit?.by ?? -1, how);
         if (credit) reason = `Wrecked by ${this.net.who(credit.by).name}`;
         this.lastAttack = null;
+        this.audio?.crash(1);
+        this.followCam.shake(0.8);
+        if (this.battle) {
+            // One life: out, watching the others until someone wins.
+            this.battle.knockOut(this.net.session.myId);
+            this.watching = -1;
+            this.setState('spectating');
+            const left = this.battle.remaining.length;
+            this.hud.banner(`${reason} — you're out`, left > 1 ? `${left} still fighting. Watching…` : 'Watching…', 4, 'skull');
+            return;
+        }
         this.wreckReason = reason;
         this.respawnIn = RespawnConfig.delay;
         this.respawnShown = -1;
         this.setState('wrecked');
-        this.audio?.crash(1);
-        this.followCam.shake(0.8);
+    }
+
+    /** Battle: the host calls it once one player is left (any player can be host, so all keep the book). */
+    private checkBattle(): void {
+        const b = this.battle, net = this.net;
+        if (!b || !net || this.battleOver || !net.isHost || !b.over) return;
+        const order = b.standings();
+        net.session.send({ k: 'over', order });
+        net.session.end(); // the room goes back to the lobby
+        this.finishBattle(order);
+    }
+
+    /** The battle is over (`order`: winner first): pay the winner, freeze, show the results. */
+    private finishBattle(order: number[]): void {
+        if (this.battleOver || !this.net) return;
+        this.battleOver = true;
+        const me = this.net.session.myId;
+        const won = order[0] === me;
+        if (won) {
+            this.stats.coins += BattleConfig.winCoins;
+            this.events.emit('coins', { amount: BattleConfig.winCoins, total: this.stats.coins });
+        }
+        const standings = order.map((id) => ({ id, ...this.net!.who(id), me: id === me }));
+        this.setState('gameOver');
+        this.events.emit('battleOver', { standings, won, prize: won ? BattleConfig.winCoins : 0 });
+    }
+
+    /** Out of a battle: whose car the camera follows (the one we watched, while they're still in). */
+    private spectateTarget(): RemotePlayer | null {
+        if (!this.net || !this.battle) return null;
+        const alive = this.battle.remaining.filter((id) => id !== this.net!.session.myId && this.net!.friend(id));
+        if (!alive.length) return null;
+        if (!alive.includes(this.watching)) this.watching = alive[0];
+        return this.net.friend(this.watching);
+    }
+
+    /** Watch the next (or previous) player still in the battle. */
+    cycleSpectate(step: 1 | -1): void {
+        if (this._state !== 'spectating' || !this.net || !this.battle) return;
+        const alive = this.battle.remaining.filter((id) => id !== this.net!.session.myId && this.net!.friend(id));
+        if (!alive.length) return;
+        const i = alive.indexOf(this.watching);
+        this.watching = alive[(i + step + alive.length) % alive.length];
+        this.hud.setSpectating(this.watchingLabel());
+    }
+
+    private watchingLabel(): { name: string; color: string } | null {
+        if (!this.net) return null;
+        const r = this.spectateTarget();
+        return r ? this.net.who(r.id) : null;
+    }
+
+    /**
+     * Multiplayer: we've just been made host (the old one left). The world runs here now: take
+     * over the zombies we were drawing; the clock, weather and pickups were already in step.
+     */
+    private becameHost(): void {
+        this.zombies?.adoptMirrored(1 - this.dayNight.state.daylight);
+        this.netGrabs = [];
+        this.hud.toast('The host left — the world runs on your device now', 3.5, 'car');
     }
 
     /** While wrecked (every frame): the countdown, then back in. */
@@ -1008,7 +1113,7 @@ export class Game {
         const p = this.vehicle.position;
         const here = { x: o.toWorldX(p.x), z: o.toWorldZ(p.z), yaw: this.vehicle.yaw };
         // Co-op: back with the team. PvP: away from the fight (next to the one who wrecked you would be no fun).
-        let spot = this.net?.pvp ? pvpRespawnPoint(here, Math.random()) : respawnPoint(here, this.net?.friendPlaces() ?? []);
+        let spot = this.net?.battle ? pvpRespawnPoint(here, Math.random()) : respawnPoint(here, this.net?.friendPlaces() ?? []);
         if (gen.isUnderwater(spot.x, spot.z)) spot = { ...gen.dryNear(spot.x, spot.z), yaw: spot.yaw };
         reviveStats(this.stats);
         this.flip = null;
@@ -1257,7 +1362,7 @@ export class Game {
         this.followCam.shake(Math.max(0, 0.9 * (1 - d / 40)));
         // PvP: our own grenade / rocket hurts the players it catches (the thrower decides, like bullets).
         const ours = by === undefined || by === this.net?.session.myId;
-        if (this.net?.pvp && ours && (kind === 'grenade' || kind === 'rocket')) {
+        if (this.net?.battle && ours && (kind === 'grenade' || kind === 'rocket')) {
             for (const r of this.net.targetable()) {
                 const p = r.car!.root.position;
                 const dmg = blastDamage(Math.hypot(p.x - x, p.z - z), radius);
@@ -1802,8 +1907,10 @@ export class Game {
         // physics even when a slow frame hits the 5-substep cap. At normal frame rates it's the same.
         const simDt = playing ? steps * this.time.fixedDt : 0;
 
-        // Stream terrain around the car; far from the origin, shift everything back to it.
-        const shift = this.world.update(this.vehicle.position.x, this.vehicle.position.z);
+        // Stream terrain around the car (out of a battle: around the car we're watching);
+        // far from the origin, shift everything back to it.
+        const focus = this._state === 'spectating' ? (this.spectateTarget()?.car?.root.position ?? this.vehicle.position) : this.vehicle.position;
+        const shift = this.world.update(focus.x, focus.z);
         if (shift) {
             this.vehicle.shift(shift.dx, shift.dz);
             this.followCam.shift(shift.dx, shift.dz);
@@ -1823,7 +1930,7 @@ export class Game {
             this.mountainTunnels.shift(shift.dx, shift.dz);
         }
 
-        const p = this.vehicle.position;
+        const p = focus;
         this.tunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z));
         this.mountainTunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z), this.camera.position, this.time.elapsedReal);
         // Tunnels are dark whatever the hour: light, sound and colour follow this, the clock doesn't.
@@ -1842,8 +1949,24 @@ export class Game {
         this.vehicle.render(this.time.alpha);
         this.net?.update(this.time.frameDt, playing, this._state !== 'menu' && this._state !== 'loading' && !this.hud.el.hidden);
         if (this._state === 'wrecked') this.tickRespawn(this.time.frameDt);
+        if (this.net) {
+            const host = this.net.isHost;
+            if (host && !this.wasHost) this.becameHost();
+            else if (!host && this.wasHost) this.zombies?.clear(); // someone else runs it now: draw theirs
+            this.wasHost = host;
+            this.checkBattle();
+        }
+        let watched: RemotePlayer | null = null;
+        if (this._state === 'spectating') {
+            if (this.input.consumePressed('left')) this.cycleSpectate(-1);
+            if (this.input.consumePressed('right')) this.cycleSpectate(1);
+            const before = this.watching;
+            watched = this.spectateTarget();
+            if (this.watching !== before) this.hud.setSpectating(this.watchingLabel());
+        }
         this.dashboard.visible = this._state !== 'menu' && this.followCam.mode === 'cockpit' && VehicleConfig.layout.dashboard;
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
+        else if (watched?.car) this.followCam.update(this.time.frameDt, watched.car.root.position, watched.car.root.quaternion, watched.state.speed);
         else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
         this.treeField?.update(carWX, carWZ, this.world.chunks.density);

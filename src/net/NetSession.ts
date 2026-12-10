@@ -43,6 +43,8 @@ export class NetSession {
     match: MatchInfo | null = null;
     onRoom?: (room: RoomInfo) => void;
     onStart?: (match: MatchInfo) => void;
+    /** The match is over (a battle was won): back to the lobby, still in the room. */
+    onEnd?: () => void;
     onClosed?: (reason: string) => void;
     onError?: (reason: string) => void;
     onStatus?: (s: NetStatus) => void;
@@ -85,8 +87,9 @@ export class NetSession {
     get me(): PlayerInfo | undefined { return this.room?.players.find((p) => p.id === this.myId); }
     get players(): PlayerInfo[] { return this.room?.players ?? []; }
 
-    create(name: string, vehicle: string): void {
-        this.connectThen(() => this.client.send({ t: 'create', v: PROTOCOL_VERSION, name, vehicle }));
+    /** Open a room; `code` asks for that code (used if it's free). */
+    create(name: string, vehicle: string, code?: string): void {
+        this.connectThen(() => this.client.send(code ? { t: 'create', v: PROTOCOL_VERSION, name, vehicle, code } : { t: 'create', v: PROTOCOL_VERSION, name, vehicle }));
     }
 
     join(code: string, name: string, vehicle: string): void {
@@ -95,7 +98,11 @@ export class NetSession {
 
     setReady(ready: boolean): void { this.client.send({ t: 'ready', ready }); }
     setMode(mode: GameMode): void { this.client.send({ t: 'mode', mode }); }
-    start(seed: string, difficulty: string): void { this.client.send({ t: 'start', seed, difficulty }); }
+    start(seed: string, difficulty: string, spawn?: { x: number; z: number }): void {
+        this.client.send(spawn ? { t: 'start', seed, difficulty, spawn } : { t: 'start', seed, difficulty });
+    }
+    /** Host: the match is over; everyone back to the lobby. */
+    end(): void { this.client.send({ t: 'end' }); }
 
     /** To everyone else in the room, or only to player `to`. Dropped while reconnecting. */
     send(m: GameMsg, to?: number): void {
@@ -144,6 +151,11 @@ export class NetSession {
                 this.match = m.match;
                 this.persist();
                 this.onStart?.(m.match);
+                return;
+            case 'end':
+                this.match = null;
+                this.persist();
+                this.onEnd?.();
                 return;
             case 'error':
                 this.onError?.(m.reason);
