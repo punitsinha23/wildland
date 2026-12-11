@@ -1,5 +1,5 @@
 import { housesNear } from '@/world/HousePlacement';
-import type { TerrainGenerator, TerrainSample } from '@/world/TerrainGenerator';
+import { newTerrainSample, type TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
 
 /** What kind of thing grows at a spot. The renderer picks a concrete model per category. */
 export const VegCategory = { Broadleaf: 0, Conifer: 1, Bare: 2, Rock: 3, Log: 4 } as const;
@@ -32,11 +32,15 @@ const smooth = (e0: number, e1: number, x: number) => {
  */
 /** No vegetation within this distance (m) of a house's centre (houses are up to ~11 m long). */
 const HOUSE_CLEARANCE = 10;
+/** Share of trees, rocks and logs left out in a full plain. */
+const PLAINS_THINNING = 0.5;
+/** On the town pad: weight 1 in the core (nothing grows), falling to 0 where it blends into the land. */
+const TOWN_CLEARING = 1.6;
 
 export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, size: number): Float32Array {
     const out: number[] = [];
     const x0 = cx * size, z0 = cz * size;
-    const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN };
+    const s: TerrainSample = newTerrainSample();
     const n = { x: 0, y: 1, z: 0 };
     const w = { grass: 0, dirt: 0, rock: 0, mud: 0 };
     const seed = gen.seedHash;
@@ -61,6 +65,8 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
         // Nothing grows in a lake: the lake bed is below the water surface there.
         return s.height >= gen.waterLevel(wx, wz);
     };
+    /** Plains have half the trees; the town has none in its core and few where it blends into the land. */
+    const thinned = (r: (k: number) => number) => r(12) < s.plains * PLAINS_THINNING || r(13) < s.town * TOWN_CLEARING;
     const push = (cat: number, pick: number, wx: number, wz: number, sink: number, rot: number, sz: number, keep: number) =>
         out.push(cat, pick, wx - x0, s.height - sink, wz - z0, rot, sz, keep);
 
@@ -68,7 +74,7 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
     grid(7, 1, (wx, wz, r) => {
         const forest = gen.forest(wx, wz);
         if (r(2) > 0.035 + 0.5 * forest) return;
-        if (!look(wx, wz)) return;
+        if (!look(wx, wz) || thinned(r)) return;
         if (s.trail > 0.08 || w.mud > 0.3 || w.rock > 0.45 || n.y < 0.85 || s.height > 330) return;
         if (s.valley > 0.85 && r(3) > 0.3) return;
         const coniferChance = Math.min(0.95, 0.12 + smooth(30, 190, s.height) * 0.8 + s.mountain * 0.6);
@@ -83,7 +89,7 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
     grid(10, 2, (wx, wz, r) => {
         const quick = 0.02 + 0.08 * gen.forest(wx, wz);
         if (r(2) > 0.65) return; // cheap early-out before sampling
-        if (!look(wx, wz)) return;
+        if (!look(wx, wz) || thinned(r)) return;
         const density = quick + 0.6 * w.rock + 0.15 * s.mountain + 0.04 * s.valley;
         if (r(3) > density || s.trail > 0.3 || w.mud > 0.4) return;
         const big = w.rock > 0.4 || s.mountain > 0.2;
@@ -95,7 +101,7 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
     grid(16, 3, (wx, wz, r) => {
         const forest = gen.forest(wx, wz);
         if (r(2) > 0.12 * forest) return;
-        if (!look(wx, wz)) return;
+        if (!look(wx, wz) || thinned(r)) return;
         if (s.trail > 0.1 || n.y < 0.9 || w.mud > 0.3) return;
         push(VegCategory.Log, r(3), wx, wz, 0.05, r(4) * Math.PI * 2, 3 + r(5) * 2.5, r(6));
     });

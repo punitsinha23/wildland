@@ -1,4 +1,4 @@
-import { TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
+import { newTerrainSample, TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
 import { placeVegetation } from '@/world/VegetationPlacement';
 import { grassColor } from '@/world/TerrainPalette';
 
@@ -52,7 +52,7 @@ export function buildChunk(gen: TerrainGenerator, cx: number, cz: number, segmen
     const trail = new Uint8Array(vertCount);
     const roadInfo = new Float32Array(vertCount * 4);
     const grass: [number, number, number] = [0, 0, 0];
-    const s: TerrainSample = { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN };
+    const s: TerrainSample = newTerrainSample();
     const nrm = { x: 0, y: 1, z: 0 };
     const w = { grass: 0, dirt: 0, rock: 0, mud: 0 };
     let minY = Infinity, maxY = -Infinity;

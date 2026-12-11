@@ -184,17 +184,23 @@ export class Sky {
      */
     setViewDistance(metres: number) {
         this.baseFog = 1.75 / (metres * 0.92);
-        this.setRain(this.rain);
+        this.setRain(this.rain, this.cloud);
     }
 
-    /** Rain (0..1) closes the fog in: about half the view distance in a downpour. */
-    setRain(rain: number): void {
+    /**
+     * Rain (0..1) closes the fog in (about half the view distance in a downpour); cloud cover
+     * (0..1, at least the rain) draws the cloud layer and thickens the haze a little.
+     */
+    setRain(rain: number, cloud = rain): void {
         this.rain = rain;
+        this.cloud = cloud;
         const fog = this.scene.fog as THREE.FogExp2;
-        fog.density = this.baseFog * (1 + 1.1 * rain);
-        this.overcast.visible = rain > 0.01;
+        fog.density = this.baseFog * (1 + 0.3 * cloud + 1.1 * rain);
+        this.overcast.visible = cloud > 0.01;
+        // Under storm clouds the light is diffuse: shadows go soft and faint.
+        this.sun.shadow.intensity = 1 - 0.65 * cloud;
         const u = this.overcast.material.uniforms;
-        u.uOpacity.value = Math.min(1, rain * 1.3) * 0.92;
+        u.uOpacity.value = Math.min(1, cloud * 1.3) * 0.92;
         u.uColor.value.copy(fog.color);
     }
 
@@ -205,6 +211,7 @@ export class Sky {
     }
     private baseFog = 0.0022;
     private rain = 0;
+    private cloud = 0;
 
     /** Keep the small, sharp shadow box centred on what the player is looking at. */
     follow(target: THREE.Vector3) {

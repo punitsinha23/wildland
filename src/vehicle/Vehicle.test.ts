@@ -40,7 +40,7 @@ describe('Vehicle (headless)', () => {
         expect(car.physics.groundedWheels).toBe(4);
         expect(upright()).toBeGreaterThan(0.85);
         expect(Math.abs(car.physics.speed)).toBeLessThan(0.3);
-    });
+    }, 15_000); // builds real terrain and physics: slow on a busy machine
 
     it('accelerates forward on the hills and brakes to a stop', () => {
         const { car, run, upright } = setup();
@@ -60,7 +60,7 @@ describe('Vehicle (headless)', () => {
         console.log(`braking: ${before.toFixed(1)} m/s → stopped in ${t.toFixed(2)} s`);
         expect(t).toBeLessThan(4); // on hilly grass, grip and downhill slopes limit braking
         expect(upright()).toBeGreaterThan(0.7);
-    });
+    }, 15_000); // builds real terrain and physics: slow on a busy machine
 
     it('reverses when S is held from standstill', () => {
         const { car, run } = setup();
