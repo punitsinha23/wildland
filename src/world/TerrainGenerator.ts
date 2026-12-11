@@ -32,11 +32,49 @@ export interface TerrainSample {
      * inside the tunnel use this floor instead.
      */
     tunnelFloor: number;
+    /** 0..1 — how much this point is in a plain: wide, gentle land with few trees. */
+    plains: number;
+    /** 0..1 — how much this point is on the town pad (1: the flat core, then the blend back to the land). */
+    town: number;
 }
 
-function newTerrainSample(): TerrainSample {
-    return { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN };
+export function newTerrainSample(): TerrainSample {
+    return { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN, plains: 0, town: 0 };
 }
+
+/**
+ * Plains: wide regions of gentle land. Where the plains noise (scale `scale` m) is above `low`
+ * they start, above `high` the land is fully plain. Around the world's centre (where everyone
+ * spawns) it is always a plain, out to `homeRadius` and fading over `homeFade`.
+ * In a plain the hills keep `hills` of their height, small bumps keep `bumps`, there are no
+ * mountains and river valleys are `valleys` as deep.
+ */
+export const PlainsConfig = {
+    scale: 5000,
+    low: 0.05,
+    high: 0.4,
+    homeRadius: 1400,
+    homeFade: 900,
+    hills: 0.22,
+    bumps: 0.12,
+    valleys: 0.5,
+};
+
+/**
+ * The town: one flat pad near the world's centre, on a dirt trail (the trail is its main
+ * street, and where you spawn). Level within `core` m of its centre, blending back into the land
+ * over `blend` m. Trees, houses and lakes stay off it.
+ */
+export const TownConfig = {
+    core: 250,
+    blend: 120,
+    /** The site is the trail point nearest the world's centre, searched within this radius on this grid (m). */
+    searchRadius: 600,
+    searchStep: 12,
+};
+
+/** The town site (WORLD): centre, and the level of the pad. */
+export interface TownSite { x: number; z: number; y: number }
 
 /** Where a point is in a tunnel: which one, how far along (u), how far off the centre line (v), and the floor. */
 export interface TunnelHit { spot: TunnelSpot; u: number; v: number; floor: number }
@@ -81,12 +119,18 @@ export class TerrainGenerator {
     private forestNoise: NoiseFunction2D;
     private tintNoise: NoiseFunction2D;
     private patchNoise: NoiseFunction2D;
+    private plainsN: NoiseFunction2D;
+    /** The town site, found on first use (see `town`). */
+    private _town: TownSite | null = null;
+    private townPending = false;
     /** Integer hash of the seed, for deterministic per-cell randomness (vegetation placement). */
     readonly seedHash: number;
     private _s: TerrainSample = newTerrainSample();
     private _n = { x: 0, y: 1, z: 0 };
     /** Lazily computed lakes per cell (see `cellLakes`). Deterministic, so caching is always safe. */
     private lakeCache = new Map<number, Map<number, LakeSpot[]>>();
+    /** The same lakes without those on the town pad (see `lakeOnTown`), per cell. */
+    private dryTownLakeCache = new Map<number, Map<number, LakeSpot[]>>();
     /** Lazily computed tunnels per cell (see `cellTunnels`). */
     private tunnelCache = new Map<number, Map<number, TunnelSpot[]>>();
 
@@ -111,6 +155,7 @@ export class TerrainGenerator {
         this.forestNoise = n('forest');
         this.tintNoise = n('tint');
         this.patchNoise = n('grassPatch');
+        this.plainsN = n('plains');
         let h = 2166136261;
         for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
         this.seedHash = h >>> 0;
@@ -138,8 +183,16 @@ export class TerrainGenerator {
         const base = sum / norm;
         const baseSmooth = smooth / norm;
 
-        // Where mountain ranges are.
-        const maskT = smoothstep(0.25, 0.6, this.mask(x / 6000, z / 6000));
+        // Plains: gentle land (always around the world's centre, where everyone starts).
+        const pc = PlainsConfig;
+        const plains = Math.max(
+            smoothstep(pc.low, pc.high, this.plainsN(x / pc.scale, z / pc.scale)),
+            1 - smoothstep(pc.homeRadius, pc.homeRadius + pc.homeFade, Math.hypot(x, z)),
+        );
+
+        // Where mountain ranges are. None in a plain: gone well before its middle, since even a
+        // tenth of a ridge is a steep bank.
+        const maskT = smoothstep(0.25, 0.6, this.mask(x / 6000, z / 6000)) * (1 - smoothstep(0.3, 0.85, plains));
         // Ridged noise: sharp crests where |noise| ≈ 0.
         let mountain = 0;
         if (maskT > 0) {
@@ -188,16 +241,20 @@ export class TerrainGenerator {
         const tangentX = -rgz / roadGradient, tangentZ = rgx / roadGradient;
         const roadPhase = ((wx * tangentX + wz * tangentZ) / 12) * Math.PI * 2;
 
-        const valleyDepth = 55 * (1 - maskT * 0.5);
-        let h = base * 50 + mountain * 450 - valley * valleyDepth;
+        const valleyDepth = 55 * (1 - maskT * 0.5) * lerp(1, pc.valleys, plains);
+        // Hills: the smooth shape and the bumps on it, both lower in a plain. (With plains = 0
+        // this is exactly base * 50, as before.)
+        const hills = baseSmooth * 50 * lerp(1, pc.hills, plains);
+        const bumps = (base - baseSmooth) * 50 * lerp(1, pc.bumps, plains);
+        let h = hills + bumps + mountain * 450 - valley * valleyDepth;
         const flatten = Math.max(cleared, roadCleared);
         if (flatten > 0) {
             // Clear bumps along the tracks: smooth hills form the roadbed and gentle verges.
-            const hSmooth = baseSmooth * 50 + mountain * 450 - valley * valleyDepth;
+            const hSmooth = hills + mountain * 450 - valley * valleyDepth;
             h = lerp(h, hSmooth, cleared * 0.85);
             // Main roads cut through ridges: remove the mountain component under
             // the roadbed and fade the cut into the natural slope over a wide verge.
-            const roadBed = baseSmooth * 50 - valley * valleyDepth;
+            const roadBed = hills - valley * valleyDepth;
             h = lerp(h, roadBed, roadCleared);
         }
 
@@ -212,13 +269,16 @@ export class TerrainGenerator {
         out.roadTangentX = tangentX;
         out.roadTangentZ = tangentZ;
         out.tunnelFloor = NaN;
+        out.plains = plains;
+        out.town = 0;
         return out;
     }
 
-    /** Full sample at world (x, z), including the lake basins and the tunnel cuts. */
+    /** Full sample at world (x, z), including the lake basins, the town pad and the tunnel cuts. */
     sample(x: number, z: number, out: TerrainSample = newTerrainSample()): TerrainSample {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
+        this.levelTown(x, z, out);
         this.carveTunnels(x, z, out);
         return out;
     }
@@ -227,7 +287,54 @@ export class TerrainGenerator {
     private preTunnelSample(x: number, z: number, out: TerrainSample = newTerrainSample()): TerrainSample {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
+        this.levelTown(x, z, out);
         return out;
+    }
+
+    // --- the town --------------------------------------------------------------
+
+    /**
+     * The town site: the dirt-trail point nearest the world's centre that is gentle, dry and out of
+     * river valleys (judged on the land before the pad), and the pad's level there: the average
+     * height of the ground it covers, so it cuts as much as it fills. Found once, then kept.
+     */
+    get town(): TownSite {
+        if (this._town) return this._town;
+        this.townPending = true; // the land without the pad while we look
+        try {
+            const c = TownConfig;
+            const at = this.findSpawn(0, 0, c.searchRadius, c.searchStep);
+            let sum = 0, n = 0;
+            const r = c.core * 0.6;
+            for (let dx = -r; dx <= r; dx += 25) {
+                for (let dz = -r; dz <= r; dz += 25) {
+                    if (dx * dx + dz * dz > r * r) continue;
+                    sum += this.baseSample(at.x + dx, at.z + dz, this._s).height; // no lakes: none stay on the pad
+                    n++;
+                }
+            }
+            this._town = { x: at.x, z: at.z, y: sum / n };
+        } finally {
+            this.townPending = false;
+        }
+        return this._town;
+    }
+
+    /** How much (x, z) is on the town pad: 1 in the core, 0 past the blend. */
+    townAt(x: number, z: number): number {
+        if (this.townPending) return 0;
+        const t = this.town, c = TownConfig;
+        const d = Math.hypot(x - t.x, z - t.z);
+        if (d >= c.core + c.blend) return 0;
+        return 1 - smoothstep(c.core, c.core + c.blend, d);
+    }
+
+    /** Level the ground on the town pad. */
+    private levelTown(x: number, z: number, out: TerrainSample): void {
+        const k = this.townAt(x, z);
+        out.town = k;
+        if (k <= 0) return;
+        out.height = lerp(out.height, this.town.y, k);
     }
 
     // --- tunnels ---------------------------------------------------------------
@@ -376,7 +483,7 @@ export class TerrainGenerator {
         const c0z = Math.floor((z - reach) / c), c1z = Math.floor((z + reach) / c);
         for (let cz = c0z; cz <= c1z; cz++) {
             for (let cx = c0x; cx <= c1x; cx++) {
-                const lakes = this.cellLakes(cx, cz);
+                const lakes = this.cellLakesOffTown(cx, cz);
                 for (let k = 0; k < lakes.length; k++) fn(lakes[k]);
             }
         }
@@ -413,7 +520,30 @@ export class TerrainGenerator {
 
     /** Lakes in one placement cell (mostly empty). Deterministic, and cached after the first call. */
     lakesInCell(cx: number, cz: number): LakeSpot[] {
-        return this.cellLakes(cx, cz);
+        return this.cellLakesOffTown(cx, cz);
+    }
+
+    /** A cell's lakes minus those on the town pad, filtered once and kept. (While the town is being found: all of them.) */
+    private cellLakesOffTown(cx: number, cz: number): LakeSpot[] {
+        if (this.townPending) return this.cellLakes(cx, cz);
+        let row = this.dryTownLakeCache.get(cx);
+        if (!row) { row = new Map(); this.dryTownLakeCache.set(cx, row); }
+        let lakes = row.get(cz);
+        if (!lakes) {
+            const all = this.cellLakes(cx, cz);
+            lakes = all.some((l) => this.lakeOnTown(l)) ? all.filter((l) => !this.lakeOnTown(l)) : all;
+            row.set(cz, lakes);
+        }
+        return lakes;
+    }
+
+    /**
+     * A lake whose basin would reach the town pad doesn't exist: the pad would bury its water.
+     * (Lakes are placed before the town is known, so they're dropped here, where they're read.)
+     */
+    private lakeOnTown(lake: LakeSpot): boolean {
+        const t = this.town, c = TownConfig;
+        return Math.hypot(lake.x - t.x, lake.z - t.z) < c.core + c.blend + lake.radius * LAKE_CARVE_REACH;
     }
 
     /** Lakes whose centre is within `range` + their radius of (x, z) — for streaming water meshes. */
@@ -588,5 +718,11 @@ export class TerrainGenerator {
             }
         }
         return best ?? this.flattestNear(x, z);
+    }
+
+    /** Where a new game starts: the middle of the town, on its main street. */
+    startPoint(): { x: number; z: number } {
+        const t = this.town;
+        return { x: t.x, z: t.z };
     }
 }

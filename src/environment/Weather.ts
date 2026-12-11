@@ -89,23 +89,36 @@ export class Weather {
         return 0.2 + Math.random() * 2.3;
     }
 
+    /** How cloudy the sky is (0..1): the lasting overcast, or the rain if that's heavier. None with weather off. */
+    get cloud(): number {
+        if (!this.enabled || this.force === 'clear') return 0;
+        return Math.max(this.cfg.overcast, this.rain);
+    }
+
     /** Tyre grip multiplier for the current wetness. */
     get grip(): number {
         return 1 - (1 - this.cfg.wetGrip) * this.wetness;
     }
 
-    /** Darken the sun, flatten the sky light and grey the fog (after DayNight has worked out the time of day). */
+    /**
+     * Storm light: darken the sun, flatten the sky light and turn the fog a cold slate grey, by the
+     * cloud cover (after DayNight has worked out the time of day).
+     */
     tint(state: DayNight['state']): void {
-        const r = this.rain;
+        const r = this.cloud;
         if (r <= 0) return;
         state.sunIntensity *= 1 - 0.75 * r;
         state.moonIntensity *= 1 - 0.4 * r; // less than the sun: nights must stay playable
         state.hemiIntensity *= 1 - 0.2 * r;
         state.turbidity += 9 * r;
         state.rayleigh *= 1 - 0.4 * r;
+        state.exposure *= 1 - 0.22 * r;
+        // Cold, blue-grey storm light instead of warm sunshine.
+        state.sunColor.lerp(_grey.setRGB(0.78, 0.82, 0.9), 0.6 * r);
+        state.hemiSky.lerp(_grey.setRGB(0.55, 0.6, 0.68), 0.5 * r);
         const f = state.fogColor;
-        const grey = (f.r + f.g + f.b) / 3 * 0.8;
-        f.lerp(_grey.setRGB(grey, grey, grey * 1.04), 0.7 * r);
+        const grey = (f.r + f.g + f.b) / 3 * 0.72;
+        f.lerp(_grey.setRGB(grey * 0.92, grey * 0.98, grey * 1.1), 0.75 * r);
         // Lightning: a cold white flash over everything.
         if (this.flash > 0) {
             state.hemiIntensity += 2.2 * this.flash;

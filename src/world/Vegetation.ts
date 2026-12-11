@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { VegetationAsset } from '@/world/VegetationAssets';
+import type { VegetationAsset, VegetationPart } from '@/world/VegetationAssets';
 import { VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import { Palette } from '@/world/TerrainPalette';
@@ -35,7 +35,8 @@ export class Vegetation {
     private meshes = new Map<string, THREE.InstancedMesh>();
     private near: Record<number, VegetationAsset[]>;
     private far: Record<number, VegetationAsset | null>;
-    private windMaterial: THREE.MeshStandardMaterial;
+    /** Tree materials (wind sway), one per texture: 'flat' is the vertex-coloured one. */
+    private treeMaterials = new Map<string, THREE.MeshStandardMaterial>();
     private solidMaterial: THREE.MeshStandardMaterial;
     private rockMaterial: THREE.MeshStandardMaterial;
     private wind = { uTime: { value: 0 } };
@@ -57,14 +58,15 @@ export class Vegetation {
         const cheapest = (list: VegetationAsset[]) => list.length ? list.reduce((a, b) => (a.tris <= b.tris ? a : b)) : null;
         this.near = {
             [VegCategory.Broadleaf]: byKind('tree'),
-            [VegCategory.Conifer]: byKind('conifer'),
+            // The textured tree packs have no conifers: mountain forests use the same trees.
+            [VegCategory.Conifer]: byKind('conifer').length ? byKind('conifer') : byKind('tree'),
             [VegCategory.Bare]: byKind('bare'),
             [VegCategory.Rock]: byKind('rock'),
             [VegCategory.Log]: [...byKind('log'), ...byKind('stump')],
         };
         this.far = {
             [VegCategory.Broadleaf]: cheapest(byKind('tree')),
-            [VegCategory.Conifer]: cheapest(byKind('conifer')),
+            [VegCategory.Conifer]: cheapest(byKind('conifer').length ? byKind('conifer') : byKind('tree')),
             [VegCategory.Bare]: null,                 // too thin to see far away
             [VegCategory.Rock]: cheapest(byKind('rock')),
             [VegCategory.Log]: null,
@@ -92,10 +94,26 @@ export class Vegetation {
                     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(${Palette.moss.map((c) => c.toFixed(4)).join(', ')}), smoothstep(0.55, 0.92, vUp) * 0.6);`);
         };
 
-        // Trees: wind sway, darker low down / lighter at the crown, and a little fill light
-        // inside the canopy so the undersides aren't pitch black.
-        this.windMaterial = base.clone();
-        this.windMaterial.onBeforeCompile = (shader) => {
+        this.group.name = 'vegetation';
+        scene.add(this.group);
+    }
+
+    /**
+     * Trees: wind sway, darker low down / lighter at the crown, and a little fill light inside the
+     * canopy so the undersides aren't pitch black. Textured leaf cards are alpha-tested and two-sided.
+     */
+    private treeMaterial(part: VegetationPart): THREE.MeshStandardMaterial {
+        const key = part.texture ? `${part.texture.uuid}|${part.alpha}` : 'flat';
+        let mat = this.treeMaterials.get(key);
+        if (mat) return mat;
+        mat = part.texture
+            ? new THREE.MeshStandardMaterial({
+                map: part.texture, roughness: 0.85, metalness: 0,
+                alphaTest: part.alpha ? 0.45 : 0, side: part.alpha ? THREE.DoubleSide : THREE.FrontSide,
+                flatShading: !part.alpha,           // leaves come with soft crown normals
+            })
+            : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
+        mat.onBeforeCompile = (shader) => {
             shader.uniforms.uTime = this.wind.uTime;
             shader.uniforms.uFill = this.fill;
             shader.vertexShader = shader.vertexShader
@@ -115,9 +133,17 @@ export class Vegetation {
                     diffuseColor.rgb *= mix(0.72, 1.12, smoothstep(0.05, 0.95, vH));`)
                 .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
                     totalEmissiveRadiance += diffuseColor.rgb * uFill;`);
+            // Cut-out leaves fade to nothing in the smaller mip levels (the alpha averages out), so
+            // distant trees turn into bare sticks. Boost alpha by the mip level being sampled.
+            if (part.alpha) shader.fragmentShader = shader.fragmentShader
+                .replace('#include <map_fragment>', `#include <map_fragment>
+                    vec2 texel = vMapUv * vec2(textureSize(map, 0));
+                    vec2 ddx = dFdx(texel), ddy = dFdy(texel);
+                    float mip = max(0.0, 0.5 * log2(max(dot(ddx, ddx), dot(ddy, ddy))));
+                    diffuseColor.a *= 1.0 + mip * 0.3;`);
         };
-        this.group.name = 'vegetation';
-        scene.add(this.group);
+        this.treeMaterials.set(key, mat);
+        return mat;
     }
 
     /** From ChunkManager: a chunk's vegetation arrived (or was unloaded when data is null). */
@@ -203,26 +229,29 @@ export class Vegetation {
         for (const mesh of this.meshes.values()) mesh.count = 0;
         for (const [key, { asset, near, l }] of lists) {
             const count = l.length / 6;
-            const mesh = this.meshFor(key, asset, near, count);
+            const meshes = asset.parts.map((part, pi) => this.meshFor(`${key}|${pi}`, asset, part, near, count));
             for (let k = 0; k < count; k++) {
                 const j = k * 6;
                 p.set(l[j], l[j + 1], l[j + 2]);
                 q.setFromAxisAngle(up, l[j + 3]);
                 s.setScalar(l[j + 4]);
-                mesh.setMatrixAt(k, m.compose(p, q, s));
+                m.compose(p, q, s);
                 // A little colour variation so a forest isn't a wall of clones.
                 const v = 0.86 + l[j + 5] * 0.24;
-                mesh.setColorAt(k, tint.setRGB(v, v * (0.97 + l[j + 5] * 0.05), v));
+                tint.setRGB(v, v * (0.97 + l[j + 5] * 0.05), v);
+                for (const mesh of meshes) { mesh.setMatrixAt(k, m); mesh.setColorAt(k, tint); }
             }
-            mesh.count = count;
-            mesh.instanceMatrix.needsUpdate = true;
-            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+            for (const mesh of meshes) {
+                mesh.count = count;
+                mesh.instanceMatrix.needsUpdate = true;
+                if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+            }
             this.instances += count;
         }
     }
 
-    /** The instanced mesh for a model, grown to hold at least `count` instances. */
-    private meshFor(key: string, asset: VegetationAsset, near: boolean, count: number): THREE.InstancedMesh {
+    /** The instanced mesh for one part of a model, grown to hold at least `count` instances. */
+    private meshFor(key: string, asset: VegetationAsset, part: VegetationPart, near: boolean, count: number): THREE.InstancedMesh {
         const casts = this.options.castShadows && near && asset.kind !== 'rock';
         let mesh = this.meshes.get(key);
         if (mesh && mesh.instanceMatrix.count >= count) {
@@ -231,8 +260,8 @@ export class Vegetation {
         }
         const capacity = Math.max(64, Math.ceil(count * 1.5));
         const isTree = asset.kind === 'tree' || asset.kind === 'conifer' || asset.kind === 'bare';
-        const material = isTree ? this.windMaterial : asset.kind === 'rock' ? this.rockMaterial : this.solidMaterial;
-        const next = new THREE.InstancedMesh(asset.geometry, material, capacity);
+        const material = isTree ? this.treeMaterial(part) : asset.kind === 'rock' ? this.rockMaterial : this.solidMaterial;
+        const next = new THREE.InstancedMesh(part.geometry, material, capacity);
         next.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         next.setColorAt(0, new THREE.Color(1, 1, 1)); // allocate instanceColor
         next.frustumCulled = false;                    // spans the whole loaded area

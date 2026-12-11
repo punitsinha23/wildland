@@ -55,6 +55,8 @@ import { Weapons } from '@/gameplay/Weapons';
 import { weaponDef, type WeaponId } from '@/config/WeaponDefs';
 import { propMaterial, type Props } from '@/gameplay/Props';
 import { Houses, type Obstacle } from '@/world/Houses';
+import { loadBuildings } from '@/world/BuildingAssets';
+import { Showroom } from '@/world/Showroom';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyFlip, applyHordeForces, applyShove, type Flip, type HordeContact } from '@/gameplay/zombies/HordePhysics';
@@ -179,6 +181,8 @@ export class Game {
     private blood: BloodFX;
     private explosions: Explosions;
     private houses?: Houses;
+    /** Testing (`?showroom`): every building model in rows by the spawn point. */
+    private showroom?: Showroom;
     private weapons: Weapons;
     /** What the zombies need to know this frame (rebuilt every frame, reused for shots and blasts). */
     private zctx!: ZombieContext;
@@ -312,7 +316,7 @@ export class Game {
         this.birds = new Birds(this.scene, (x, z) => this.world.heightAt(x, z));
         this.post = new PostProcessing(this.renderer, this.scene, this.camera);
         this.renderer.info.autoReset = false; // several passes per frame: count them all
-        const start = this.world.generator.findSpawn(0, 0);
+        const start = this.world.generator.startPoint(); // the middle of the town, on its main street
         this.spawnWX = start.x;
         this.spawnWZ = start.z;
         this.world.prepare(start.x, start.z);
@@ -346,6 +350,19 @@ export class Game {
             this.houses.update(this.spawnWX, this.spawnWZ);
             this.pickups.setModel('gun', [{ geometry: o.props.rifle.geometry.clone().scale(1.4, 1.4, 1.4), material: propMaterial }]);
             this.pickups.setModel('grenade', [{ geometry: o.props.grenade.geometry.clone().scale(4, 4, 4), material: propMaterial }]);
+        }
+        // ?showroom in the address: every building model lined up by the spawn point (testing).
+        if (new URLSearchParams(location.search).has('showroom')) {
+            loadBuildings()
+                .then((pack) => {
+                    this.showroom = new Showroom(this.scene, this.physics, this.world.generator, this.world.origin, pack);
+                    // Still parked at the spawn point: face down the street.
+                    const p = this.vehicle.position;
+                    if (Math.hypot(this.world.origin.toWorldX(p.x) - this.spawnWX, this.world.origin.toWorldZ(p.z) - this.spawnWZ) < 5) {
+                        this.resetVehicle(p.x, p.z, this.showroom.streetYaw);
+                    }
+                })
+                .catch((err) => console.warn('Showroom: buildings failed to load:', err));
         }
         this.listen();
         // Dev only: the running game from the browser console (window.app.game).
@@ -1923,6 +1940,7 @@ export class Game {
             this.zombies?.shift(shift.dx, shift.dz);
             this.blood.shift(shift.dx, shift.dz);
             this.houses?.shift();
+            this.showroom?.shift();
             this.explosions.shift(shift.dx, shift.dz);
             this.weapons.shift(shift.dx, shift.dz);
             this.rivals.shift(shift.dx, shift.dz);
@@ -2011,7 +2029,7 @@ export class Game {
         if (strike !== null) this.audio?.thunder(strike);
         this.weather.tint(this.dayNight.state);
         this.dayNight.darken(gloom);
-        this.sky.setRain(this.weather.rain);
+        this.sky.setRain(this.weather.rain, this.weather.cloud);
         this.sky.setGloom(gloom);
         this.audio?.setRain(this.weather.rain);
         this.lakeSounds(playing ? dt : 0);

@@ -310,11 +310,17 @@ export const GameplayConfig = {
      * makes the ground slippery; the ground stays wet for a while after the rain stops.
      */
     weather: {
+        /**
+         * Stormy skies (0..1): a lasting cloud cover, rain or not. Dims the sun, greys and closes in
+         * the fog and draws the cloud layer, like rain of this strength does (rain makes it darker
+         * still). 0 = the old clear blue days.
+         */
+        overcast: 0.75,
         /** The first shower comes after this long… */
-        firstRain: [150, 300] as [number, number],
-        /** …then dry spells and showers take turns. */
-        clearSeconds: [240, 480] as [number, number],
-        rainSeconds: [90, 200] as [number, number],
+        firstRain: [40, 100] as [number, number],
+        /** …then dry spells and showers take turns: mostly wet. */
+        clearSeconds: [90, 200] as [number, number],
+        rainSeconds: [150, 320] as [number, number],
         /** Seconds for rain to build up / die away. */
         fadeSeconds: 20,
         /** Tyre grip on soaked ground (multiplier on μ). */
@@ -322,8 +328,8 @@ export const GameplayConfig = {
         /** Soaked ground takes this long to dry after the rain stops. */
         dryingSeconds: 60,
         /** In heavy rain (above `thunderRain`), lightning and thunder every so often (s between strikes). */
-        thunderRain: 0.45,
-        thunderGap: [12, 40] as [number, number],
+        thunderRain: 0.35,
+        thunderGap: [8, 26] as [number, number],
     },
     run: {
         /** No saving while a zombie within this distance (m) is after you: get away first. */

@@ -11,6 +11,23 @@ import { WorldConfig } from '@/config/WorldConfig';
 
 const SIZE = WorldConfig.chunkSize;
 
+/**
+ * The first chunk along +X, past the treeless town at the world's centre, whose vegetation passes
+ * `want`. Searched rather than fixed, so terrain changes don't quietly empty the chunk a test uses.
+ */
+function chunkWith(gen: TerrainGenerator, want: (veg: Float32Array) => boolean): { cx: number; veg: Float32Array } {
+    for (let cx = 8; cx < 80; cx++) {
+        const veg = buildChunk(gen, cx, 0, 64, SIZE, false).vegetation;
+        if (want(veg)) return { cx, veg };
+    }
+    throw new Error('no chunk with the vegetation this test needs');
+}
+const count = (veg: Float32Array, cats: number[]) => {
+    let n = 0;
+    for (let i = 0; i < veg.length; i += VEG_STRIDE) if (cats.includes(veg[i])) n++;
+    return n;
+};
+
 /** Height of grid vertex (i, j) in a chunk built with n segments. */
 const hAt = (d: ReturnType<typeof buildChunk>, i: number, j: number) => d.positions[(j * (d.segments + 1) + i) * 3 + 1];
 
@@ -125,8 +142,8 @@ describe('Vegetation', () => {
 
     it('far-LOD chunks have no colliders for things the renderer hides', () => {
         const physics = new PhysicsWorld(1 / 60);
-        // Chunk (1, 0) has bare trees and logs; (0, 0) lost its own when roads and lakes came in.
-        const veg = buildChunk(new TerrainGenerator('wildlands'), 1, 0, 64, SIZE, false).vegetation;
+        // A chunk with bare trees or logs (things the far models leave out).
+        const { veg } = chunkWith(new TerrainGenerator('wildlands'), (v) => count(v, [VegCategory.Bare, VegCategory.Log]) > 0);
         const body = (x: number) => physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, 0, 0));
         const near = addVegetationColliders(physics, body(0), veg, SIZE, 1, true);
         const far = addVegetationColliders(physics, body(1000), veg, SIZE, 1, false);
@@ -149,15 +166,18 @@ describe('Vegetation', () => {
         // Trees are only solid with a vegetation renderer attached (ChunkManager never makes an
         // invisible tree solid); stand in for the one Game attaches.
         world.chunks.onVegetation = () => {};
-        world.prepare(0, 0);
+        // A chunk with trees (the town at the world's centre has none), with the car parked in it.
+        const { cx } = chunkWith(world.generator, (v) => count(v, [VegCategory.Broadleaf, VegCategory.Conifer]) >= 3);
+        const x0 = cx * SIZE;
+        world.prepare(x0 + SIZE / 2, SIZE / 2);
         physics.world.step();
-        // Find a tree in the chunk at the origin and cast a horizontal ray at its trunk.
-        const veg = buildChunk(world.generator, 0, 0, 8, SIZE, false).vegetation;
+        // Cast a horizontal ray at each tree trunk. (Render = WORLD here: the origin hasn't moved.)
+        const veg = buildChunk(world.generator, cx, 0, 8, SIZE, false).vegetation;
         let hits = 0, tried = 0;
         for (let i = 0; i < veg.length && tried < 10; i += 8) {
             if (veg[i] > 2) continue; // trees only
             tried++;
-            const x = veg[i + 2], y = veg[i + 3] + 1, z = veg[i + 4];
+            const x = x0 + veg[i + 2], y = veg[i + 3] + 1, z = veg[i + 4];
             const hit = physics.castRay({ x: x - 5, y, z }, { x: 1, y: 0, z: 0 }, 10);
             if (hit && Math.abs(hit.point.x - x) < 0.8) hits++;
         }

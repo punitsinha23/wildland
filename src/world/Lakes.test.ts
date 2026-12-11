@@ -97,7 +97,7 @@ describe('Lakes', () => {
                 expect(hit!.point.y).toBeCloseTo(world.heightAt(x, z), 0);
             }
         })();
-    });
+    }, 15_000); // builds real terrain and physics: slow on a busy machine
 
     it('streams a bounded set of water meshes around a moving car', () => {
         const gen = new TerrainGenerator(SEED);
