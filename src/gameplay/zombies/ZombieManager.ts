@@ -8,10 +8,10 @@ import type { Obstacle } from '@/world/Houses';
 import type { TunnelHit } from '@/world/TerrainGenerator';
 import { TunnelConfig, floorAt, tunnelPoint, type TunnelSpot } from '@/world/TunnelPlacement';
 
-export type ZombieType = 'runner' | 'walker' | 'crawler' | 'boss';
-export const ZOMBIE_TYPES: ZombieType[] = ['runner', 'walker', 'crawler', 'boss'];
+export type ZombieType = 'runner' | 'walker' | 'crawler' | 'boss' | 'soldier';
+export const ZOMBIE_TYPES: ZombieType[] = ['runner', 'walker', 'crawler', 'boss', 'soldier']; // sent by index: add new kinds at the end
 /** The kinds that make up the crowd; bosses come on their own schedule. */
-const CROWD_TYPES = ['runner', 'walker', 'crawler'] as const;
+const CROWD_TYPES = ['runner', 'walker', 'crawler', 'soldier'] as const;
 type ZState = 'wander' | 'idle' | 'chase' | 'attack' | 'fuse' | 'dying';
 
 interface Zombie {
@@ -62,7 +62,7 @@ interface Zombie {
 }
 
 /** A car the zombies go for (RENDER space): heading and horizontal velocity (m/s). */
-export interface ZombieTarget { x: number; y: number; z: number; yaw: number; vx: number; vz: number }
+export interface ZombieTarget { x: number; y: number; z: number; yaw: number; vx: number; vz: number; foot?: boolean }
 
 /** What zombies did to one car this frame. The report itself holds the local truck's; `others` the rest. */
 export interface CarHits {
@@ -124,6 +124,8 @@ export interface ZombieContext {
     carYaw: number;
     carVX: number;
     carVZ: number;
+    /** The player is out of the car: `car` is a person, who is small and can't run anything over. */
+    onFoot?: boolean;
     /** Where the camera looks (yaw, radians) so new zombies appear out of sight. */
     viewYaw: number;
     /** 0 = full day, 1 = night. */
@@ -142,9 +144,13 @@ export interface ZombieContext {
     others?: ZombieTarget[];
 }
 
+/** A person's footprint, in place of the truck's hit box. */
+const FOOT_BOX = { halfWidth: 0.25, front: 0.25, back: -0.25 };
+
 const FADE_TIME = 0.25;
 const BOSS_FADE_TIME = 0.45; // heavier: eases from one move into the next
-const BOSS_RUN_PACE = 5.8; // m/s its run clip covers at normal speed (see scripts/build-boss.mjs), so its feet don't slide
+/** m/s a kind's run clip covers at normal speed: it's played to match the zombie's speed, so its feet don't slide. */
+const RUN_PACE: Partial<Record<ZombieType, number>> = { boss: 5.8, soldier: 2.8 };
 const UP = new THREE.Vector3(0, 1, 0);
 const CHAIN_DELAY = 0.15; // s between a blast and the crawlers it sets off
 const MAX_BOSSES_DRAWN = 6; // alive or lying dead
@@ -229,9 +235,20 @@ export class ZombieManager {
             && Math.hypot(o.x - x, o.z - z) < radius);
     }
 
+    /** Nearest active threat, for the compass direction cue. Coordinates are render space. */
+    nearestThreat(x: number, z: number, radius: number): { x: number; z: number; distance: number } | null {
+        let best: Zombie | null = null, distance = radius;
+        for (const o of this.pool) {
+            if (!o.alive || (o.state !== 'chase' && o.state !== 'attack' && o.state !== 'fuse')) continue;
+            const d = Math.hypot(o.x - x, o.z - z);
+            if (d < distance) { best = o; distance = d; }
+        }
+        return best ? { x: best.x, z: best.z, distance } : null;
+    }
+
     /** How many of each kind are alive (debug readout). */
     get census(): Record<ZombieType, number> {
-        const c = { runner: 0, walker: 0, crawler: 0, boss: 0 };
+        const c = { runner: 0, walker: 0, crawler: 0, boss: 0, soldier: 0 };
         for (const z of this.pool) if (z.alive && z.state !== 'dying') c[z.type]++;
         return c;
     }
@@ -355,7 +372,7 @@ export class ZombieManager {
             z.yaw += wrap(z.tyaw - z.yaw) * k;
             const t = this.types[z.type];
             z.fade = Math.min(1, z.fade + dt / (z.type === 'boss' ? BOSS_FADE_TIME : FADE_TIME));
-            const playback = z.clip === 'walk' ? Math.min(2.2, Math.max(0.4, z.speed / t.walkSpeed)) : z.clip !== 'run' ? 1 : z.type === 'boss' ? Math.max(0.3, z.speed / BOSS_RUN_PACE) : 1;
+            const playback = z.clip === 'walk' ? Math.min(2.2, Math.max(0.4, z.speed / t.walkSpeed)) : z.clip !== 'run' ? 1 : RUN_PACE[z.type] ? Math.max(0.3, z.speed / RUN_PACE[z.type]!) : 1;
             z.time += dt * playback;
             z.fromTime += dt;
             if (dt > 0) this.voice(z, dt, Math.hypot(z.x - car.x, z.z - car.z), report);
@@ -462,6 +479,32 @@ export class ZombieManager {
         });
         hits.sort((a, b) => a.along - b.along);
         return hits.slice(0, max).map((h) => h.id);
+    }
+
+    /**
+     * The first living zombie a straight shot from `from` along `dir` (unit length) meets within
+     * `range`, RENDER space: each is an upright post as wide and tall as its body.
+     */
+    rayTarget(from: THREE.Vector3, dir: THREE.Vector3, range: number): { handle: number; distance: number } | null {
+        const flat = dir.x * dir.x + dir.z * dir.z;
+        let best: { handle: number; distance: number } | null = null;
+        this.pool.forEach((o, i) => {
+            if (!o.alive || o.state === 'dying') return;
+            const [r, tall] = BODY[o.type];
+            const dx = o.x - from.x, dz = o.z - from.z, radius = r * o.scale;
+            // Where the shot enters the post, seen from above…
+            const along = flat > 1e-6 ? (dx * dir.x + dz * dir.z) / flat : 0;
+            const across2 = (dx - dir.x * along) ** 2 + (dz - dir.z * along) ** 2;
+            if (across2 > radius * radius) return;
+            const half = flat > 1e-6 ? Math.sqrt((radius * radius - across2) / flat) : 0;
+            const t = Math.max(0, along - half);
+            if (along + half < 0 || t > range || (best && t >= best.distance)) return;
+            // …and whether it passes between its feet and the top of its head on the way through.
+            const y0 = from.y + dir.y * t, y1 = from.y + dir.y * Math.min(range, along + half);
+            if (Math.max(y0, y1) < o.y || Math.min(y0, y1) > o.y + tall * o.scale) return;
+            best = { handle: i, distance: t };
+        });
+        return best;
     }
 
     /** Where a zombie is (RENDER space, chest height), or null if it's gone. */
@@ -703,13 +746,13 @@ export class ZombieManager {
     /** Bring a pooled zombie to life at a RENDER-space point. */
     private place(z: Zombie, type: ZombieType, x: number, y: number, zz: number, state: ZState): void {
         const c = this.cfg;
-        const crawler = type === 'crawler';
+        const [hpMin, hpMax] = type === 'crawler' ? [c.crawlerBullets, c.crawlerBullets] : type === 'soldier' ? c.soldierBullets : [c.bulletsMin, c.bulletsMax];
         Object.assign(z, blank(), {
             alive: true, type, state, x, y, z: zz, gen: z.gen + 1, yaw: this.rng() * Math.PI * 2,
             speedMul: 0.8 + this.rng() * 0.4, scale: 0.92 + this.rng() * 0.16,
             wanderYaw: this.rng() * Math.PI * 2, thinkTimer: 1 + this.rng() * 4,
             voiceTimer: 2 + this.rng() * 10,
-            hp: crawler ? c.crawlerBullets : c.bulletsMin + Math.floor(this.rng() * (c.bulletsMax - c.bulletsMin + 1)),
+            hp: hpMin + Math.floor(this.rng() * (hpMax - hpMin + 1)),
         });
         if (type === 'runner') z.tint.setHSL(0.08 + this.rng() * 0.25, 0.1 + this.rng() * 0.15, 0.85 + this.rng() * 0.15);
         else z.tint.setScalar(0.85 + this.rng() * 0.2); // the other models have their own colouring
@@ -744,7 +787,7 @@ export class ZombieManager {
     private think(z: Zombie, dt: number, ctx: ZombieContext, car: ZombieTarget, dist: number, report: ZombieReport): void {
         const c = this.cfg, t = this.types[z.type];
         z.fade = Math.min(1, z.fade + dt / (z.type === 'boss' ? BOSS_FADE_TIME : FADE_TIME));
-        const playback = z.clip === 'walk' ? Math.min(2.2, Math.max(0.4, z.speed / t.walkSpeed)) : z.clip !== 'run' ? 1 : z.type === 'boss' ? Math.max(0.3, z.speed / BOSS_RUN_PACE) : z.speedMul;
+        const playback = z.clip === 'walk' ? Math.min(2.2, Math.max(0.4, z.speed / t.walkSpeed)) : z.clip !== 'run' ? 1 : RUN_PACE[z.type] ? Math.max(0.3, z.speed / RUN_PACE[z.type]!) : z.speedMul;
         z.time += dt * playback;
         z.fromTime += dt;
 
@@ -909,7 +952,7 @@ export class ZombieManager {
         const lx = dx * cosY - dz * sinY;   // across it
         const r = t.radius;
         // The truck's hit box comes from the active vehicle (chassis space: x across, z along).
-        const box = VehicleConfig.layout.hitBox;
+        const box = car.foot ? FOOT_BOX : VehicleConfig.layout.hitBox;
         // Distance from the zombie to the box (0 = touching or inside).
         const ox = Math.max(0, Math.abs(lx) - box.halfWidth);
         const oz = Math.max(0, lz - box.front, box.back - lz);
@@ -917,7 +960,7 @@ export class ZombieManager {
 
         if (t.explodes) {
             if (z.state === 'fuse') return;
-            const closing = (car.vx * dx + car.vz * dz) / (Math.hypot(dx, dz) || 1);
+            const closing = car.foot ? 0 : (car.vx * dx + car.vz * dz) / (Math.hypot(dx, dz) || 1);
             if (gap <= 0 && closing > c.killSpeed) { this.explode(z, ctx, report, by); return; } // run over: boom, right under you
             if (gap < GameplayConfig.explosions.crawlerTrigger && z.state === 'chase') {
                 z.state = 'fuse';
@@ -928,11 +971,11 @@ export class ZombieManager {
             return;
         }
 
-        const carSpeed = Math.hypot(car.vx, car.vz);
+        const carSpeed = car.foot ? 0 : Math.hypot(car.vx, car.vz); // running doesn't shake them off: distance does
         if (gap <= 0) {
             // How fast the truck is moving INTO this zombie.
             const d = Math.hypot(dx, dz) || 1;
-            const closing = (car.vx * dx + car.vz * dz) / d;
+            const closing = car.foot ? 0 : (car.vx * dx + car.vz * dz) / d;
             if (boss) this.ramBoss(z, ctx, dx / d, dz / d, closing, sink, report, by);
             else if (closing > c.killSpeed) {
                 // Thrown up into the air ahead of the truck, a bit sideways.
@@ -1188,7 +1231,7 @@ function unpackTint(n: number, out: THREE.Color): void {
 
 /** The local truck as a zombie target. */
 function carOf(ctx: ZombieContext): ZombieTarget {
-    return { x: ctx.car.x, y: ctx.car.y, z: ctx.car.z, yaw: ctx.carYaw, vx: ctx.carVX, vz: ctx.carVZ };
+    return { x: ctx.car.x, y: ctx.car.y, z: ctx.car.z, yaw: ctx.carYaw, vx: ctx.carVX, vz: ctx.carVZ, foot: ctx.onFoot };
 }
 
 /** Small seeded PRNG (spawns follow the seed, so a server could reproduce them). */
@@ -1207,6 +1250,9 @@ function mulberry32(seed: number): () => number {
 function chestHeight(type: ZombieType): number {
     return type === 'boss' ? 1.8 : type === 'crawler' ? 0.35 : 1.2;
 }
+
+/** How wide (radius) and tall each kind is for a bullet (m); a little generous. */
+const BODY: Record<ZombieType, [number, number]> = { runner: [0.38, 1.85], walker: [0.38, 1.85], soldier: [0.4, 1.9], crawler: [0.6, 0.75], boss: [0.85, 2.8] };
 
 /** How fast it can turn (rad/s). A boss committed to a smash hardly turns: that's how you dodge it. */
 function turnRate(z: Zombie): number {

@@ -11,7 +11,7 @@ export const GameplayConfig = {
         itemChanceFar: 0.2,
         /**
          * Which item it is, as shares (they don't have to add up to 1). This sets the MIX:
-         * fuel and repair kits equally likely (~33% each), weapons ~34% between them.
+         * fuel and first-aid kits similarly common, weapons ~34% between them.
          */
         itemShares: { fuel: 0.34, repair: 0.34, gun: 0.24, grenade: 0.11 },
         /** Distance (m from spawn) over which the chance drops from near to far. */
@@ -23,7 +23,7 @@ export const GameplayConfig = {
         trailPreference: 2,
         /** Never on slopes steeper than this (degrees): you'd never reach them. */
         maxSlope: 24,
-        /** Fraction of the (stock) tank one can refills / of health one kit repairs. */
+        /** Fraction of the (stock) tank one can refills / of the player's health one first-aid kit gives back (never the car's). */
         fuelAmount: 0.35,
         repairAmount: 0.4,
         /**
@@ -45,8 +45,10 @@ export const GameplayConfig = {
         activeRadiusCells: 4,
         /** Model files (in public/). null = built-in placeholder. Any glTF/GLB works; it's scaled to `height`. */
         fuelModel: null as string | null,
-        repairModel: null as string | null,
+        repairModel: 'models/firstaid.glb' as string | null,
         height: 0.9,
+        /** The first-aid case (see scripts/build-firstaid.mjs) stands lower than a can. */
+        repairHeight: 0.6,
     },
     zombies: {
         /** Most zombies alive at once (the pool size; only Hard and Impossible fill it). Lower on slow machines. */
@@ -112,13 +114,15 @@ export const GameplayConfig = {
         bulletsMin: 2,
         bulletsMax: 3,
         crawlerBullets: 2,
+        /** …and a soldier, in his body armour: at least, at most. */
+        soldierBullets: [5, 6] as [number, number],
         /**
          * Which kinds spawn, by share of new zombies: by day only runners (a few, they chase you
-         * until you get away); at night mostly runners with walkers and a few crawlers.
+         * until you get away); at night mostly runners with walkers, a few crawlers and the odd soldier.
          * `maxCrawlers` caps crawlers alive at once.
          */
-        mixDay: { runner: 1, walker: 0, crawler: 0 },
-        mixNight: { runner: 0.62, walker: 0.25, crawler: 0.13 },
+        mixDay: { runner: 1, walker: 0, crawler: 0, soldier: 0 },
+        mixNight: { runner: 0.55, walker: 0.24, crawler: 0.13, soldier: 0.08 },
         maxCrawlers: 4,
         /**
          * The boss: a brute (one and a half times a normal zombie) that comes `minPerNight`–`maxPerNight` times
@@ -210,6 +214,13 @@ export const GameplayConfig = {
             noticeDay: 400, noticeNight: 400, dayPatience: 1e9, herds: false, grabs: false, explodes: false,
             radius: 0.6, clawMultiplier: 0,
         },
+        soldier: {
+            // Night only. Slower than a runner but armoured (zombies.soldierBullets), and he hits harder.
+            model: 'models/soldier', texture: 'textures/soldier.jpg', emissive: null as string | null, gltfUVs: true,
+            walkSpeed: 1.1, chaseSpeedDay: 3.4, chaseSpeedNight: 4.4,
+            noticeDay: 30, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
+            radius: 0.38, clawMultiplier: 1.5,
+        },
     },
 
     /** The roof gun and grenades. */
@@ -279,7 +290,7 @@ export const GameplayConfig = {
     /**
      * Multiplayer: pickups are shared (whoever drives over one first takes it, for everyone), so
      * a match puts more in the world. Multiplies the difficulty's `items`: how many cells hold a
-     * fuel can, repair kit, rifle or grenade, and how often zombies drop fuel and weapons.
+     * fuel can, first-aid kit, rifle or grenade, and how often zombies drop fuel and weapons.
      * Fixed per match (not per player count) so every player's world has the same pickups.
      */
     multiplayer: {
@@ -337,7 +348,7 @@ export const GameplayConfig = {
         /** Fuel fraction below which the HUD warns and the compass points to the nearest can. */
         lowFuel: 0.2,
         guideFuel: 0.25,
-        /** Out of fuel: the run ends once the car has (nearly) stopped for this long… */
+        /** Out of fuel in a match (alone you can get out and walk): you are wrecked once the car has (nearly) stopped for this long… */
         stalledSeconds: 2.5,
         /** …or this long after the tank ran dry, even if it's still rolling down a long hill. */
         maxCoastSeconds: 20,

@@ -95,8 +95,6 @@ export class App {
     /** Coins, upgrades and personal bests kept between runs (M8). */
     private progress: Progress = loadProgress();
     private garage: Garage;
-    /** The vehicle currently built in the world (booted with the equipped one). */
-    private activeVehicle: VehicleId = this.progress.equipped;
     /** Serialises vehicle swaps: loading two models at once would race. */
     private vehicleSwap: Promise<void> = Promise.resolve();
     /** Unique ID for the current active run (prevents double-banking across saves/continues/tabs). */
@@ -338,7 +336,7 @@ export class App {
         const s = this.saved;
         if (isPortraitPhone() || !s || !this.game) return;
         // The saved run keeps the car it was saved in, even if the garage has equipped another.
-        if (this.activeVehicle !== s.vehicleId) {
+        if (this.game.vehicleId !== s.vehicleId) {
             this.loading.set(0.1, `Loading ${vehicleDef(s.vehicleId).name}…`);
             this.loading.show();
         }
@@ -654,8 +652,9 @@ export class App {
      */
     private showVehicle(id: VehicleId): Promise<void> {
         const swap = async () => {
-            if (!this.game || this.activeVehicle === id) return;
-            if (await this.game.setVehicle(vehicleDef(id))) this.activeVehicle = id;
+            // Asked of the game, not remembered: a run can end in a different car than it began in.
+            if (!this.game || this.game.vehicleId === id) return;
+            await this.game.setVehicle(vehicleDef(id));
         };
         const task = this.vehicleSwap.then(swap, swap);
         this.vehicleSwap = task.catch(() => {});

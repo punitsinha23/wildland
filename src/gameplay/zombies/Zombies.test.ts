@@ -34,6 +34,23 @@ describe('zombie kinds, guns and blasts', () => {
         expect([near, crawler]).toContain(target);
     });
 
+    it('a soldier comes out at night only, and takes 5–6 bullets', () => {
+        const { zm, pool, put, ctx } = setup();
+        const z = GameplayConfig.zombies;
+        expect(z.mixDay.soldier).toBe(0);
+        expect(z.mixNight.soldier).toBeGreaterThan(0);
+        const place = (zm as unknown as { place: (...a: unknown[]) => void }).place.bind(zm);
+        for (let n = 0; n < 20; n++) {
+            const i = put('soldier', 0, 10);
+            place(pool[i], 'soldier', 0, 0, 10, 'idle');
+            let shots = 0;
+            while (pool[i].state !== 'dying' && shots < 20) { zm.shoot(i, 0, 0, ctx(), emptyReport()); shots++; }
+            expect(shots).toBeGreaterThanOrEqual(5);
+            expect(shots).toBeLessThanOrEqual(6);
+            pool[i].alive = false;
+        }
+    });
+
     it('a zombie takes 2–3 bullets: it reels and bleeds until the last one kills it; a crawler takes 2', () => {
         const { zm, pool, put, ctx } = setup();
         const c = GameplayConfig.zombies;

@@ -5,18 +5,18 @@ import type { Action } from '@/input/InputManager';
  * happens (see Game.tips), once per player, never again; Settings can show them all again.
  * Texts take the device into account: keys on a keyboard, buttons on a phone.
  */
-export type TipId = 'beams' | 'lowFuel' | 'storedCan' | 'firstKill' | 'coins' | 'grabbed' | 'night' | 'save';
+export type TipId = 'beams' | 'lowFuel' | 'storedCan' | 'firstKill' | 'coins' | 'grabbed' | 'night' | 'save' | 'getOut' | 'deadCar' | 'sprint' | 'stranded';
 
 export interface TipContext { touch: boolean; key: (a: Action) => string }
 
 export const Tips: Record<TipId, { title: string; text: (c: TipContext) => string }> = {
     beams: {
         title: 'Look for the light beams',
-        text: () => 'Orange is fuel, green a repair kit, blue a rifle, red grenades. Drive through one to pick it up.',
+        text: () => 'Orange is fuel, green a first-aid kit, blue a rifle, red grenades. Drive through one to pick it up.',
     },
     lowFuel: {
         title: 'Keep the tank topped up',
-        text: () => 'When fuel runs low the compass points to the nearest can. Run dry and the run is over.',
+        text: () => 'When fuel runs low the compass points to the nearest can. Run dry and you\'re walking.',
     },
     storedCan: {
         title: 'Refuelling takes time',
@@ -37,6 +37,22 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     night: {
         title: 'Night: the horde wakes',
         text: () => 'They sprint and never give up. Keep moving, don\'t get cornered, and shoot crawlers before they reach you: they explode.',
+    },
+    getOut: {
+        title: 'You can get out',
+        text: (c) => `Stop and ${c.touch ? 'tap the car button' : `press ${c.key('enterExit')}`} to go on foot. The M4 uses your rifle ammo; the pistol never runs out. ${c.touch ? 'Tap the hand button' : `Press ${c.key('holster')}`} to put the guns away and run faster.`,
+    },
+    deadCar: {
+        title: 'Find another car',
+        text: (c) => `Replacement cars are in town. Follow the compass and take one when you reach it. ${c.touch ? 'Tap the car button' : `Press ${c.key('enterExit')}`} beside a working car. Wrecked cars never start again.`,
+    },
+    sprint: {
+        title: 'Empty hands, fast legs',
+        text: (c) => `Hold ${c.touch ? 'boost' : c.key('boost')} and run straight ahead: you get faster and faster, until your stamina runs out. ${c.touch ? 'The hand button' : `${c.key('holster')} or a click`} brings the gun back out.`,
+    },
+    stranded: {
+        title: 'Out of fuel, not out of luck',
+        text: () => 'Get out and walk: follow the compass to a can and bring it back, or take the next car you find.',
     },
     save: {
         title: 'Save your run',

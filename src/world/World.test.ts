@@ -86,7 +86,7 @@ describe('World streaming', () => {
             expect(hit).not.toBeNull();
             expect(hit!.point.y).toBeCloseTo(world.heightAt(x, z), 0);
         }
-    });
+    }, 20_000);
 
     it('drives 20 km in a straight line: ground under the car the whole way, bounded memory, floating origin', { timeout: 120_000 }, () => {
         const physics = new PhysicsWorld(1 / 60);

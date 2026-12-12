@@ -1,0 +1,162 @@
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { OnFootConfig as C } from '@/config/OnFootConfig';
+import type { PhysicsWorld } from '@/physics/PhysicsWorld';
+
+export interface WalkInput { forward: number; right: number; run: boolean; jump: boolean; /** No gun in the hands: running builds up to a sprint. */ free?: boolean }
+
+/** What the walker needs to know about the ground (RENDER space). */
+export interface WalkGround {
+    /** Ground height at a point, for someone at height y (tunnel floor or mountain top). */
+    ground: (x: number, y: number, z: number) => number;
+    /** Water surface height, or -Infinity where there's none. */
+    water: (x: number, z: number) => number;
+}
+
+const CENTRE = C.height / 2;
+
+/**
+ * The player on foot: a capsule moved by Rapier's character controller, so it slides along walls,
+ * trees and the parked car, climbs kerbs and gentle slopes, and can't walk up cliffs. Holds the
+ * view direction too (yaw 0 = +Z like the car; positive pitch looks up).
+ */
+export class Walker {
+    readonly body: RAPIER.RigidBody;
+    yaw: number;
+    pitch = 0;
+    grounded = true;
+    private collider: RAPIER.Collider;
+    private controller: RAPIER.KinematicCharacterController;
+    private physics: PhysicsWorld;
+    private env: WalkGround;
+    private vel = new THREE.Vector3();
+    /** Thrown by a boss: dies away by itself. */
+    private push = new THREE.Vector3();
+    private prev = new THREE.Vector3();
+    private curr = new THREE.Vector3();
+    /** Middle of the body, as drawn this frame (RENDER space). */
+    readonly position = new THREE.Vector3();
+    private recoil = 0;
+    private _sprint = 0;
+    private bob = 0;
+    /** Speed really made over the last step (m/s): walking into a wall is 0. */
+    private moved = 0;
+
+    /** Standing at (x, z) with feet at height `feet`. */
+    constructor(physics: PhysicsWorld, env: WalkGround, x: number, feet: number, z: number, yaw: number) {
+        this.physics = physics;
+        this.env = env;
+        this.yaw = yaw;
+        this.body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, feet + CENTRE, z));
+        this.collider = physics.world.createCollider(RAPIER.ColliderDesc.capsule(CENTRE - C.radius, C.radius), this.body);
+        this.controller = physics.world.createCharacterController(0.03);
+        this.controller.setMaxSlopeClimbAngle(THREE.MathUtils.degToRad(48));
+        this.controller.setMinSlopeSlideAngle(THREE.MathUtils.degToRad(52));
+        this.controller.enableAutostep(0.4, 0.2, false);
+        this.controller.enableSnapToGround(0.35);
+        this.prev.set(x, feet + CENTRE, z);
+        this.curr.copy(this.prev);
+        this.position.copy(this.prev);
+    }
+
+    dispose(): void {
+        this.physics.world.removeCharacterController(this.controller);
+        this.physics.world.removeRigidBody(this.body);
+    }
+
+    /** Is there room for a person standing at (x, z) with feet at height `feet`? `ignore`: nothing is left out if absent. */
+    static fits(physics: PhysicsWorld, x: number, feet: number, z: number): boolean {
+        const shape = new RAPIER.Capsule(CENTRE - C.radius, C.radius);
+        // Lifted a little, so the ground itself doesn't count.
+        return !physics.world.intersectionWithShape({ x, y: feet + CENTRE + 0.25, z }, { x: 0, y: 0, z: 0, w: 1 }, shape);
+    }
+
+    get speed(): number { return Math.hypot(this.vel.x, this.vel.z); }
+
+    /** How far the sprint has built up (0 … 1). */
+    get sprint(): number { return this._sprint; }
+
+    /** Turn the head (radians). */
+    look(yaw: number, pitch: number): void {
+        this.yaw = Math.atan2(Math.sin(this.yaw + yaw), Math.cos(this.yaw + yaw));
+        this.pitch = THREE.MathUtils.clamp(this.pitch + pitch, -1.45, 1.45);
+    }
+
+    kick(amount: number): void { this.recoil = Math.min(0.12, this.recoil + amount); }
+
+    /** Knock the player back (m/s). */
+    shove(vx: number, vy: number, vz: number): void {
+        this.push.set(vx, 0, vz);
+        this.vel.y = Math.max(this.vel.y, vy);
+    }
+
+    /** Before the physics step. */
+    fixedUpdate(input: WalkInput, dt: number): void {
+        // Wanted velocity: forward is (sin, cos) of the yaw, right is (−cos, sin).
+        const len = Math.max(1, Math.hypot(input.forward, input.right));
+        // Empty-handed and running ahead: faster and faster. Anything that stops you (a wall too) ends it.
+        const sprinting = !!input.free && input.run && input.forward > 0 && this.moved > C.walkSpeed;
+        this._sprint = THREE.MathUtils.clamp(this._sprint + (sprinting ? dt / C.sprintBuild : -dt / C.sprintFade), 0, 1);
+        const speed = (input.run ? C.runSpeed + (C.sprintSpeed - C.runSpeed) * this._sprint : C.walkSpeed) / len;
+        const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+        const wantX = (s * input.forward - c * input.right) * speed, wantZ = (c * input.forward + s * input.right) * speed;
+        const k = 1 - Math.exp(-(this.grounded ? C.acceleration : C.acceleration * 0.25) * dt);
+        this.vel.x += (wantX - this.vel.x) * k;
+        this.vel.z += (wantZ - this.vel.z) * k;
+        this.push.multiplyScalar(Math.exp(-3 * dt));
+        if (input.jump && this.grounded) this.vel.y = C.jumpSpeed;
+        else if (this.grounded && this.vel.y < 0) this.vel.y = -1; // pressed to the ground
+        this.vel.y -= C.gravity * dt;
+
+        const from = this.body.translation();
+        this.controller.computeColliderMovement(this.collider, {
+            x: (this.vel.x + this.push.x) * dt, y: this.vel.y * dt, z: (this.vel.z + this.push.z) * dt,
+        }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
+        const m = this.controller.computedMovement();
+        this.grounded = this.controller.computedGrounded();
+        if (this.vel.y > 0 && m.y < this.vel.y * dt * 0.5) this.vel.y = 0; // bumped the head
+        let x = from.x + m.x, y = from.y + m.y, z = from.z + m.z;
+        // Too deep to wade: stay where we were.
+        if (this.env.water(x, z) > y - CENTRE + C.wadeDepth && this.env.water(x, z) - this.env.ground(x, y, z) > C.wadeDepth) {
+            x = from.x; z = from.z;
+            this.vel.x = this.vel.z = 0;
+        }
+        // Ground not built yet, or slipped through it: never fall out of the world.
+        const ground = this.env.ground(x, y, z) + CENTRE;
+        if (y < ground - 0.5) { y = ground; this.vel.y = 0; this.grounded = true; }
+        this.body.setNextKinematicTranslation({ x, y, z });
+    }
+
+    postPhysics(): void {
+        const t = this.body.translation();
+        this.prev.copy(this.curr);
+        this.curr.set(t.x, t.y, t.z);
+        this.moved = Math.hypot(this.curr.x - this.prev.x, this.curr.z - this.prev.z) / this.physics.world.timestep;
+    }
+
+    /** Per frame: put the camera at the eyes. */
+    render(alpha: number, dt: number, camera: THREE.PerspectiveCamera): void {
+        this.position.lerpVectors(this.prev, this.curr, alpha);
+        this.recoil *= Math.exp(-9 * dt);
+        if (this.grounded) this.bob += this.speed * dt;
+        const pace = Math.min(1.35, this.speed / C.walkSpeed);
+        camera.position.copy(this.position);
+        // Keep a subtle walking gait without adding running shake to the view.
+        camera.position.y += C.eyeHeight - CENTRE + Math.sin(this.bob * 2.6) * 0.018 * pace;
+        camera.quaternion.setFromEuler(_euler.set(THREE.MathUtils.clamp(this.pitch + this.recoil, -1.5, 1.5), this.yaw + Math.PI, 0, 'YXZ'));
+        const fov = C.fov + C.sprintFov * this._sprint;
+        if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+        camera.updateMatrixWorld();
+    }
+
+    /** How far through the step cycle we are (radians), for the hands to sway with. */
+    get stride(): number { return this.bob * 1.3; }
+
+    shift(dx: number, dz: number): void {
+        const t = this.body.translation();
+        this.body.setTranslation({ x: t.x - dx, y: t.y, z: t.z - dz }, true);
+        for (const v of [this.prev, this.curr, this.position]) { v.x -= dx; v.z -= dz; }
+    }
+}
+
+const _euler = new THREE.Euler();

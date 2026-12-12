@@ -57,6 +57,8 @@ export class FollowCamera {
         far: { distance: 15, height: 5.5, lookAhead: 7, speedFov: 0, pitch: 0 },
     };
 
+    /** False while something else has the camera (on foot): the mouse is left alone. */
+    enabled = true;
     private _mode: CameraMode = 'chase';
     private shakeAmount = 0;
     private camera: THREE.PerspectiveCamera;
@@ -173,14 +175,7 @@ export class FollowCamera {
         else if (this._mode === 'cockpit') this.updateMounted(dt, target, targetQuat, this.settings.cockpitOffset, this.settings.cockpitPitch);
         else this.updateChase(dt, target);
 
-        // Shake (explosions): a random jolt that dies away quickly.
-        if (this.shakeAmount > 0.001) {
-            const a = this.shakeAmount;
-            this.camera.position.x += (Math.random() - 0.5) * a;
-            this.camera.position.y += (Math.random() - 0.5) * a;
-            this.camera.position.z += (Math.random() - 0.5) * a;
-            this.shakeAmount *= Math.exp(-7 * dt);
-        }
+        this.applyShake(dt);
 
         const base = this._mode === 'cockpit' ? s.cockpitFov : s.baseFov;
         const fov = base + (this.mounted ? 6 : s.speedFov) * Math.min(1, Math.abs(speed) / 40);
@@ -188,6 +183,16 @@ export class FollowCamera {
             this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, fov, 1 - Math.exp(-3 * dt));
             this.camera.updateProjectionMatrix();
         }
+    }
+
+    /** Shake (explosions): a random jolt that dies away quickly. */
+    applyShake(dt: number): void {
+        if (this.shakeAmount <= 0.001) return;
+        const a = this.shakeAmount;
+        this.camera.position.x += (Math.random() - 0.5) * a;
+        this.camera.position.y += (Math.random() - 0.5) * a;
+        this.camera.position.z += (Math.random() - 0.5) * a;
+        this.shakeAmount *= Math.exp(-7 * dt);
     }
 
     /** Floating-origin shift: move the camera back by (dx, dz) along with the world. */
@@ -293,7 +298,7 @@ export class FollowCamera {
         // from clientX/Y: touch pointers don't report movementX/Y on every browser.
         let dragId = -1, lastX = 0, lastY = 0;
         el.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0 && e.button !== 2) return;
+            if (!this.enabled || (e.button !== 0 && e.button !== 2)) return;
             if (this.dragging) return;
             this.dragging = true;
             dragId = e.pointerId; lastX = e.clientX; lastY = e.clientY;
@@ -325,7 +330,7 @@ export class FollowCamera {
         el.addEventListener('lostpointercapture', end); // capture lost without a pointerup: don't stay stuck dragging
         el.addEventListener('wheel', (e) => {
             e.preventDefault();
-            if (this.mounted) return;
+            if (this.mounted || !this.enabled) return;
             const s = this.settings;
             const scale = Math.exp(e.deltaY * 0.001);
             s.distance = THREE.MathUtils.clamp(s.distance * scale, s.minDistance, s.maxDistance);

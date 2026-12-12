@@ -175,16 +175,15 @@ export const VehicleConfig = {
          * A crash is measured by how much speed it took off the truck (m/s; 1 m/s = 3.6 km/h).
          * Below this nothing happens: bumps, kerbs, brushing a bush. ~15 km/h.
          */
-        safeCrashSpeed: 4,
+        safeCrashSpeed: 2.5,
         /** Landings are softened by the suspension: falling slower than this is free (~2.5 m drop). */
         safeLandingSpeed: 7,
         /**
-         * Health (0..1) lost per m/s above the safe speed. Kept small: zombies are the real danger.
-         * Tree at 50 km/h ≈ 1%, at 100 km/h ≈ 4%, 10 m drop ≈ 2%.
+         * Health (0..1) lost per m/s above the safe speed. Hard impacts can wreck a car in a few hits.
          */
-        damagePerSpeed: 0.0018,
+        damagePerSpeed: 0.012,
         /** No single crash takes more than this. */
-        maxDamagePerHit: 0.08,
+        maxDamagePerHit: 0.35,
         /** Share of all damage (crashes, claws, blasts, kills) that gets through; the Armour upgrade lowers it. */
         damageTaken: 1,
         /** Run-over damage multiplier: paid vehicles use tougher bodywork than the starter Drifter. */

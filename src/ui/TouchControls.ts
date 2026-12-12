@@ -33,6 +33,9 @@ export class TouchControls {
     private fire: Btn;
     private switchWeapon: Btn;
     private grenade: Btn;
+    private camera: Btn;
+    private useCar: Btn;
+    private holster: Btn;
     private fuelCount = h('span', { class: 'tc-count' });
     private repairCount = h('span', { class: 'tc-count' });
     private refuelBtn: Btn;
@@ -48,23 +51,26 @@ export class TouchControls {
         const handbrake = this.button('handbrake', 'drive', 'tc-handbrake', icon('handbrake'), 'Handbrake');
         const left = this.button('left', 'steer', 'tc-left', chevron(180), 'Steer left');
         const right = this.button('right', 'steer', 'tc-right', chevron(0), 'Steer right');
-        const camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
+        this.camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
+        this.useCar = this.button('enterExit', 'actions', 'tc-car', icon('car'), 'Get out of the car / get in');
+        this.holster = this.button('holster', 'actions', 'tc-holster', icon('hand'), 'Put the guns away / take one out');
         this.switchWeapon = this.button('switchWeapon', 'actions', 'tc-switch', icon('ammo'), 'Switch weapon');
         this.grenade = this.button('grenade', 'actions', 'tc-grenade', icon('grenade'), 'Throw grenade');
         this.fire = this.button('fire', 'actions', 'tc-fire', icon('ammo'), 'Shoot');
         this.refuelBtn = this.button('useFuel', 'items', 'tc-item tc-refuel', icon('fuel'), 'Refuel (pour a fuel can)');
-        this.repairBtn = this.button('useRepair', 'items', 'tc-item tc-repair', icon('health'), 'Repair (use a repair kit)');
+        this.repairBtn = this.button('useRepair', 'items', 'tc-item tc-repair', icon('heart'), 'First aid (use a first-aid kit)');
         this.refuelBtn.el.append(this.fuelCount);
         this.repairBtn.el.append(this.repairCount);
 
         this.el = h('div', { class: 'touch-controls' },
             this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
-            this.zone('tc-actions', camera.el, this.switchWeapon.el, this.grenade.el, this.fire.el),
+            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.switchWeapon.el, this.grenade.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
         );
         this.el.hidden = true;
         this.setWeapons(0, 0, null, 0);
+        this.setOnFoot(false, false);
         document.body.append(this.el);
     }
 
@@ -77,6 +83,13 @@ export class TouchControls {
         this.el.hidden = !show;
     }
 
+    /** On foot there's no camera to change, but guns to put away; the car button shows when you can get out, or in. */
+    setOnFoot(onFoot: boolean, canUseCar: boolean): void {
+        this.show(this.camera, !onFoot);
+        this.show(this.useCar, canUseCar);
+        this.show(this.holster, onFoot);
+    }
+
     /** Shoot / grenade only appear while there are rounds / grenades to use. */
     setWeapons(ammo: number, rifleAmmo: number, equippedAmmo: number | null, grenades: number): void {
         this.show(this.fire, ammo > 0);
@@ -85,7 +98,7 @@ export class TouchControls {
     }
 
     /**
-     * Carried fuel cans / repair kits. The buttons always show (so you know they exist), dimmed
+     * Carried fuel cans / first-aid kits. The buttons always show (so you know they exist), dimmed
      * at zero; `refuelling` lights the fuel button while a can is being poured.
      */
     setItems(fuelCans: number, repairKits: number, refuelling: boolean): void {

@@ -25,6 +25,13 @@ describe('houses', () => {
                 expect(gen.sample(h.x, h.z).trail).toBeLessThan(0.05);
                 expect(gen.slope(h.x, h.z)).toBeLessThanOrEqual(HouseConfig.maxSlope + 0.01);
                 expect(h.y).toBeLessThanOrEqual(gen.height(h.x, h.z)); // never floating
+                // On a level pad: the ground under the whole house is at its base (+ the sink), so nothing is buried.
+                const r = HouseConfig.padRadius - 0.5;
+                for (let a = 0; a < 8; a++) {
+                    const gx = h.x + Math.cos(a / 8 * Math.PI * 2) * r, gz = h.z + Math.sin(a / 8 * Math.PI * 2) * r;
+                    if (gen.isUnderwater(gx, gz)) continue;
+                    expect(gen.height(gx, gz) - h.y, `${seed} ${h.id}`).toBeCloseTo(HouseConfig.sink, 2);
+                }
             }
         }
     });

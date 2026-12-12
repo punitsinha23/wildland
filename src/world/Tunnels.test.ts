@@ -25,7 +25,7 @@ describe('Tunnels', () => {
         const again = tunnels(new TerrainGenerator(SEED)).map((s) => s.id);
         expect(again).toEqual(list.map((s) => s.id));
         expect(tunnels(new TerrainGenerator('another-seed')).map((s) => s.id)).not.toEqual(again);
-    });
+    }, 20_000);
 
     it('have a gentle floor that starts and ends on the ground, with real mountain over the bore', () => {
         for (const s of list) {

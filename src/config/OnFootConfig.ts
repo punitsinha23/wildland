@@ -1,0 +1,103 @@
+/** Getting out of the car: walking, the guns in your hands, and what zombies do to a person. */
+export type FootGunId = 'm4' | 'pistol';
+
+export interface FootGun {
+    id: FootGunId;
+    name: string;
+    model: string;
+    /** Rounds in a full magazine. The M4 draws on the rifle ammo you carry; the pistol never runs out. */
+    magazine: number;
+    unlimited: boolean;
+    /** Shots per second while the trigger is held. */
+    fireRate: number;
+    /** Bullets' worth of damage per hit (a zombie takes 2–3). */
+    damage: number;
+    range: number;
+    reloadSeconds: number;
+    /** View kick per shot (radians). */
+    kick: number;
+    /** How fast the "take it out" animation plays (1 = as made). */
+    drawSpeed: number;
+    /** Model units → metres, and where the eye and the muzzle are in the model (it faces +Z, +X is its left). */
+    scale: number;
+    eye: [number, number, number];
+    muzzle: [number, number, number];
+}
+
+export const FootGuns: Record<FootGunId, FootGun> = {
+    m4: {
+        id: 'm4', name: 'M4', model: 'models/hands/m4.glb', magazine: 30, unlimited: false,
+        fireRate: 9, damage: 1, range: 90, reloadSeconds: 2.6, kick: 0.011, drawSpeed: 1.4,
+        scale: 1, eye: [0.011, 1.539, -0.101], muzzle: [-0.06, 1.475, 0.64],
+    },
+    pistol: {
+        id: 'pistol', name: 'Pistol', model: 'models/hands/pistol.glb', magazine: 9, unlimited: true,
+        fireRate: 3.2, damage: 1, range: 50, reloadSeconds: 1.6, kick: 0.028, drawSpeed: 2,
+        scale: 0.01, eye: [8, 20, -34], muzzle: [0, 11, 29],
+    },
+};
+
+/** The empty hands (both arms, no gun): public/models/hands/arms.glb, built by scripts/build-arms.mjs. */
+export const BareHands = { model: 'models/hands/arms.glb', scale: 0.42 };
+
+export const OnFootConfig = {
+    walkSpeed: 3.6,
+    /** A night runner does 5.6 m/s: you can outrun one, but not by much. */
+    runSpeed: 6.4,
+    /** Guns away, running forward: you get faster and faster, up to this, over `sprintBuild` seconds. */
+    sprintSpeed: 9.5,
+    sprintBuild: 3.5,
+    /** Stop, turn back or take a gun out and the sprint is gone this fast (s). */
+    sprintFade: 0.4,
+    /** How much wider the view gets at full sprint (degrees). */
+    sprintFov: 10,
+    acceleration: 12,
+    jumpSpeed: 4.6,
+    gravity: 14,
+    /** The body: a capsule this wide and tall (m), and the eyes above the feet. */
+    radius: 0.32,
+    height: 1.8,
+    eyeHeight: 1.66,
+    /** Deepest water you can wade into (m above the feet). */
+    wadeDepth: 1.1,
+    fov: 70,
+    /** The hands are drawn with their own, narrower view so they don't look stretched. */
+    handsFov: 55,
+    /** Getting out: the car must be slower than this (m/s). Getting in: this close to its side (m). */
+    maxExitSpeed: 2.5,
+    enterDistance: 2.2,
+    /** Health lost per second to each zombie clawing at you, to a boss's smash, and to a crawler going off beside you. */
+    clawPerSecond: 0.07,
+    slamDamage: 0.45,
+    crawlerDamage: 0.55,
+    /** Sitting in a car that won't start shelters you a little: this share of the harm gets through. */
+    deadCarShelter: 0.5,
+    /** Rival bullets: how much worse they are for a person than for a truck. */
+    bulletFactor: 2,
+    /** A crash or zombie attack that damages the vehicle also injures its occupant. */
+    vehicleInjuryFactor: 0.65,
+    /**
+     * Get away from the zombies and health comes back at this rate (per second): nothing after you
+     * within `healSafeDistance` (m), and not hurt for `healDelay` (s).
+     */
+    healDelay: 6,
+    healSafeDistance: 30,
+    healPerSecond: 0.05,
+    stamina: {
+        /** Seconds of running a full bar lasts; a full empty-handed sprint burns it this much faster. */
+        runSeconds: 22,
+        sprintCost: 1.5,
+        /** After running, this long before it starts coming back (s); then empty → full, standing still and walking (s). */
+        restDelay: 0.8,
+        restSeconds: 10,
+        walkRestSeconds: 18,
+        /** Run dry, you can only walk until this much is back. */
+        recoverTo: 0.25,
+        /** Breathing is heard once stamina is below this while running, or this once you stop; at its loudest `breathRange` lower. */
+        breathRunning: 0.5,
+        breathResting: 0.7,
+        breathRange: 0.35,
+    },
+    /** Touch screens: a shot this close to a zombie (radians) still counts, as thumbs aim roughly. */
+    touchAimAssist: 0.1,
+};

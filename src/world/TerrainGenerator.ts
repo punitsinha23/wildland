@@ -3,6 +3,8 @@ import alea from 'alea';
 import { dominantSurface, type SurfaceType, type SurfaceWeights } from '@/world/Surface';
 import { LakeConfig, LAKE_CARVE_REACH, lakesInCell, type LakeSpot } from '@/world/LakePlacement';
 import { TunnelConfig, coverAt, floorAt, tunnelsInCell, type TunnelSpot } from '@/world/TunnelPlacement';
+import { HouseConfig, placeHousesInCell, type HouseGround, type HouseSpot } from '@/world/HousePlacement';
+import { townStreets, streetDistance, type Street } from '@/world/TownLayout';
 
 const smoothstep = (e0: number, e1: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -27,6 +29,13 @@ export interface TerrainSample {
     roadTangentX: number;
     roadTangentZ: number;
     /**
+     * Half-width (m) of the paved road painted here (0: none): ~3.5 a town street, 4.2 a two-lane
+     * road, 9 a highway. The shader picks the lane markings from it.
+     */
+    roadWidth: number;
+    /** Which side of the painted road's centre line this is (±1): the chunks store a signed distance, so the centre line survives interpolation. */
+    roadSide: number;
+    /**
      * World Y of a tunnel floor under this point, or NaN. Set inside a bored tunnel (and a little
      * beyond its walls): there `height` is still the mountain on top, while physics and anything
      * inside the tunnel use this floor instead.
@@ -39,13 +48,13 @@ export interface TerrainSample {
 }
 
 export function newTerrainSample(): TerrainSample {
-    return { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, tunnelFloor: NaN, plains: 0, town: 0 };
+    return { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, roadWidth: 0, roadSide: 1, tunnelFloor: NaN, plains: 0, town: 0 };
 }
 
 /**
  * Plains: wide regions of gentle land. Where the plains noise (scale `scale` m) is above `low`
  * they start, above `high` the land is fully plain. Around the world's centre (where everyone
- * spawns) it is always a plain, out to `homeRadius` and fading over `homeFade`.
+ * spawns: `home`, see TerrainGenerator) it is always a plain, out to `homeRadius` and fading over `homeFade`.
  * In a plain the hills keep `hills` of their height, small bumps keep `bumps`, there are no
  * mountains and river valleys are `valleys` as deep.
  */
@@ -61,20 +70,41 @@ export const PlainsConfig = {
 };
 
 /**
- * The town: one flat pad near the world's centre, on a dirt trail (the trail is its main
- * street, and where you spawn). Level within `core` m of its centre, blending back into the land
- * over `blend` m. Trees, houses and lakes stay off it.
+ * The town: one flat pad near the world's centre, on a highway (the highway is its main avenue,
+ * and where you spawn; side streets from TownLayout). Level within `core` m of its centre,
+ * blending back into the land over `blend` m. Trees, houses and lakes stay off it; dirt trails
+ * and two-lane roads stop at it. Near the town the highway runs dead straight along `yaw`.
  */
 export const TownConfig = {
-    core: 250,
-    blend: 120,
-    /** The site is the trail point nearest the world's centre, searched within this radius on this grid (m). */
+    core: 160,
+    blend: 80,
+    /** The site is the highway point nearest the world's centre, searched within this radius on this grid (m). */
     searchRadius: 600,
     searchStep: 12,
+    /** How far (m) past the pad the highway takes to curve from the town's straight line back onto its own course. */
+    straighten: 500,
 };
 
-/** The town site (WORLD): centre, and the level of the pad. */
-export interface TownSite { x: number; z: number; y: number }
+/** The town site (WORLD): centre, the level of the pad, and the avenue's direction (yaw, 0 = +Z). */
+export interface TownSite {
+    x: number; z: number; y: number;
+    yaw: number;
+    /** Along the avenue (u) and across it (v) as world directions: u = (ax, az), v = (az, −ax). */
+    ax: number; az: number;
+}
+
+/**
+ * Highways: wide four-lane roads, the zero lines of their own large-scale noise (like the paved
+ * roads, but broader and straighter). The town sits on the one nearest the world's centre
+ * (`home`). Half-width `halfWidth` (two 3.5 m lanes each way plus shoulders), a hard edge, and a
+ * wide verge over which hills and ridges are cut and filled to keep the grade gentle.
+ */
+export const HighwayConfig = {
+    scale: 6500,
+    halfWidth: 9,
+    edge: 3,
+    verge: 120,
+};
 
 /** Where a point is in a tunnel: which one, how far along (u), how far off the centre line (v), and the floor. */
 export interface TunnelHit { spot: TunnelSpot; u: number; v: number; floor: number }
@@ -105,6 +135,15 @@ const ROAD_SCALE = 2400;
 const ROAD_HALF_WIDTH = 4.2;
 const ROAD_EDGE = 2.5;
 const ROAD_VERGE = 72;
+/**
+ * The steepest a simplex noise gets (per unit of its input; measured ≈ 7.3). |value| / this is a
+ * lower bound on the distance to its zero line, which lets far points skip the gradient.
+ */
+const NOISE_MAX_GRADIENT = 7.5;
+/** Soft edge (m) of the town's streets. */
+const STREET_EDGE = 3;
+/** House pads: flat within the house's footprint radius, blending back over this many metres. */
+const HOUSE_PAD_BLEND = 6;
 
 export class TerrainGenerator {
     private base: NoiseFunction2D;
@@ -120,6 +159,12 @@ export class TerrainGenerator {
     private tintNoise: NoiseFunction2D;
     private patchNoise: NoiseFunction2D;
     private plainsN: NoiseFunction2D;
+    private highwayN: NoiseFunction2D;
+    /**
+     * Home: the point on a highway nearest the world's centre. The town is built there (and so
+     * everyone spawns there), and the land around it is always a plain.
+     */
+    readonly home: { x: number; z: number };
     /** The town site, found on first use (see `town`). */
     private _town: TownSite | null = null;
     private townPending = false;
@@ -133,6 +178,11 @@ export class TerrainGenerator {
     private dryTownLakeCache = new Map<number, Map<number, LakeSpot[]>>();
     /** Lazily computed tunnels per cell (see `cellTunnels`). */
     private tunnelCache = new Map<number, Map<number, TunnelSpot[]>>();
+    /** Lazily computed houses per cell (see `housesInCell`), placed on the land before their pads. */
+    private houseCache = new Map<number, Map<number, HouseSpot[]>>();
+    private _streets: Street[] | null = null;
+    /** The terrain as house placement sees it: everything but the house pads (see `housesInCell`). */
+    private readonly preHouse: HouseGround;
 
     constructor(seed: string) {
         // Each noise gets its own random offset: simplex noise is exactly 0 at (0, 0) for every
@@ -156,9 +206,24 @@ export class TerrainGenerator {
         this.tintNoise = n('tint');
         this.patchNoise = n('grassPatch');
         this.plainsN = n('plains');
+        this.highwayN = n('highway');
+        this.home = this.findHome();
         let h = 2166136261;
         for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
         this.seedHash = h >>> 0;
+        const probe = newTerrainSample();
+        const preHeight = (x: number, z: number) => this.preHouseSample(x, z, probe).height;
+        this.preHouse = {
+            seedHash: this.seedHash,
+            sample: (x, z) => this.preHouseSample(x, z, newTerrainSample()),
+            height: preHeight,
+            waterLevel: (x, z) => this.waterLevel(x, z),
+            slope: (x, z) => {
+                const e = 0.75;
+                const dx = preHeight(x + e, z) - preHeight(x - e, z), dz = preHeight(x, z + e) - preHeight(x, z - e);
+                return Math.atan(Math.hypot(dx, dz) / (2 * e)) * 180 / Math.PI;
+            },
+        };
     }
 
     /**
@@ -187,7 +252,7 @@ export class TerrainGenerator {
         const pc = PlainsConfig;
         const plains = Math.max(
             smoothstep(pc.low, pc.high, this.plainsN(x / pc.scale, z / pc.scale)),
-            1 - smoothstep(pc.homeRadius, pc.homeRadius + pc.homeFade, Math.hypot(x, z)),
+            1 - smoothstep(pc.homeRadius, pc.homeRadius + pc.homeFade, Math.hypot(x - this.home.x, z - this.home.z)),
         );
 
         // Where mountain ranges are. None in a plain: gone well before its middle, since even a
@@ -217,8 +282,12 @@ export class TerrainGenerator {
         const tx = wx / TRAIL_SCALE, tz = wz / TRAIL_SCALE;
         const tn = this.trailN(tx, tz);
         const e = 0.002;
-        const gx = (this.trailN(tx + e, tz) - tn) / e, gz = (this.trailN(tx, tz + e) - tn) / e;
-        const metresToCentre = (Math.abs(tn) / Math.max(Math.hypot(gx, gz), 0.2)) * TRAIL_SCALE;
+        // Far from the line (beyond every smoothstep below) skip the gradient: a lower bound will do.
+        let metresToCentre = (Math.abs(tn) / NOISE_MAX_GRADIENT) * TRAIL_SCALE;
+        if (metresToCentre < TRAIL_HALF_WIDTH + TRAIL_VERGE) {
+            const gx = (this.trailN(tx + e, tz) - tn) / e, gz = (this.trailN(tx, tz + e) - tn) / e;
+            metresToCentre = (Math.abs(tn) / Math.max(Math.hypot(gx, gz), 0.2)) * TRAIL_SCALE;
+        }
         const trailLine = 1 - smoothstep(TRAIL_HALF_WIDTH, TRAIL_HALF_WIDTH + TRAIL_EDGE, metresToCentre);
         const allowed = (1 - smoothstep(0.05, 0.25, mountain)) * (1 - smoothstep(0.5, 0.8, valley));
         // Separate, broad contour routes become paved roads. As with dirt trails, estimate
@@ -228,18 +297,49 @@ export class TerrainGenerator {
         const rgx = (this.roadN(rx + e, rz) - rn) / e, rgz = (this.roadN(rx, rz + e) - rn) / e;
         const roadGradient = Math.max(Math.hypot(rgx, rgz), 0.2);
         const roadDistance = (Math.abs(rn) / roadGradient) * ROAD_SCALE;
-        // Dirt paths stop at paved roads, leaving a clear junction instead of drawing
+        const roadSide = rn < 0 ? -1 : 1;
+        // Highways: the same idea at a larger scale, shifted so one passes through the world's
+        // centre. Near the town the line is pulled dead straight along its avenue.
+        const hc = HighwayConfig;
+        const hx = wx / hc.scale, hz = wz / hc.scale;
+        const hn = this.highwayN(hx, hz);
+        let hwySigned = (hn / NOISE_MAX_GRADIENT) * hc.scale, hwyTX = 1, hwyTZ = 0;
+        if (Math.abs(hwySigned) < hc.halfWidth + hc.verge + TRAIL_HALF_WIDTH + 2) {
+            const hgx = (this.highwayN(hx + e, hz) - hn) / e, hgz = (this.highwayN(hx, hz + e) - hn) / e;
+            const hGradient = Math.max(Math.hypot(hgx, hgz), 0.2);
+            hwySigned = (hn / hGradient) * hc.scale;
+            hwyTX = -hgz / hGradient; hwyTZ = hgx / hGradient;
+        }
+        let hwyAlong = wx * hwyTX + wz * hwyTZ;
+        const straight = this.townStraightness(x, z);
+        if (straight > 0) {
+            const t = this._town!;
+            const dx = x - t.x, dz = z - t.z;
+            hwySigned = lerp(hwySigned, dx * t.az - dz * t.ax, straight);
+            hwyAlong = lerp(hwyAlong, dx * t.ax + dz * t.az, straight);
+            const tx = lerp(hwyTX, t.ax, straight), tz = lerp(hwyTZ, t.az, straight), tl = Math.hypot(tx, tz) || 1;
+            hwyTX = tx / tl; hwyTZ = tz / tl;
+        }
+        const hwyDistance = Math.abs(hwySigned);
+        // Dirt paths stop at paved roads and highways, leaving a clear junction instead of drawing
         // one track straight across the other.
-        const trailApproach = smoothstep(ROAD_HALF_WIDTH + ROAD_EDGE, ROAD_HALF_WIDTH + ROAD_EDGE + TRAIL_HALF_WIDTH + 2, roadDistance);
+        const trailApproach = Math.min(
+            smoothstep(ROAD_HALF_WIDTH + ROAD_EDGE, ROAD_HALF_WIDTH + ROAD_EDGE + TRAIL_HALF_WIDTH + 2, roadDistance),
+            smoothstep(hc.halfWidth + hc.edge, hc.halfWidth + hc.edge + TRAIL_HALF_WIDTH + 2, hwyDistance));
         const trail = trailLine * allowed * trailApproach;
         // The ground is cleared over a wider band than the visible track, so the bumps return
         // gradually: gentle verges instead of steep banks the truck would roll off.
         const cleared = (1 - smoothstep(TRAIL_HALF_WIDTH, TRAIL_HALF_WIDTH + TRAIL_VERGE, metresToCentre)) * allowed;
         const roadLine = 1 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + ROAD_EDGE, roadDistance);
-        const road = roadLine;
-        const roadCleared = 1 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + ROAD_VERGE, roadDistance);
-        const tangentX = -rgz / roadGradient, tangentZ = rgx / roadGradient;
-        const roadPhase = ((wx * tangentX + wz * tangentZ) / 12) * Math.PI * 2;
+        const hwyLine = 1 - smoothstep(hc.halfWidth, hc.halfWidth + hc.edge, hwyDistance);
+        const roadCleared = Math.max(
+            1 - smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + ROAD_VERGE, roadDistance),
+            1 - smoothstep(hc.halfWidth, hc.halfWidth + hc.verge, hwyDistance));
+        // Paint whichever road covers this point more (at a junction: the wider one wins its middle).
+        const isHighway = hwyLine >= roadLine && hwyLine > 0;
+        const road = isHighway ? hwyLine : roadLine;
+        const tangentX = isHighway ? hwyTX : -rgz / roadGradient, tangentZ = isHighway ? hwyTZ : rgx / roadGradient;
+        const roadPhase = ((isHighway ? hwyAlong : wx * tangentX + wz * tangentZ) / 12) * Math.PI * 2;
 
         const valleyDepth = 55 * (1 - maskT * 0.5) * lerp(1, pc.valleys, plains);
         // Hills: the smooth shape and the bumps on it, both lower in a plain. (With plains = 0
@@ -263,19 +363,28 @@ export class TerrainGenerator {
         out.valley = valley;
         out.mountain = mountain;
         out.road = road;
-        out.roadDistance = roadDistance;
+        out.roadDistance = isHighway ? hwyDistance : roadDistance;
         out.roadPhaseSin = Math.sin(roadPhase);
         out.roadPhaseCos = Math.cos(roadPhase);
         out.roadTangentX = tangentX;
         out.roadTangentZ = tangentZ;
+        out.roadWidth = road > 0 ? (isHighway ? hc.halfWidth : ROAD_HALF_WIDTH) : 0;
+        out.roadSide = isHighway ? (hwySigned < 0 ? -1 : 1) : roadSide;
         out.tunnelFloor = NaN;
         out.plains = plains;
         out.town = 0;
         return out;
     }
 
-    /** Full sample at world (x, z), including the lake basins, the town pad and the tunnel cuts. */
+    /** Full sample at world (x, z), including the lake basins, the town pad, the tunnel cuts and the house pads. */
     sample(x: number, z: number, out: TerrainSample = newTerrainSample()): TerrainSample {
+        this.preHouseSample(x, z, out);
+        this.levelHouses(x, z, out);
+        return out;
+    }
+
+    /** Everything but the house pads: what house placement looks at. */
+    private preHouseSample(x: number, z: number, out: TerrainSample): TerrainSample {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
         this.levelTown(x, z, out);
@@ -300,10 +409,17 @@ export class TerrainGenerator {
      */
     get town(): TownSite {
         if (this._town) return this._town;
-        this.townPending = true; // the land without the pad while we look
+        this.townPending = true; // the land without the pad (and the highway's own curve) while we look
         try {
             const c = TownConfig;
-            const at = this.findSpawn(0, 0, c.searchRadius, c.searchStep);
+            const at = this.findHighwaySite(c.searchRadius, c.searchStep);
+            // The avenue's direction: along the highway there (the gradient of its signed distance,
+            // turned 90°). Signed, so the straight line and the highway's own course agree on
+            // which side is which where one blends into the other.
+            const e = 2, d = (px: number, pz: number) => this.highwaySigned(px, pz);
+            const gx = (d(at.x + e, at.z) - d(at.x - e, at.z)) / (2 * e), gz = (d(at.x, at.z + e) - d(at.x, at.z - e)) / (2 * e);
+            const gl = Math.hypot(gx, gz) || 1;
+            const ax = -gz / gl, az = gx / gl;
             let sum = 0, n = 0;
             const r = c.core * 0.6;
             for (let dx = -r; dx <= r; dx += 25) {
@@ -313,11 +429,94 @@ export class TerrainGenerator {
                     n++;
                 }
             }
-            this._town = { x: at.x, z: at.z, y: sum / n };
+            this._town = { x: at.x, z: at.z, y: sum / n, yaw: Math.atan2(ax, az), ax, az };
         } finally {
             this.townPending = false;
         }
         return this._town;
+    }
+
+    /**
+     * The highway point nearest `home` that is gentle, dry and out of river valleys (home itself
+     * may be in a valley). Falls back to a trail.
+     */
+    private findHighwaySite(radius: number, step: number): { x: number; z: number } {
+        let best: { x: number; z: number } | null = null, bestDist = Infinity;
+        const hx = this.home.x, hz = this.home.z;
+        for (let dx = -radius; dx <= radius; dx += step) {
+            for (let dz = -radius; dz <= radius; dz += step) {
+                const d = Math.hypot(dx, dz);
+                if (d >= bestDist) continue;
+                const s = this.sample(hx + dx, hz + dz, this._s);
+                if (s.roadWidth >= HighwayConfig.halfWidth && s.roadDistance < step / 2 + 1 && s.valley < 0.3
+                    && this.slope(hx + dx, hz + dz) < 6 && !this.isUnderwater(hx + dx, hz + dz)) {
+                    best = { x: hx + dx, z: hz + dz };
+                    bestDist = d;
+                }
+            }
+        }
+        return best ?? this.findSpawn(hx, hz, radius, step);
+    }
+
+    /** Signed distance (m) to the highway's own course (no straightening): the field baseSample uses. */
+    private highwaySigned(x: number, z: number): number {
+        const wx = x + 140 * this.warpX(x / 1400, z / 1400);
+        const wz = z + 140 * this.warpZ(x / 1400, z / 1400);
+        const hc = HighwayConfig, e = 0.002;
+        const hx = wx / hc.scale, hz = wz / hc.scale;
+        const hn = this.highwayN(hx, hz);
+        const hgx = (this.highwayN(hx + e, hz) - hn) / e, hgz = (this.highwayN(hx, hz + e) - hn) / e;
+        return (hn / Math.max(Math.hypot(hgx, hgz), 0.2)) * hc.scale;
+    }
+
+    /**
+     * The highway point nearest the world's centre: rings outward until one comes within 20 m of
+     * a highway, then a few Newton steps onto its centre line. Uses the highway field only (no
+     * terrain), so it can run before anything else.
+     */
+    private findHome(): { x: number; z: number } {
+        let at = { x: 0, z: 0 };
+        search: for (let r = 0; r <= 8000; r += 25) {
+            const n = Math.max(1, Math.round((2 * Math.PI * r) / 25));
+            for (let k = 0; k < n; k++) {
+                const x = Math.cos((k / n) * Math.PI * 2) * r, z = Math.sin((k / n) * Math.PI * 2) * r;
+                if (Math.abs(this.highwaySigned(x, z)) < 20) { at = { x, z }; break search; }
+            }
+        }
+        for (let i = 0; i < 6; i++) {
+            const e = 1, d = this.highwaySigned(at.x, at.z);
+            const gx = (this.highwaySigned(at.x + e, at.z) - this.highwaySigned(at.x - e, at.z)) / (2 * e);
+            const gz = (this.highwaySigned(at.x, at.z + e) - this.highwaySigned(at.x, at.z - e)) / (2 * e);
+            const g2 = gx * gx + gz * gz;
+            if (g2 < 1e-6) break;
+            at = { x: at.x - (d * gx) / g2, z: at.z - (d * gz) / g2 };
+        }
+        return at;
+    }
+
+    /** 1 where the highway follows the town's straight avenue, fading to 0 (its own course) past the pad. */
+    private townStraightness(x: number, z: number): number {
+        if (this.townPending) return 0;
+        const t = this.town, c = TownConfig;
+        const d = Math.hypot(x - t.x, z - t.z), r = c.core + c.blend;
+        return d >= r + c.straighten ? 0 : 1 - smoothstep(r, r + c.straighten, d);
+    }
+
+    /** The town's side streets (TownLayout), in the town frame. */
+    get townStreets(): Street[] {
+        return this._streets ??= townStreets(TownConfig.core);
+    }
+
+    /** World (x, z) → the town frame: u along the avenue, v across it. */
+    toTown(x: number, z: number): { u: number; v: number } {
+        const t = this.town, dx = x - t.x, dz = z - t.z;
+        return { u: dx * t.ax + dz * t.az, v: dx * t.az - dz * t.ax };
+    }
+
+    /** The town frame → world (x, z). */
+    fromTown(u: number, v: number): { x: number; z: number } {
+        const t = this.town;
+        return { x: t.x + u * t.ax + v * t.az, z: t.z + u * t.az - v * t.ax };
     }
 
     /** How much (x, z) is on the town pad: 1 in the core, 0 past the blend. */
@@ -329,12 +528,67 @@ export class TerrainGenerator {
         return 1 - smoothstep(c.core, c.core + c.blend, d);
     }
 
-    /** Level the ground on the town pad. */
+    /**
+     * Level the ground on the town pad. On it, dirt trails and two-lane roads give way to the
+     * town's streets (the highway carries on through as the avenue).
+     */
     private levelTown(x: number, z: number, out: TerrainSample): void {
         const k = this.townAt(x, z);
         out.town = k;
         if (k <= 0) return;
-        out.height = lerp(out.height, this.town.y, k);
+        const t = this.town;
+        out.height = lerp(out.height, t.y, k);
+        const highway = out.roadWidth >= HighwayConfig.halfWidth;
+        if (!highway) out.road *= 1 - k;
+        out.trail = Math.max(out.trail * (1 - k), highway ? out.road : 0);
+        const dx = x - t.x, dz = z - t.z;
+        const u = dx * t.ax + dz * t.az, v = dx * t.az - dz * t.ax;
+        for (const s of this.townStreets) {
+            const { d, along } = streetDistance(s, u, v);
+            // The soft edge is wider than the terrain's vertex spacing, or the edge shows the grid as a sawtooth.
+            if (d > s.halfWidth + STREET_EDGE) continue;
+            const cover = 1 - smoothstep(s.halfWidth - 0.5, s.halfWidth + STREET_EDGE, d);
+            if (cover > out.trail) out.trail = cover;
+            const tx = s.dir === 'u' ? t.ax : t.az, tz = s.dir === 'u' ? t.az : -t.ax;
+            const side = (s.dir === 'u' ? v - s.at : u - s.at) < 0 ? -d : d;
+            this.pave(out, cover, side, along, tx, tz, s.halfWidth);
+        }
+    }
+
+    // --- houses ----------------------------------------------------------------
+
+    /**
+     * Houses in one cell (HousePlacement), placed on the land before their own pads and cached.
+     * Deterministic; every caller (the houses, the vegetation worker, tests) gets the same list.
+     */
+    housesInCell(cx: number, cz: number): HouseSpot[] {
+        let row = this.houseCache.get(cx);
+        if (!row) { row = new Map(); this.houseCache.set(cx, row); }
+        let list = row.get(cz);
+        if (!list) {
+            list = placeHousesInCell(this.preHouse, cx, cz);
+            row.set(cz, list);
+        }
+        return list;
+    }
+
+    /** Flatten the ground under each house to its base, so none is buried on a slope or floats. */
+    private levelHouses(x: number, z: number, out: TerrainSample): void {
+        if (this.townPending) return; // houses are placed knowing where the town is
+        const c = HouseConfig.cellSize, reach = HouseConfig.padRadius + HOUSE_PAD_BLEND;
+        const c0x = Math.floor((x - reach) / c), c1x = Math.floor((x + reach) / c);
+        const c0z = Math.floor((z - reach) / c), c1z = Math.floor((z + reach) / c);
+        for (let cz = c0z; cz <= c1z; cz++) {
+            for (let cx = c0x; cx <= c1x; cx++) {
+                const list = this.housesInCell(cx, cz);
+                for (let k = 0; k < list.length; k++) {
+                    const h = list[k];
+                    const d = Math.hypot(x - h.x, z - h.z);
+                    if (d >= reach) continue;
+                    out.height = lerp(out.height, h.y + HouseConfig.sink, 1 - smoothstep(HouseConfig.padRadius, reach, d));
+                }
+            }
+        }
     }
 
     // --- tunnels ---------------------------------------------------------------
@@ -412,7 +666,8 @@ export class TerrainGenerator {
             const rx = x - t.ax, rz = z - t.az;
             const u = rx * t.dx + rz * t.dz;
             if (u < 0 || u > t.length) continue;
-            const v = Math.abs(-rx * t.dz + rz * t.dx);
+            const signedV = -rx * t.dz + rz * t.dx;
+            const v = Math.abs(signedV);
             if (v > cfg.reach) continue;
             const floor = floorAt(t, u);
             const centre = coverAt(t, u);
@@ -429,17 +684,22 @@ export class TerrainGenerator {
             const clear = (1 - smoothstep(cfg.halfWidth + 2, cfg.halfWidth + 8, v)) * (1 - smoothstep(bored + 6, bored + 14, centre));
             if (clear > out.trail) out.trail = clear;
             // The open cut carries the road on into the portal.
-            this.pave(out, (1 - smoothstep(cfg.roadHalfWidth, cfg.roadHalfWidth + cfg.roadEdge, v)) * open, v, u, t.dx, t.dz);
+            this.pave(out, (1 - smoothstep(cfg.roadHalfWidth, cfg.roadHalfWidth + cfg.roadEdge, v)) * open, signedV, u, t.dx, t.dz, cfg.roadHalfWidth);
             if (u >= t.u0 - 2 && u <= t.u1 + 2 && v < cfg.halfWidth + 3) out.tunnelFloor = floor;
         }
     }
 
-    /** Paint a road here if it covers more than the road already painted (same lines and dashes). */
-    private pave(out: TerrainSample, cover: number, v: number, u: number, dx: number, dz: number): void {
+    /**
+     * Paint a road here if it covers more than the road already painted (same lines and dashes).
+     * `v`: signed distance from its centre line, `u`: distance along it, (dx, dz) its direction.
+     */
+    private pave(out: TerrainSample, cover: number, v: number, u: number, dx: number, dz: number, halfWidth: number): void {
         if (cover <= out.road) return;
+        out.roadWidth = halfWidth;
+        out.roadSide = v < 0 ? -1 : 1;
         const phase = (u / 12) * Math.PI * 2;
         out.road = cover;
-        out.roadDistance = v;
+        out.roadDistance = Math.abs(v);
         out.roadPhaseSin = Math.sin(phase);
         out.roadPhaseCos = Math.cos(phase);
         out.roadTangentX = dx;
@@ -720,7 +980,7 @@ export class TerrainGenerator {
         return best ?? this.flattestNear(x, z);
     }
 
-    /** Where a new game starts: the middle of the town, on its main street. */
+    /** Where a new game starts: the middle of the town, on the avenue (the highway). Face along `town.yaw`. */
     startPoint(): { x: number; z: number } {
         const t = this.town;
         return { x: t.x, z: t.z };

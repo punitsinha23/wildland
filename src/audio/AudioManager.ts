@@ -56,7 +56,7 @@ const GROAN_URL = 'audio/zombie-groan.mp3';
 /** The groan recording holds three separate groans (seconds): one is picked at random each time. */
 const GROAN_PARTS: [number, number][] = [[0.3, 2.65], [2.85, 5.3], [5.55, 7.8]];
 /** Per kind of zombie: its voice recording and the separate vocalisations in it (seconds). */
-type VoiceKind = 'runner' | 'walker' | 'crawler' | 'boss';
+type VoiceKind = 'runner' | 'walker' | 'crawler' | 'boss' | 'soldier';
 type VoiceSound = 'groan' | 'snarl' | 'attack' | 'scream';
 /** The boss has a recording per sound: growls (hunting), the roar as it winds up a smash, the death screech. */
 type BossSound = 'growl' | 'attack' | 'screech';
@@ -74,6 +74,8 @@ const VOICES: Record<VoiceKind, { url: string; parts: [number, number][] | 'wind
     crawler: { url: 'audio/zombies/crawler.mp3', parts: [[0.1, 1.05], [1.5, 2.7], [3.0, 3.9], [4.3, 6.3], [6.9, 7.95]], pitch: [0.95, 1.1] },
     // Only if its own recordings (BOSS_SOUNDS) fail to load: the runner's groans, slowed right down: deep and menacing.
     boss: { url: GROAN_URL, parts: GROAN_PARTS, pitch: [0.55, 0.65] },
+    // The runner's groans, deeper.
+    soldier: { url: GROAN_URL, parts: GROAN_PARTS, pitch: [0.7, 0.8] },
 };
 const WALKER_WINDOW = 1.8;
 const WALKER_LENGTH = 3.4; // the audible part of walker.mp3
@@ -85,6 +87,26 @@ const THUNDER_URL = 'audio/fx/thunder.mp3';
 /** Menu button click. */
 const CLICK_URL = 'audio/fx/click.mp3';
 const GUNSHOT_URL = 'audio/fx/gunshot.mp3';
+/**
+ * Single sounds cut out of longer recordings: where they start (seconds), how long they last, and
+ * the peak level they're brought to (some were recorded far quieter than others).
+ */
+interface Cut { url: string; at: number[]; length: number; level: number }
+const CUTS = {
+    pistol: { url: 'audio/mrfriends-pistol-shot-233473.mp3', at: [0.165], length: 1.2, level: 0.9 },
+    /** The burst's last shot: the only one with nothing fired over its tail. One is played per bullet. */
+    rifle: { url: 'audio/freesound_community-m4-assault-rifle-long-burst-102682.mp3', at: [2.205], length: 0.34, level: 0.75 },
+    step: { url: 'audio/freesound_community-walking-96582.mp3', at: [0.29, 2.53, 3.4, 3.96, 4.68], length: 0.26, level: 0.32 },
+    leaves: { url: 'audio/musicholder-walking-on-leaves-260279.mp3', at: [0.15, 7.12, 7.88, 14.59, 15.59, 21.37], length: 0.34, level: 0.28 },
+    landing: { url: 'audio/u_qqkrn9bn55-jumplanding-398256.mp3', at: [0.33], length: 0.3, level: 0.5 },
+} satisfies Record<string, Cut>;
+type CutName = keyof typeof CUTS;
+const RUNNING_URL = 'audio/freesound_community-running-sounds-6003.mp3';
+/** The part of the running recording with steps in it (it ends in 5 s of silence), and the speed (m/s) its pace suits. */
+const RUNNING_LOOP = { start: 0.44, end: 30.3, speed: 7 };
+const BREATH_URL = 'audio/hasin2004-breathing-fast-247449.mp3';
+/** The breathing was recorded very quietly: this brings it up under the footsteps. */
+const BREATH_GAIN = 4;
 /** gunshot.mp3 holds four different shots (seconds, each with its echo): one is picked per round. */
 const GUNSHOT_PARTS: [number, number][] = [[0.12, 0.86], [1.36, 1.88], [4.34, 5.1], [5.6, 6.1]];
 const ROAD_URL = 'audio/road.mp3';
@@ -104,6 +126,15 @@ interface MusicTrack {
 function smoothstep(x: number, a: number, b: number): number {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
+}
+
+/** Loudest sample in a stretch of a recording (seconds). */
+function peakOf(sample: AudioBuffer, from: number, length: number): number {
+    const data = sample.getChannelData(0);
+    const end = Math.min(data.length, Math.ceil((from + length) * sample.sampleRate));
+    let peak = 0;
+    for (let i = Math.floor(from * sample.sampleRate); i < end; i++) peak = Math.max(peak, Math.abs(data[i]));
+    return peak;
 }
 
 /** A rival car's engine, for `rivalEngines`. */
@@ -168,6 +199,12 @@ export class AudioManager {
     private fleshSample?: AudioBuffer;
     private crashSample?: AudioBuffer;
     private gunSample?: AudioBuffer;
+    private cuts: Partial<Record<CutName, { sample: AudioBuffer; gains: number[] }>> = {};
+    private runSample?: AudioBuffer;
+    private runningSteps?: { src: AudioBufferSourceNode; gain: GainNode };
+    private breathSample?: AudioBuffer;
+    private breathSource?: AudioBufferSourceNode;
+    private breathGain: GainNode;
     private lastFlesh = 0;
     private grit?: Float32Array<ArrayBuffer>;
     private muted = false;
@@ -188,6 +225,9 @@ export class AudioManager {
         this.engineBus.connect(this.gameGate);
         this.fxBus = this.ctx.createGain();
         this.fxBus.connect(this.gameGate);
+        this.breathGain = this.ctx.createGain();
+        this.breathGain.gain.value = 0;
+        this.breathGain.connect(this.fxBus);
         this.uiGain = this.ctx.createGain();
         this.uiGain.connect(this.master);
 
@@ -343,7 +383,16 @@ export class AudioManager {
             return undefined;
         });
         const kinds = Object.keys(VOICES) as VoiceKind[];
-        const [death, flesh, crash, gun, thunder, click, splash, ...voices] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, CLICK_URL, SPLASH_URL, ...kinds.map((k) => VOICES[k].url)].map(optional));
+        const cutNames = Object.keys(CUTS) as CutName[];
+        const [death, flesh, crash, gun, thunder, click, splash, ...optionalSamples] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, CLICK_URL, SPLASH_URL, ...kinds.map((k) => VOICES[k].url), RUNNING_URL, BREATH_URL, ...cutNames.map((k) => CUTS[k].url)].map(optional));
+        const voices = optionalSamples.slice(0, kinds.length);
+        const [running, breath, ...cuts] = optionalSamples.slice(kinds.length);
+        this.runSample = running;
+        this.breathSample = breath;
+        cutNames.forEach((k, i) => {
+            const sample = cuts[i], c = CUTS[k];
+            if (sample) this.cuts[k] = { sample, gains: c.at.map((t) => c.level / Math.max(0.01, peakOf(sample, t, c.length))) };
+        });
         this.splashSample = splash;
         this.clickSample = click;
         this.thunderSample = thunder;
@@ -488,11 +537,13 @@ export class AudioManager {
     }
 
     /**
-     * Gunshot: one of the four recorded shots at random, slightly re-pitched so automatic fire
-     * doesn't sound like a loop. Falls back to a synthesised crack if the file didn't load.
+     * Your own gunshot, once per round: the pistol's, the M4's (also the car's automatic guns), or for
+     * the single-shot heavy guns one of the four shots in gunshot.mp3. Slightly re-pitched each time, so
+     * automatic fire doesn't sound like a loop. Falls back to a synthesised crack if nothing loaded.
      */
-    gunshot(): void {
+    gunshot(gun: 'pistol' | 'rifle' | 'heavy' = 'heavy'): void {
         if (this.ctx.state !== 'running') return;
+        if (gun !== 'heavy' && this.playCut(gun, 0.95, 1.05)) return;
         if (this.gunSample) {
             const t = this.ctx.currentTime;
             const [from, to] = GUNSHOT_PARTS[Math.floor(Math.random() * GUNSHOT_PARTS.length)];
@@ -521,6 +572,81 @@ export class AudioManager {
         n.start(t, Math.random() * 1.5);
         n.stop(t + 0.12);
         this.blip(140, t, 0.08, 0.35, 'sine');
+    }
+
+    /** Play one of a recording's cuts at random, re-pitched within lo…hi. False if it didn't load. */
+    private playCut(name: CutName, lo: number, hi: number): boolean {
+        const c = this.cuts[name], def = CUTS[name];
+        if (!c) return false;
+        const i = Math.floor(Math.random() * def.at.length), t = this.ctx.currentTime;
+        const src = this.ctx.createBufferSource();
+        src.buffer = c.sample;
+        src.playbackRate.value = lo + Math.random() * (hi - lo);
+        const len = def.length / src.playbackRate.value;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(c.gains[i], t);
+        g.gain.setValueAtTime(c.gains[i], t + len * 0.6);
+        g.gain.linearRampToValueAtTime(0, t + len); // no click at the cut
+        src.connect(g).connect(this.fxBus);
+        src.start(t, def.at[i], def.length);
+        return true;
+    }
+
+    /** One walking step, on soft ground (grass and leaves) or hard. */
+    footstep(soft: boolean): void {
+        if (this.ctx.state === 'running') this.playCut(soft ? 'leaves' : 'step', 0.92, 1.08);
+    }
+
+    /** Running steps, looped at a pace that suits the speed (m/s); 0 = not running. */
+    setRunningFootsteps(speed: number): void {
+        const t = this.ctx.currentTime;
+        if (speed > 0 && this.runSample && this.ctx.state === 'running') {
+            if (!this.runningSteps) {
+                const src = this.ctx.createBufferSource(), gain = this.ctx.createGain();
+                src.buffer = this.runSample;
+                src.loop = true;
+                src.loopStart = RUNNING_LOOP.start;
+                src.loopEnd = RUNNING_LOOP.end;
+                gain.gain.value = 0.9;
+                src.connect(gain).connect(this.fxBus);
+                src.start(t, RUNNING_LOOP.start);
+                this.runningSteps = { src, gain };
+            }
+            this.runningSteps.src.playbackRate.setTargetAtTime(Math.min(1.25, Math.max(0.85, speed / RUNNING_LOOP.speed)), t, 0.15);
+        } else if (speed <= 0 && this.runningSteps) {
+            const { src, gain } = this.runningSteps;
+            this.runningSteps = undefined;
+            gain.gain.setTargetAtTime(0, t, 0.03);
+            src.stop(t + 0.15);
+        }
+    }
+
+    /** Bring fast breathing in as the player runs; fade it away when they slow down. */
+    setBreathing(amount: number): void {
+        const sample = this.breathSample;
+        if (!sample || this.ctx.state !== 'running') return;
+        const level = Math.max(0, Math.min(1, amount));
+        const t = this.ctx.currentTime;
+        if (level > 0.04 && !this.breathSource) {
+            const src = this.ctx.createBufferSource();
+            src.buffer = sample;
+            src.loop = true;
+            src.connect(this.breathGain);
+            src.start(t);
+            this.breathSource = src;
+            src.onended = () => { if (this.breathSource === src) this.breathSource = undefined; };
+        }
+        this.breathGain.gain.setTargetAtTime(level * BREATH_GAIN, t, 0.22);
+        if (level <= 0.04 && this.breathSource) {
+            const src = this.breathSource;
+            this.breathSource = undefined;
+            src.stop(t + 0.8);
+        }
+    }
+
+    /** Feet hitting the ground after a jump or a drop. */
+    landing(): void {
+        if (this.ctx.state === 'running') this.playCut('landing', 0.94, 1.06);
     }
 
     /** Somebody else's gunshot, at a position (same coordinates as setListener). */

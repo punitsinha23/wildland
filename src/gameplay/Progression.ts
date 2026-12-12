@@ -37,7 +37,7 @@ export interface Progress {
     credited: Record<string, number>;
     /** Run IDs whose completion (`runs++` and `best` records) was already recorded. */
     finalized: string[];
-    /** Vehicles bought (the Drifter is always owned). */
+    /** Vehicles bought (the starter car, VEHICLE_IDS[0], is always owned). */
     owned: VehicleId[];
     /** The vehicle the next run starts in. */
     equipped: VehicleId;
@@ -148,6 +148,10 @@ export function sanitizeProgress(raw: unknown): Progress {
     }
     if (!playtestUnlockSave && isVehicleId(raw.equipped) && p.owned.includes(raw.equipped)) p.equipped = raw.equipped;
     else p.equipped = STARTER_VEHICLE;
+    // The Volga replaced the Drifter as the starter car. A save from before then (no Volga in
+    // `owned`) still sitting in the old default gets the new one; the Drifter stays owned. Once
+    // saved, `owned` lists the Volga, so choosing the Drifter again later sticks.
+    if (Array.isArray(raw.owned) && !raw.owned.includes(STARTER_VEHICLE) && raw.equipped === 'drifter') p.equipped = STARTER_VEHICLE;
 
     if (Array.isArray(raw.ownedWeapons) && !playtestUnlockSave) {
         for (const item of raw.ownedWeapons) if (isWeaponId(item) && !p.ownedWeapons.includes(item)) p.ownedWeapons.push(item);

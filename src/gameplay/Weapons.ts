@@ -102,6 +102,9 @@ export class Weapons {
         }
     }
 
+    /** One round of rifle ammo fired by hand, on foot. */
+    spendRifle(): void { this.rifleAmmo = Math.max(0, this.rifleAmmo - 1); }
+
     /** Switch between the garage weapon and standard rifle when both have ammunition. */
     switchWeapon(): boolean {
         if (!this.def.model) return false;
@@ -207,6 +210,13 @@ export class Weapons {
         return true;
     }
 
+    /** Per frame on foot, when the car's gun is left alone: let the last streaks fade. */
+    idle(dt: number): void {
+        this.flash.visible = false;
+        for (let i = 0; i < TRACERS; i++) this.tracerLife[i] = Math.max(0, this.tracerLife[i] - dt);
+        this.drawTracers();
+    }
+
     /** Draw a bullet's streak (RENDER space). Rivals use it too. */
     addTracer(from: THREE.Vector3, to: THREE.Vector3): void {
         this.tracerPos.set([from.x, from.y, from.z, to.x, to.y, to.z], this.nextTracer * 6);
@@ -232,14 +242,14 @@ export class Weapons {
         });
     }
 
-    /** Throw a hand grenade from the window to `target` (RENDER space). Returns false if none left. */
-    throwGrenade(target: THREE.Vector3): boolean {
+    /** Throw a hand grenade from the window (or `hand`, on foot) to `target` (RENDER space). Returns false if none left. */
+    throwGrenade(target: THREE.Vector3, hand?: THREE.Vector3): boolean {
         if (this.grenades <= 0) return false;
         this.grenades--;
         const mesh = new THREE.Mesh(this.grenadeGeo, propMaterial);
         mesh.castShadow = true;
         this.scene.add(mesh);
-        const from = this.muzzle.getWorldPosition(new THREE.Vector3());
+        const from = hand?.clone() ?? this.muzzle.getWorldPosition(new THREE.Vector3());
         const flight = THREE.MathUtils.clamp(from.distanceTo(target) / 14, 0.45, 1.2);
         this.flying.push({
             kind: 'grenade', mesh, from, to: target.clone(), t: 0, flight,
@@ -248,7 +258,7 @@ export class Weapons {
         });
         return true;
     }
-    throw(target: THREE.Vector3): boolean { return this.throwGrenade(target); }
+    throw(target: THREE.Vector3, hand?: THREE.Vector3): boolean { return this.throwGrenade(target, hand); }
 
     /** Projectiles in flight: move them; returns where any went off this frame (RENDER space). */
     updateProjectiles(dt: number, ground: (x: number, z: number) => number): WeaponBoom[] {

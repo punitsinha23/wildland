@@ -14,6 +14,10 @@ const KINDS: Kind[] = [
         text: 'They shuffle after you at night and never run. Only a problem if you stop and let them gather round.',
     },
     {
+        name: 'Soldiers', image: 'images/zombie-soldier.webp', danger: 'Armoured', level: 'high',
+        text: 'A few turn up at night. Slower than runners, but they take 5 or 6 bullets and hit harder. Run them over if you can.',
+    },
+    {
         name: 'Crawlers', image: 'images/zombie-crawler.webp', danger: 'Explosive', level: 'boom',
         text: 'They blow up next to your truck. Shoot them first, ideally in a crowd: the blast kills every zombie near it.',
     },
@@ -33,9 +37,11 @@ const SAVE_RULES: Rule[] = [
 ];
 
 const RULES: Rule[] = [
-    { icon: 'fuel', title: 'Watch your fuel', text: 'Run dry and it\'s over. Follow the orange beams to cans.' },
+    { icon: 'fuel', title: 'Watch your fuel', text: 'Run dry and you\'re walking. Follow the orange beams to cans.' },
     { icon: 'ammo', title: 'Arm yourself', text: 'Blue beams are rifles, red beams are grenades.' },
-    { icon: 'health', title: 'Repair the truck', text: 'Green beams are repair kits. Crashes hurt too.' },
+    { icon: 'heart', title: 'Protect yourself', text: 'Green beams are first-aid kits: they heal you, not the car. Get away from zombies and you slowly heal too.' },
+    { icon: 'stamina', title: 'Mind your breath', text: 'On foot, running uses up stamina. Run dry and you can only walk until you\'ve rested.' },
+    { icon: 'car', title: 'Find another car', text: 'The car cannot be repaired. When it is wrecked, get out, holster your weapon and head to town for another one.' },
     { icon: 'road', title: 'Fear the tunnels', text: 'It\'s always night in there, even at noon.' },
 ];
 
@@ -76,7 +82,7 @@ export class GuideScreen extends Layer {
         if (isTouchDevice()) {
             this.keys.replaceChildren(
                 'On-screen buttons: steer and pedal to drive, hold Shoot to fire, tap Grenade or Switch weapon. ' +
-                'Refuel and Repair are above the pedals (refuelling takes a few seconds, and the truck stops), drag the screen to look around, ' +
+                'Refuel and First aid are above the pedals (refuelling takes a few seconds, and the truck stops), drag the screen to look around, ' +
                 'and use the top-right button to pause.');
         } else {
             const k = (a: keyof Bindings) => keyLabel(bindings[a][0]);

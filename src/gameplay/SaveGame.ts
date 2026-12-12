@@ -3,6 +3,7 @@ import { isVehicleId, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, type WeaponId } from '@/config/WeaponIds';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
+import { sanitizeFoundCars, type FoundCarsSave } from '@/gameplay/FoundCars';
 import { newRunStats, type RunStats } from '@/gameplay/RunStats';
 import {
     creditRunCoins,
@@ -28,6 +29,10 @@ export interface RunSnapshot {
     timeOfDay: number;
     /** Truck position in WORLD coordinates and heading. */
     car: { x: number; z: number; yaw: number };
+    /** Saved on foot (missing: at the wheel): where you stood, the way you looked, and your own health. */
+    foot?: { x: number; z: number; yaw: number; health: number };
+    /** The world's cars you've driven off, and the ones you left (missing in old saves: none). */
+    cars?: FoundCarsSave;
     /** Pickup ids already taken (so cans don't come back). */
     collected: string[];
     /** Kills when tonight began (-1 by day), for the dawn summary. */
@@ -109,6 +114,10 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         ? ((raw.timeOfDay % 24) + 24) % 24
         : 15;
 
+    const rf = isRecord(raw.foot) ? raw.foot : null;
+    const at = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+    const foot = rf && at(rf.x) && at(rf.z) && at(rf.yaw) ? { x: rf.x, z: rf.z, yaw: rf.yaw, health: Math.max(0.1, clamp01(rf.health, 1)) } : undefined;
+
     const collected = Array.isArray(raw.collected)
         ? raw.collected.filter((id): id is string => typeof id === 'string' && id.length > 0)
         : [];
@@ -138,6 +147,8 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         weapons,
         timeOfDay: tod,
         car: { x: cx, z: cz, yaw: cyaw },
+        ...(foot ? { foot } : {}),
+        cars: sanitizeFoundCars(raw.cars),
         collected,
         killsAtDusk,
         vehicleId,

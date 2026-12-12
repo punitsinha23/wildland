@@ -119,6 +119,16 @@ export class Dust {
         });
     }
 
+    /** A puff of smoke rising from `at` (RENDER space). `dark`: 0 steam … 1 thick black. */
+    smoke(at: THREE.Vector3, dark: number): void {
+        const i = this.next, grey = 0.75 - 0.66 * dark;
+        this.spawn(at, { color: [grey, grey, grey], amount: 1, gravity: 0.9, size: 0.7 + 0.5 * dark }, 0);
+        this.pos[i * 3 + 1] = at.y;
+        this.vel[i * 3] *= 0.3;
+        this.vel[i * 3 + 2] *= 0.3;
+        this.life[i] *= 1 + 0.6 * dark;
+    }
+
     private spawn(at: THREE.Vector3, s: (typeof SURFACE)[SurfaceType], forwardSpeed: number): void {
         const i = this.next;
         this.next = (this.next + 1) % MAX;
