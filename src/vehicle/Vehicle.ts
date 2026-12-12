@@ -159,6 +159,13 @@ export class Vehicle {
         this.snapTransforms();
     }
 
+    /** Nobody at the wheel: hold the car exactly where it stands (solid, even where the ground isn't loaded). */
+    setParked(on: boolean): void {
+        this.body.setBodyType(on ? RAPIER.RigidBodyType.Fixed : RAPIER.RigidBodyType.Dynamic, true);
+        this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+
     /** 0 = off, 1 = full beam. Also brightens the lamp glass. */
     setHeadlights(level: number): void {
         this.headlight.intensity = 260 * level;

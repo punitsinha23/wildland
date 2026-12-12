@@ -11,6 +11,12 @@ const PATHS = {
            <path d="M14 8h2.2a1.3 1.3 0 0 1 1.3 1.3v7.2a1.25 1.25 0 0 0 2.5 0V8.2L17.6 5.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
     // Wrench.
     health: `<path d="M20.6 6.8a5.2 5.2 0 0 1-6.9 5L6.9 18.6a2.1 2.1 0 1 1-3-3l6.8-6.8a5.2 5.2 0 0 1 6-6.9l-3.2 3.2.9 2.6 2.6.9z" fill="currentColor"/>`,
+    // Heart (your own health, on foot).
+    heart: `<path d="M12 20.5C5 15.4 2.5 12 2.5 8.4A4.9 4.9 0 0 1 12 6.6a4.9 4.9 0 0 1 9.5 1.8c0 3.6-2.5 7-9.5 12.1z" fill="currentColor"/>`,
+    // Lightning bolt (stamina, on foot).
+    stamina: `<path d="M13.5 2L4.5 13.5h6L9 22l10-12.5h-6.5z" fill="currentColor"/>`,
+    // Open hand (guns away).
+    hand: `<path d="M8 21.5c-2-1.6-4.4-5-5.2-6.9-.5-1.3 1-2.2 2-1.2L7 15.5V5.4a1.4 1.4 0 0 1 2.8 0V11h.6V3.6a1.4 1.4 0 0 1 2.8 0V11h.6V4.8a1.4 1.4 0 0 1 2.8 0v6.8h.6V7.6a1.35 1.35 0 0 1 2.7 0v7.2c0 3-1.4 5.2-3 6.7z" fill="currentColor"/>`,
     // Skull (zombies killed).
     car: `<path d="M3 17v-4.5l2.2-5.2A2 2 0 0 1 7 6h10a2 2 0 0 1 1.8 1.3L21 12.5V17z" fill="currentColor"/><path d="M6.2 11.5L7.6 8h8.8l1.4 3.5z" fill="${SHADE}"/><circle cx="7" cy="17.5" r="2.3" fill="currentColor"/><circle cx="17" cy="17.5" r="2.3" fill="currentColor"/>`,
     skull: `<path d="M12 2.5c-5 0-8.5 3.5-8.5 8 0 2.6 1.2 4.5 3 5.7V19a1 1 0 0 0 1 1h1.6v-2.2h1.5V20h2.8v-2.2h1.5V20h1.6a1 1 0 0 0 1-1v-2.8c1.8-1.2 3-3.1 3-5.7 0-4.5-3.5-8-8.5-8z" fill="currentColor"/>

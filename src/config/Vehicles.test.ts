@@ -11,9 +11,9 @@ afterEach(() => {
 
 describe('vehicle definitions', () => {
     it('gives every vehicle a distinct, owned id and a model', () => {
-        const drifter = vehicleDef('drifter');
-        expect(drifter.price).toBe(0);
-        expect(vehicleDef('nonsense')).toBe(drifter);
+        const starter = vehicleDef('volga');
+        expect(starter.price).toBe(0);
+        expect(vehicleDef('nonsense')).toBe(starter);
         expect(vehicleDef('ferrari').model.autoFit).toBe(true);
         expect(vehicleDef('rangerover').model.url).toContain('rangerover');
     });

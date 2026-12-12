@@ -116,11 +116,11 @@ export class PickupField {
 
     /** Load the model files named in GameplayConfig (if any); the placeholders stay on failure. */
     async loadModels(): Promise<void> {
-        const jobs: [PickupType, string | null][] = [['fuel', this.cfg.fuelModel], ['repair', this.cfg.repairModel]];
-        await Promise.all(jobs.map(async ([type, url]) => {
+        const jobs: [PickupType, string | null, number][] = [['fuel', this.cfg.fuelModel, this.cfg.height], ['repair', this.cfg.repairModel, this.cfg.repairHeight]];
+        await Promise.all(jobs.map(async ([type, url, height]) => {
             if (!url) return;
             try {
-                this.setModel(type, await loadModel(import.meta.env.BASE_URL + url, this.cfg.height));
+                this.setModel(type, await loadModel(import.meta.env.BASE_URL + url, height));
             } catch (err) {
                 console.warn(`Pickup model ${url} failed to load, using the placeholder:`, err);
             }

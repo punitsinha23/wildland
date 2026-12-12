@@ -1,0 +1,296 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { BareHands, FootGuns, OnFootConfig, type FootGun, type FootGunId } from '@/config/OnFootConfig';
+
+type Clip = 'draw' | 'fire' | 'reload';
+interface Rig { gun: FootGun; root: THREE.Group; mixer: THREE.AnimationMixer; actions: Record<Clip, THREE.AnimationAction>; current: THREE.AnimationAction | null }
+
+interface Arms { root: THREE.Group; left: THREE.Object3D; right: THREE.Object3D }
+
+/**
+ * The player's hands and gun in first person. They hang off the camera in the ordinary scene, so
+ * daylight, shadow, fog and post effects all apply, but their shader uses its own projection
+ * (narrower, and with a much closer near plane) and squeezes their depth to the very front, so
+ * they never get cut off or poke into walls.
+ *
+ * The guns come with the artists' clips; the empty hands have no bones and are swung by code (see
+ * `swingArms`), their fingers closing into fists as you run.
+ */
+export class Hands {
+    private rigs = new Map<FootGunId, Rig>();
+    private holder = new THREE.Group();
+    /** Torchlight that falls back on the hands (0..1): see `upFront`. */
+    private glow = { value: 0 };
+    private projection = { value: new THREE.Matrix4() };
+    private lens = new THREE.PerspectiveCamera(OnFootConfig.handsFov, 1, 0.01, 10);
+    private flash: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    private flashTime = 0;
+    private shown: FootGunId | 'bare' | null = null;
+    private arms: Arms | null = null;
+    /** Empty hands: coming up into view (0 … 1), how hard we're running, and how closed the fists are. */
+    private raise = 0;
+    private effort = 0;
+    private camera: THREE.PerspectiveCamera;
+    private lastYaw = 0;
+    private lag = 0;
+
+    constructor(camera: THREE.PerspectiveCamera) {
+        this.camera = camera;
+        camera.add(this.holder);
+        this.holder.visible = false;
+        const mat = new THREE.MeshBasicMaterial({
+            map: flashTexture(), color: new THREE.Color(2, 1.15, 0.45), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+        });
+        this.flash = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.26), this.upFront(mat));
+        this.flash.frustumCulled = false;
+        this.flash.visible = false;
+        this.flash.renderOrder = 10;
+        this.holder.add(this.flash);
+    }
+
+    /** Download the models (once; the guns work without them, just unseen). */
+    async load(): Promise<void> {
+        const loader = new GLTFLoader();
+        await Promise.all([this.loadArms(loader), ...Object.values(FootGuns).map(async (gun) => {
+            const gltf = await loader.loadAsync(import.meta.env.BASE_URL + gun.model);
+            const root = new THREE.Group();
+            // The camera looks down −Z and the models face +Z: turn them round, with their eye at the camera.
+            root.rotation.y = Math.PI;
+            root.scale.setScalar(gun.scale);
+            root.position.set(gun.eye[0], -gun.eye[1], gun.eye[2]).multiplyScalar(gun.scale);
+            root.add(gltf.scene);
+            const lifted = new Set<THREE.Material>();
+            gltf.scene.traverse((o) => {
+                const mesh = o as THREE.Mesh;
+                if (!mesh.isMesh) return;
+                mesh.frustumCulled = false;
+                const m = this.upFront(mesh.material as THREE.MeshStandardMaterial);
+                // The guns' textures are almost black: lift them so their shape reads in the shade.
+                if (/^M4_D|^talon/.test(m.name) && !lifted.has(m)) { m.color.multiplyScalar(m.name === 'talon' ? 1.2 : 2.2); lifted.add(m); }
+                mesh.material = m;
+            });
+            root.visible = false;
+            const mixer = new THREE.AnimationMixer(gltf.scene);
+            const actions = Object.fromEntries((['draw', 'fire', 'reload'] as const).map((name) => {
+                const clip = THREE.AnimationClip.findByName(gltf.animations, name);
+                if (!clip) throw new Error(`${gun.model}: no "${name}" clip`);
+                const a = mixer.clipAction(clip);
+                a.setLoop(THREE.LoopOnce, 1);
+                a.clampWhenFinished = true; // every clip ends in the ready pose
+                return [name, a];
+            })) as Record<Clip, THREE.AnimationAction>;
+            actions.draw.timeScale = gun.drawSpeed;
+            actions.reload.timeScale = actions.reload.getClip().duration / gun.reloadSeconds;
+            this.holder.add(root);
+            this.rigs.set(gun.id, { gun, root, mixer, actions, current: null });
+            if (this.shown === gun.id) this.equip(gun.id); // asked for while it was loading
+        })]);
+    }
+
+    private async loadArms(loader: GLTFLoader): Promise<void> {
+        const gltf = await loader.loadAsync(import.meta.env.BASE_URL + BareHands.model);
+        const part = (name: string) => {
+            const o = gltf.scene.getObjectByName(name);
+            if (!o) throw new Error(`${BareHands.model}: no "${name}" arm`);
+            o.scale.setScalar(BareHands.scale);
+            return o;
+        };
+        const root = new THREE.Group();
+        this.arms = { root, left: part('left'), right: part('right') };
+        root.add(this.arms.left, this.arms.right);
+        root.traverse((o) => {
+            const mesh = o as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            mesh.frustumCulled = false;
+            mesh.material = this.upFront(mesh.material as THREE.MeshStandardMaterial);
+        });
+        root.visible = this.shown === 'bare';
+        this.holder.add(root);
+    }
+
+    /** Build the shaders now, so the first time out of the car doesn't stutter. */
+    warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+        const arms = this.arms?.root, armsSeen = arms?.visible ?? false;
+        if (arms) arms.visible = true;
+        const was = this.holder.visible, seen = [...this.rigs.values()].map((r) => r.root.visible);
+        this.holder.visible = this.flash.visible = true;
+        for (const r of this.rigs.values()) r.root.visible = true;
+        renderer.compile(this.holder, this.camera, scene);
+        if (arms) arms.visible = armsSeen;
+        this.holder.visible = was;
+        this.flash.visible = false;
+        [...this.rigs.values()].forEach((r, i) => { r.root.visible = seen[i]; });
+    }
+
+    /** How bright the torch is (0 = off). */
+    setTorch(level: number): void { this.glow.value = 0.3 * level; }
+
+    /** Take a gun out. */
+    equip(id: FootGunId): void {
+        this.shown = id;
+        this.holder.visible = true;
+        if (this.arms) this.arms.root.visible = false;
+        for (const [k, r] of this.rigs) r.root.visible = k === id;
+        this.play('draw', 0);
+    }
+
+    /** Guns away: just the hands. */
+    bare(): void {
+        this.shown = 'bare';
+        this.holder.visible = true;
+        this.flash.visible = false;
+        this.flashTime = 0;
+        for (const r of this.rigs.values()) r.root.visible = false;
+        if (this.arms) this.arms.root.visible = true;
+        this.raise = this.effort = 0;
+    }
+
+    hide(): void {
+        this.shown = null;
+        this.holder.visible = this.flash.visible = false;
+    }
+
+    reload(): void { this.play('reload', 0.12); }
+
+    fire(): void {
+        this.play('fire', 0.03);
+        const g = this.gun;
+        if (!g) return;
+        this.cameraSpace(g, this.flash.position);
+        this.flash.rotation.z = Math.random() * Math.PI;
+        this.flash.scale.setScalar(0.8 + Math.random() * 0.5);
+        this.flashTime = 0.045;
+    }
+
+    /** Where the muzzle appears to be, in the world (the start of a tracer). */
+    muzzle(out: THREE.Vector3): THREE.Vector3 {
+        const g = this.gun ?? FootGuns.m4;
+        this.cameraSpace(g, out);
+        // The hands' view is narrower than the world's: match where it's seen on the screen.
+        const k = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(OnFootConfig.handsFov / 2));
+        out.x *= k; out.y *= k;
+        return this.camera.localToWorld(out);
+    }
+
+    /** Per frame. `stride` is the step cycle (radians), `pace` 0 standing … 1 walking, more when running; `sprint` 0 … 1. */
+    update(dt: number, stride: number, pace: number, yaw: number, time: number, sprint = 0): void {
+        if (!this.shown) return;
+        this.lens.aspect = this.camera.aspect;
+        this.lens.updateProjectionMatrix();
+        this.projection.value.copy(this.lens.projectionMatrix);
+        this.flash.visible = this.flashTime > 0; // before the clock moves on: at least one frame, however slow
+        this.flashTime -= dt;
+        if (this.shown !== 'bare') this.rigs.get(this.shown)?.mixer.update(dt);
+        // Breathing, a sway with each step, and trailing a little behind a turn.
+        const turn = Math.atan2(Math.sin(yaw - this.lastYaw), Math.cos(yaw - this.lastYaw));
+        this.lastYaw = yaw;
+        this.lag += (THREE.MathUtils.clamp(-turn * 1.2, -0.06, 0.06) - this.lag) * Math.min(1, dt * 10);
+        if (this.shown === 'bare') {
+            this.holder.position.set(0, Math.sin(time * 1.6) * 0.003, 0);
+            this.holder.rotation.set(0, this.lag, 0);
+            this.swingArms(dt, stride, pace, sprint);
+            return;
+        }
+        const p = Math.min(1.7, pace);
+        this.holder.position.set(
+            Math.sin(stride) * 0.011 * p,
+            -Math.abs(Math.cos(stride)) * 0.012 * p + Math.sin(time * 1.6) * 0.0025,
+            Math.max(0, p - 1) * 0.05,
+        );
+        this.holder.rotation.set(-Math.max(0, p - 1) * 0.12, this.lag, 0);
+    }
+
+    /**
+     * Empty hands. Standing, they hang low at the edges of the view; walking, they sway; running,
+     * the elbows bend and the fists pump, one forward as the other goes back, harder as the sprint builds.
+     */
+    private swingArms(dt: number, stride: number, pace: number, sprint: number): void {
+        const a = this.arms;
+        if (!a) return;
+        const ease = (from: number, to: number, rate: number) => from + (to - from) * (1 - Math.exp(-rate * dt));
+        this.raise = ease(this.raise, 1, 7);
+        // 0 up to walking pace, 0.6 at a run, 1 at full sprint; in the air the arms hold still.
+        this.effort = ease(this.effort, THREE.MathUtils.clamp((pace - 1) / 0.78, 0, 1) * 0.6 + sprint * 0.4, 6);
+        const run = this.effort, walk = Math.min(1, pace);
+        for (const [arm, side] of [[a.left, -1], [a.right, 1]] as const) {
+            const s = Math.sin(stride) * side;             // −1 back … 1 forward
+            const swing = s * (0.05 * walk + 0.95 * run);
+            const ahead = Math.max(0, swing);
+            arm.position.set(
+                side * (0.235 - 0.03 * run - 0.035 * ahead),   // the forward fist comes in towards the middle
+                -0.262 - 0.018 * run + 0.05 * swing - (1 - this.raise) * 0.25,
+                -0.07 - 0.13 * swing,
+            );
+            arm.rotation.set(
+                0.24 + 0.14 * run + 0.42 * swing,              // the forearm tips up as it comes forward
+                side * (0.2 + 0.1 * ahead),
+                -side * (0.25 + 0.95 * run),                   // thumbs up when running
+                'YXZ',
+            );
+            const mesh = arm as THREE.Mesh;
+            if (mesh.morphTargetInfluences) mesh.morphTargetInfluences[0] = THREE.MathUtils.smoothstep(run, 0.05, 0.6);
+        }
+    }
+
+    private get gun(): FootGun | null { return this.shown && this.shown !== 'bare' ? FootGuns[this.shown] : null; }
+
+    /** The muzzle in the camera's frame. */
+    private cameraSpace(g: FootGun, out: THREE.Vector3): THREE.Vector3 {
+        return out.set(-(g.muzzle[0] - g.eye[0]), g.muzzle[1] - g.eye[1], -(g.muzzle[2] - g.eye[2])).multiplyScalar(g.scale);
+    }
+
+    private play(clip: Clip, fade: number): void {
+        const r = this.shown && this.shown !== 'bare' && this.rigs.get(this.shown);
+        if (!r) return;
+        const next = r.actions[clip], last = r.current;
+        if (last && last !== next) {
+            if (fade > 0) last.fadeOut(fade); else last.stop();
+        }
+        next.reset();
+        next.setEffectiveWeight(1);
+        if (fade > 0 && last && last !== next) next.fadeIn(fade);
+        next.play();
+        r.current = next;
+    }
+
+    private upFront<T extends THREE.Material>(material: T): T {
+        material.onBeforeCompile = (shader) => {
+            shader.uniforms.uHandsProjection = this.projection;
+            shader.uniforms.uGlow = this.glow;
+            shader.vertexShader = `uniform mat4 uHandsProjection;\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
+                gl_Position = uHandsProjection * mvPosition;
+                gl_Position.z = ( gl_Position.z / gl_Position.w * 0.04 - 0.95 ) * gl_Position.w;`);
+            // The torch is held right beside the gun and would burn it white: leave spotlights out, and add a faint even glow instead.
+            shader.fragmentShader = `uniform float uGlow;\n${shader.fragmentShader}`
+                .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('#if ( NUM_SPOT_LIGHTS > 0 )', '#if ( NUM_SPOT_LIGHTS > 99 )'))
+                .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * uGlow;');
+        };
+        material.customProgramCacheKey = () => 'hands';
+        return material;
+    }
+}
+
+/** A soft star, drawn once. */
+function flashTexture(): THREE.Texture {
+    const n = 64, c = document.createElement('canvas');
+    c.width = c.height = n;
+    const g = c.getContext('2d')!;
+    g.translate(n / 2, n / 2);
+    const glow = g.createRadialGradient(0, 0, 0, 0, 0, n / 2);
+    glow.addColorStop(0, 'rgba(255,255,255,1)');
+    glow.addColorStop(0.25, 'rgba(255,255,255,0.55)');
+    glow.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = glow;
+    for (let i = 0; i < 5; i++) {
+        g.rotate((Math.PI * 2) / 5);
+        g.beginPath();
+        g.moveTo(-7, 0); g.lineTo(0, -n / 2); g.lineTo(7, 0);
+        g.fill();
+    }
+    g.beginPath();
+    g.arc(0, 0, n / 5, 0, Math.PI * 2);
+    g.fill();
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+}

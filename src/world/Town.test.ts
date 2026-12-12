@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { TerrainGenerator, TownConfig } from '@/world/TerrainGenerator';
+import fs from 'node:fs';
+import { HighwayConfig, TerrainGenerator, TownConfig } from '@/world/TerrainGenerator';
+import { MODEL_FRONT, TownLayoutConfig, townPlots, townStreets, type PlotModel } from '@/world/TownLayout';
 import { placeVegetation, VEG_STRIDE } from '@/world/VegetationPlacement';
 import { housesNear } from '@/world/HousePlacement';
 import { WorldConfig } from '@/config/WorldConfig';
@@ -13,17 +15,112 @@ function corePoints(gen: TerrainGenerator, step = 20): [number, number][] {
     return out;
 }
 
+/**
+ * Drive along the highway from the town edge (20 m steps, re-centred on the lane each time) and
+ * return the furthest straight-line distance from the town reached, up to `goal`.
+ */
+function followHighway(gen: TerrainGenerator, dir: number, goal: number): number {
+    const t = gen.town;
+    let p = gen.fromTown(dir * (TownConfig.core + 50), 0), tx = t.ax * dir, tz = t.az * dir, best = 0;
+    for (let i = 0; i < goal / 10; i++) {
+        let snap: { x: number; z: number; d: number; tx: number; tz: number } | null = null;
+        for (let o = -30; o <= 30; o += 1.5) {
+            const x = p.x + tz * o, z = p.z - tx * o, s = gen.sample(x, z);
+            if (s.roadWidth === HighwayConfig.halfWidth && (!snap || s.roadDistance < snap.d)) snap = { x, z, d: s.roadDistance, tx: s.roadTangentX, tz: s.roadTangentZ };
+        }
+        if (!snap) break;
+        if (snap.tx * tx + snap.tz * tz < 0) { snap.tx = -snap.tx; snap.tz = -snap.tz; }
+        tx = snap.tx; tz = snap.tz;
+        p = { x: snap.x + tx * 20, z: snap.z + tz * 20 };
+        best = Math.max(best, Math.hypot(snap.x - t.x, snap.z - t.z));
+        if (best >= goal) break;
+    }
+    return best;
+}
+
 describe('town', () => {
     it('is the same for the same seed', () => {
         expect(new TerrainGenerator('wildlands').town).toEqual(new TerrainGenerator('wildlands').town);
     });
 
-    it('is where a new game starts, on its main street', () => {
+    it('is where a new game starts, in the middle of the avenue (a highway)', () => {
         for (const seed of SEEDS) {
             const gen = new TerrainGenerator(seed);
             const start = gen.startPoint();
             expect(Math.hypot(start.x - gen.town.x, start.z - gen.town.z), seed).toBe(0);
-            expect(gen.sample(start.x, start.z).trail, seed).toBeGreaterThan(0.9);
+            const s = gen.sample(start.x, start.z);
+            expect(s.road, seed).toBeGreaterThan(0.9);
+            expect(s.roadWidth, seed).toBe(HighwayConfig.halfWidth);
+            expect(s.roadDistance, seed).toBeLessThan(0.5);
+        }
+    });
+
+    it('has a straight highway avenue through it that carries on beyond the pad', () => {
+        for (const seed of SEEDS) {
+            const gen = new TerrainGenerator(seed);
+            for (let u = -(TownConfig.core + TownConfig.blend); u <= TownConfig.core + TownConfig.blend; u += 10) {
+                const p = gen.fromTown(u, 0);
+                const s = gen.sample(p.x, p.z);
+                expect(s.roadWidth, `${seed} u ${u}`).toBe(HighwayConfig.halfWidth);
+                expect(s.road, `${seed} u ${u}`).toBeGreaterThan(0.9);
+            }
+            // …and it keeps going: followed along its own course, it gets 3 km from the town both ways.
+            for (const dir of [-1, 1]) expect(followHighway(gen, dir, 3000), `${seed} dir ${dir}`).toBeGreaterThanOrEqual(3000);
+        }
+    }, 30_000);
+
+    it('has paved side streets that join the avenue', () => {
+        const gen = new TerrainGenerator('wildlands');
+        const streets = townStreets(TownConfig.core);
+        expect(streets.length).toBe(4 + TownLayoutConfig.cross.length);
+        for (const st of streets) {
+            for (let a = st.from + 2; a <= st.to - 2; a += 7) {
+                const p = st.dir === 'u' ? gen.fromTown(a, st.at) : gen.fromTown(st.at, a);
+                const s = gen.sample(p.x, p.z);
+                expect(s.road, `street ${st.dir}=${st.at} at ${a}`).toBeGreaterThan(0.9);
+                expect(s.trail).toBeGreaterThan(0.9); // keeps grass and trees off
+            }
+        }
+        // The cross streets cross the avenue.
+        for (const u of TownLayoutConfig.cross) expect(streets.some((st) => st.dir === 'v' && st.at === u && st.from < -TownLayoutConfig.back && st.to > TownLayoutConfig.back)).toBe(true);
+    });
+
+    it('lays out buildings that face a street, keep their distance and stay on the flat core', () => {
+        const pack = JSON.parse(fs.readFileSync('public/models/buildings/buildings.json', 'utf8'));
+        const models: PlotModel[] = Object.entries(pack.models).map(([name, m]) => {
+            const mm = m as { size: number[] };
+            return { name, sizeX: mm.size[0], sizeZ: mm.size[2] };
+        });
+        for (const seed of SEEDS) {
+            const gen = new TerrainGenerator(seed);
+            const plots = townPlots(TownConfig.core, models, (a, b) => ((Math.sin(a * 12.9898 + b * 78.233 + gen.seedHash) * 43758.5453) % 1 + 1) % 1);
+            expect(plots.length, seed).toBeGreaterThan(40);
+            const boxes = plots.map((p) => ({ u0: p.u - p.du / 2, u1: p.u + p.du / 2, v0: p.v - p.dv / 2, v1: p.v + p.dv / 2, p }));
+            for (const [i, a] of boxes.entries()) {
+                // Inside the flat core, every corner.
+                for (const [u, v] of [[a.u0, a.v0], [a.u1, a.v0], [a.u0, a.v1], [a.u1, a.v1]]) {
+                    expect(Math.hypot(u, v), `${seed} ${a.p.model}`).toBeLessThan(TownConfig.core - TownLayoutConfig.coreMargin + 0.01);
+                    const w = gen.fromTown(u, v);
+                    expect(gen.sample(w.x, w.z).road, `${seed} ${a.p.model} corner on a road`).toBeLessThan(0.01);
+                }
+                // Apart from every other building.
+                for (const b of boxes.slice(i + 1)) {
+                    const apart = a.u1 + TownLayoutConfig.gap - 0.01 <= b.u0 || b.u1 + TownLayoutConfig.gap - 0.01 <= a.u0
+                        || a.v1 + TownLayoutConfig.gap - 0.01 <= b.v0 || b.v1 + TownLayoutConfig.gap - 0.01 <= a.v0;
+                    expect(apart, `${seed} ${a.p.model} vs ${b.p.model}`).toBe(true);
+                }
+                // A street right in front of it…
+                const front = a.p.facing > 0 ? a.v1 : a.v0;
+                const w = gen.fromTown(a.p.u, front + a.p.facing * (TownLayoutConfig.setback.avenue + 1.5));
+                expect(gen.sample(w.x, w.z).road, `${seed} ${a.p.model} has no street in front`).toBeGreaterThan(0.5);
+                // …and the model's front side turned towards it.
+                const m = models.find((x) => x.name === a.p.model)!;
+                const f = MODEL_FRONT[m.name] ?? '+Z';
+                const local = { '+Z': [0, 1], '-Z': [0, -1], '+X': [1, 0], '-X': [-1, 0] }[f];
+                // Model (x, z) → town (u, v) for a turn θ: +Z → (cos θ, sin θ), +X → (−sin θ, cos θ).
+                const th = a.p.yaw, fv = local[0] * Math.cos(th) + local[1] * Math.sin(th);
+                expect(fv * a.p.facing, `${seed} ${a.p.model} faces away`).toBeCloseTo(1, 6);
+            }
         }
     });
 
@@ -88,7 +185,11 @@ describe('plains', () => {
         expect(Math.max(...flat)).toBeLessThan(20);
     }, 30_000); // places the lakes of a 36 km square
 
-    it('surround the world centre, where everyone starts', () => {
-        for (const seed of SEEDS) expect(new TerrainGenerator(seed).sample(0, 0).plains, seed).toBe(1);
+    it('surround the town, where everyone starts', () => {
+        for (const seed of SEEDS) {
+            const gen = new TerrainGenerator(seed);
+            expect(gen.sample(gen.town.x, gen.town.z).plains, seed).toBe(1);
+            expect(Math.hypot(gen.home.x, gen.home.z), `${seed}: home is near the world's centre`).toBeLessThan(4000);
+        }
     });
 });

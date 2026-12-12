@@ -107,8 +107,8 @@ describe('progression (M8)', () => {
 
     it('buys a vehicle once, only when affordable, and equips what you own', () => {
         const p = newProgress();
-        expect(p.owned).toEqual(['drifter']);
-        expect(p.equipped).toBe('drifter');
+        expect(p.owned).toEqual(['volga']);
+        expect(p.equipped).toBe('volga');
         expect(buyVehicle(p, 'rangerover', 1200)).toBe(false); // broke
         p.bank = 3000;
         expect(buyVehicle(p, 'rangerover', 1200)).toBe(true);
@@ -117,11 +117,11 @@ describe('progression (M8)', () => {
         expect(p.equipped).toBe('rangerover'); // buying selects it
         expect(buyVehicle(p, 'rangerover', 1200)).toBe(false); // never charge twice
         expect(p.bank).toBe(1800);
-        expect(buyVehicle(p, 'drifter', 0)).toBe(false); // already owned
+        expect(buyVehicle(p, 'volga', 0)).toBe(false); // already owned
         expect(equipVehicle(p, 'ferrari')).toBe(false); // not owned
         expect(p.equipped).toBe('rangerover');
-        expect(equipVehicle(p, 'drifter')).toBe(true);
-        expect(p.equipped).toBe('drifter');
+        expect(equipVehicle(p, 'volga')).toBe(true);
+        expect(p.equipped).toBe('volga');
     });
 
     it('records vehicle ownership and equipment in saved progress (and defaults old files)', () => {
@@ -146,14 +146,25 @@ describe('progression (M8)', () => {
         expect(equip.equipped).toBe(true);
         expect(loadProgress(store).equipped).toBe('drifter');
 
-        // An old progress file has no vehicle fields: the Drifter is owned and equipped.
+        // An old progress file has no vehicle fields: the starter car is owned and equipped.
         const old = sanitizeProgress({ bank: 40, upgrades: { tank: 1 } });
-        expect(old.owned).toEqual(['drifter']);
-        expect(old.equipped).toBe('drifter');
+        expect(old.owned).toEqual(['volga']);
+        expect(old.equipped).toBe('volga');
         // Unknown/tampered ids are ignored; an unowned equipped car falls back.
         const tampered = sanitizeProgress({ owned: ['rangerover', 'nope', 'rangerover'], equipped: 'ferrari' });
-        expect(tampered.owned).toEqual(['drifter', 'rangerover']);
-        expect(tampered.equipped).toBe('drifter');
+        expect(tampered.owned).toEqual(['volga', 'rangerover']);
+        expect(tampered.equipped).toBe('volga');
+    });
+
+    it('moves saves from before the Volga out of the old default Drifter, once', () => {
+        // Made when the Drifter was the starter: it is kept, but the new starter is equipped.
+        const before = sanitizeProgress({ owned: ['drifter', 'ferrari'], equipped: 'drifter' });
+        expect(before.owned).toEqual(['volga', 'drifter', 'ferrari']);
+        expect(before.equipped).toBe('volga');
+        // A save from before that chose another car keeps it.
+        expect(sanitizeProgress({ owned: ['drifter', 'ferrari'], equipped: 'ferrari' }).equipped).toBe('ferrari');
+        // Once the Volga is in the save, picking the Drifter again sticks.
+        expect(sanitizeProgress({ owned: ['volga', 'drifter'], equipped: 'drifter' }).equipped).toBe('drifter');
     });
 
     it('applies levels from the original values, without compounding', () => {

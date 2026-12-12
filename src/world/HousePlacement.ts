@@ -1,7 +1,19 @@
-import type { TerrainGenerator } from '@/world/TerrainGenerator';
+import type { TerrainGenerator, TerrainSample } from '@/world/TerrainGenerator';
 
 export type HouseType = 'house1' | 'house4' | 'house5' | 'cottage';
 export const HOUSE_TYPES: HouseType[] = ['house1', 'house4', 'house5', 'cottage'];
+
+/**
+ * The terrain as house placement sees it: everything except the house pads themselves (the
+ * generator flattens the ground under each house it places here, see `TerrainGenerator.housesInCell`).
+ */
+export interface HouseGround {
+    seedHash: number;
+    sample(x: number, z: number): TerrainSample;
+    height(x: number, z: number): number;
+    slope(x: number, z: number): number;
+    waterLevel(x: number, z: number): number;
+}
 
 /** One house in WORLD coordinates. `yaw`: the way its front faces (0 = +Z), towards the road. */
 export interface HouseSpot {
@@ -9,7 +21,7 @@ export interface HouseSpot {
     type: HouseType;
     x: number;
     z: number;
-    /** Base height: the lowest ground under its corners, so it never floats. */
+    /** Base height: the level of its pad (the ground is flattened to `y + sink` around it). */
     y: number;
     yaw: number;
 }
@@ -23,19 +35,28 @@ export const HouseConfig = {
     maxPerGroup: 3,
     /** Distances (m) from the road's centre to a house's centre to try (nearest first), and between neighbours. */
     setbacks: [16, 20, 25, 30],
-    spacing: 17,
+    spacing: 22,
     /** Flat enough to build on (degrees), checked at the centre and corners. The base sits at the lowest corner. */
     maxSlope: 9,
     /** Half the footprint (m) used for the flatness check and base height (houses are ~7–11 m). */
     footprint: 5,
+    /** The ground is flat within this radius (m) of a house (then blends back to the land), so no corner is buried or floats. */
+    padRadius: 8,
+    /** The house stands this far (m) below its pad's surface, so no gap shows under the walls. */
+    sink: 0.1,
 };
 
 /**
  * Houses in one cell. Pure: depends only on the seed (through the generator) and the cell,
  * so every client gets the same houses, and the vegetation worker can ask the same question
- * to keep trees out of them.
+ * to keep trees out of them. (Cached by the generator, which also flattens their pads.)
  */
-export function housesInCell(gen: TerrainGenerator, cx: number, cz: number, cfg = HouseConfig): HouseSpot[] {
+export function housesInCell(gen: TerrainGenerator, cx: number, cz: number): HouseSpot[] {
+    return gen.housesInCell(cx, cz);
+}
+
+/** Place the houses of one cell on the ground before their pads (called by TerrainGenerator). */
+export function placeHousesInCell(gen: HouseGround, cx: number, cz: number, cfg = HouseConfig): HouseSpot[] {
     const seed = gen.seedHash;
     const r = (k: number) => hash01(cx, cz, k, seed);
     if (r(1) >= cfg.chance) return [];
@@ -73,7 +94,7 @@ export function housesInCell(gen: TerrainGenerator, cx: number, cz: number, cfg 
 }
 
 /** No road in this cell: maybe a single farmhouse on the flattest spot we can find. */
-function lonelyFarm(gen: TerrainGenerator, cx: number, cz: number, r: (k: number) => number, cfg: typeof HouseConfig): HouseSpot[] {
+function lonelyFarm(gen: HouseGround, cx: number, cz: number, r: (k: number) => number, cfg: typeof HouseConfig): HouseSpot[] {
     if (r(500) > 0.5) return [];
     for (let k = 0; k < 30; k++) {
         const x = (cx + 0.15 + 0.7 * r(510 + k * 2)) * cfg.cellSize, z = (cz + 0.15 + 0.7 * r(511 + k * 2)) * cfg.cellSize;
@@ -91,13 +112,13 @@ export function housesNear(gen: TerrainGenerator, x: number, z: number, margin: 
     const c0z = Math.floor((z - reach) / cfg.cellSize), c1z = Math.floor((z + reach) / cfg.cellSize);
     for (let cz = c0z; cz <= c1z; cz++) {
         for (let cx = c0x; cx <= c1x; cx++) {
-            for (const h of housesInCell(gen, cx, cz, cfg)) if (Math.hypot(h.x - x, h.z - z) < margin + cfg.footprint * 1.5) out.push(h);
+            for (const h of gen.housesInCell(cx, cz)) if (Math.hypot(h.x - x, h.z - z) < margin + cfg.footprint * 1.5) out.push(h);
         }
     }
     return out;
 }
 
-function buildable(gen: TerrainGenerator, x: number, z: number, cfg: typeof HouseConfig): boolean {
+function buildable(gen: HouseGround, x: number, z: number, cfg: typeof HouseConfig): boolean {
     const f = cfg.footprint;
     for (const [dx, dz] of [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f]]) {
         const s = gen.sample(x + dx, z + dz);
@@ -109,11 +130,12 @@ function buildable(gen: TerrainGenerator, x: number, z: number, cfg: typeof Hous
     return true;
 }
 
-function baseHeight(gen: TerrainGenerator, x: number, z: number, cfg: typeof HouseConfig): number {
+/** The pad's level: the average ground over the footprint (it cuts as much as it fills), minus the sink. */
+function baseHeight(gen: HouseGround, x: number, z: number, cfg: typeof HouseConfig): number {
     const f = cfg.footprint;
-    let min = Infinity;
-    for (const [dx, dz] of [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f]]) min = Math.min(min, gen.height(x + dx, z + dz));
-    return min - 0.15;
+    let sum = 0, n = 0;
+    for (const [dx, dz] of [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f], [f, 0], [-f, 0], [0, f], [0, -f]]) { sum += gen.height(x + dx, z + dz); n++; }
+    return sum / n - cfg.sink;
 }
 
 /** Deterministic 0..1 from integers (same family as the other placement hashes). */

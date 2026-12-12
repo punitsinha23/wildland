@@ -58,7 +58,28 @@ export const STOCK: VehicleConfigType = structuredClone(VehicleConfig);
 
 export const Vehicles: VehicleDef[] = [
     {
-        id: 'drifter', name: 'Drifter', price: 0,
+        // The starter car (first in the list): owned from the start, like the Drifter used to be.
+        id: 'volga', name: 'Old Volga', price: 0,
+        blurb: 'A rusty old sedan with a roof rack full of junk. Forgiving, honest, and nobody will miss the paint.',
+        stats: { speed: 3, grip: 3, armour: 3, fuel: 3 },
+        model: {
+            // Built by scripts/build-volga.mjs (wheels split out of the one-piece Sketchfab mesh).
+            url: 'models/vehicles/volga.glb', autoFit: true, length: 5.6,
+            front: '^wheel_F', wheels: '^wheel_',
+        },
+        tune: {
+            name: 'Old Volga',
+            mass: 2000,
+            engine: { peakTorque: 560 },
+            sound: { idlePitch: 0.82, pitchRange: 1.4, volume: 1.0, tone: 0.95 },   // tired old four
+            steering: { maxAngle: 36, speedFalloff: 0.05 },
+            tire: { friction: 0.97, grip: 0.71, maxLateralAccel: 9.2 },
+            controls: { steerSpeed: 4.3 },
+            fuel: { capacity: 55 },
+        },
+    },
+    {
+        id: 'drifter', name: 'Drifter', price: 500,
         blurb: 'The old camper jeep. Steady, forgiving, does everything well enough.',
         stats: { speed: 3, grip: 3, armour: 3, fuel: 3 },
         model: {

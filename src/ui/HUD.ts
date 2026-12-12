@@ -13,6 +13,11 @@ export interface HudState {
     fuel: number;
     /** 0..1 */
     health: number;
+    /** Player health remains visible while driving. */
+    playerHealth: number;
+    /** 0..1 on foot; null (hidden) at the wheel. `winded`: ran dry, can't run yet. */
+    stamina: number | null;
+    winded: boolean;
     coins: number;
     kills: number;
     /** Metres driven, and nights survived. */
@@ -40,7 +45,7 @@ export interface HudState {
     equippedAmmo: number | null;
     equippedName: string | null;
     equippedIcon: IconName | null;
-    activeWeapon: 'rifle' | 'equipped';
+    activeWeapon: 'rifle' | 'equipped' | 'none';
     switchKey: string;
     grenades: number;
     fireKey: string;
@@ -72,9 +77,14 @@ export class HUD {
     private fuelMeter = h('div', { class: 'meter fuel' });
     private fuelFill = h('div', { class: 'fill' });
     private healthMeter = h('div', { class: 'meter health' });
+    private playerMeter = h('div', { class: 'meter player-health' });
+    private staminaMeter = h('div', { class: 'meter stamina', title: 'Stamina' });
+    private staminaFill = h('div', { class: 'fill' });
+    private readonly healthIcon = icon('health');
     private healthFill = h('div', { class: 'fill' });
+    private playerFill = h('div', { class: 'fill' });
     private fuelItems = h('span', { class: 'items' });
-    private repairItems = h('span', { class: 'items' });
+    private repairItems = h('span', { class: 'items', title: 'First-aid kits' });
     private coinCount = h('span', {}, '0');
     private killCount = h('span', {}, '0');
     private coins = h('div', { class: 'coins', title: 'Coins' }, icon('coin'), this.coinCount);
@@ -139,7 +149,11 @@ export class HUD {
 
     constructor() {
         this.fuelMeter.append(icon('fuel'), h('div', { class: 'track' }, this.fuelFill), this.fuelItems);
-        this.healthMeter.append(icon('health'), h('div', { class: 'track' }, this.healthFill), this.repairItems);
+        this.healthMeter.append(this.healthIcon, h('div', { class: 'track' }, this.healthFill));
+        this.playerMeter.append(icon('heart'), h('div', { class: 'track' }, this.playerFill), this.repairItems);
+        this.staminaMeter.append(icon('stamina'), h('div', { class: 'track' }, this.staminaFill));
+        this.staminaMeter.hidden = true;
+        this.playerMeter.title = 'Your health';
         this.fuelMeter.title = 'Fuel';
         this.healthMeter.title = 'Vehicle health';
         this.compass.append(this.strip);
@@ -164,7 +178,7 @@ export class HUD {
             this.bannerEl,
             this.prompts,
             this.refuelBar,
-            h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter,
+            h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter, this.playerMeter, this.staminaMeter,
                 h('div', { class: 'weapons' }, this.ammoIndicators, this.grenades)),
             this.reticle,
             this.crosshair,
@@ -251,6 +265,15 @@ export class HUD {
             this.healthFill.style.width = `${(v as number) / 2}%`;
             this.healthMeter.classList.toggle('low', s.health < 0.25);
         });
+        this.set('playerHealth', Math.round(s.playerHealth * 200), (v) => {
+            this.playerFill.style.width = `${(v as number) / 2}%`;
+            this.playerMeter.classList.toggle('low', s.playerHealth < 0.25);
+        });
+        this.set('stamina', s.stamina === null ? -1 : Math.round(s.stamina * 100), (v) => {
+            this.staminaMeter.hidden = v === -1;
+            this.staminaFill.style.width = `${Math.max(0, v as number)}%`;
+        });
+        this.set('winded', s.winded ? 1 : 0, (v) => { this.staminaMeter.classList.toggle('low', v === 1); });
         this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}|${s.touch}`, () => this.items(this.fuelItems, 'fuel', s.fuelCans, s.fuelKey, s.touch));
         this.set('repairItems', `${s.repairKits}|${s.repairKey}|${s.touch}`, () => this.items(this.repairItems, 'repair', s.repairKits, s.repairKey, s.touch));
         this.set('coins', s.coins, (v) => { this.coinCount.textContent = String(v); });
@@ -339,8 +362,8 @@ export class HUD {
             return;
         }
         const use = h('button', {
-            class: 'item-use', 'aria-label': `Use one ${type === 'fuel' ? 'fuel can' : 'repair kit'}`,
-            title: `Use one ${type === 'fuel' ? 'fuel can' : 'repair kit'}`,
+            class: 'item-use', 'aria-label': `Use one ${type === 'fuel' ? 'fuel can' : 'first-aid kit'}`,
+            title: `Use one ${type === 'fuel' ? 'fuel can' : 'first-aid kit'}`,
         }, `×${count}`);
         use.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.onUse?.(type); });
         el.replaceChildren(use);

@@ -14,6 +14,9 @@
  *   node scripts/build-zombie.mjs runner  <unzipped zombie pack folder (Zombie1.FBX + animations/)>
  *   node scripts/build-zombie.mjs walker  <path to walker scene.gltf>
  *   node scripts/build-zombie.mjs crawler <path to crawler scene.gltf>
+ *   node scripts/build-zombie.mjs soldier zombie_soldier.glb
+ *
+ * (Colour textures are converted by hand into public/textures/<kind>.jpg.)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,6 +62,15 @@ const PRESETS = {
     },
 };
 
+// The soldier has one death, used for both falls, and it's slow: played faster so he drops like the others.
+PRESETS.soldier = {
+    out: 'soldier', height: 1.84, yaw: 0, maxTriangles: 5000,
+    load: (file) => loadGltfPack(file, {
+        idle: ['zombie_02_Idle', true], walk: ['zombie_02_Walk', true], run: ['zombie_02_Run', true],
+        attack: ['zombie_02_Attack', true, 1.75], fallBack: ['zombie_02_Death', false, 3.4], fallForward: ['zombie_02_Death', false, 3.4],
+    }),
+};
+
 const [presetName, src] = process.argv.slice(2);
 const preset = PRESETS[presetName];
 if (!preset || !src) {
@@ -81,20 +93,32 @@ async function loadFbxPack(dir, map) {
     return { root, clips, unitScale: 0.01 /* centimetres */ };
 }
 
-/** A .gltf with its .bin inlined and textures stripped (we only need mesh, skin and clips). */
+/**
+ * A .gltf (or .glb) with its .bin inlined and textures stripped (we only need mesh, skin and clips).
+ * `map`: game clip → [source clip, loop?, speed (default 1)].
+ */
 async function loadGltfPack(file, map) {
-    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
-    for (const b of j.buffers) b.uri = 'data:application/octet-stream;base64,' + fs.readFileSync(path.join(path.dirname(file), b.uri)).toString('base64');
+    const raw = fs.readFileSync(file);
+    const isGlb = raw.toString('latin1', 0, 4) === 'glTF', jsonEnd = isGlb ? 20 + raw.readUInt32LE(12) : raw.length;
+    const j = JSON.parse(raw.toString('utf8', isGlb ? 20 : 0, jsonEnd));
+    // A .glb has one buffer: the chunk after the JSON (8 bytes of chunk header).
+    for (const b of j.buffers) b.uri = 'data:application/octet-stream;base64,' + (isGlb ? raw.subarray(jsonEnd + 8, jsonEnd + 8 + b.byteLength) : fs.readFileSync(path.join(path.dirname(file), b.uri))).toString('base64');
     delete j.images; delete j.textures; delete j.samplers;
     for (const m of j.materials || []) {
-        delete m.normalTexture; delete m.occlusionTexture; delete m.emissiveTexture;
+        delete m.normalTexture; delete m.occlusionTexture; delete m.emissiveTexture; delete m.extensions;
         if (m.pbrMetallicRoughness) { delete m.pbrMetallicRoughness.baseColorTexture; delete m.pbrMetallicRoughness.metallicRoughnessTexture; }
     }
     const gltf = await new Promise((res, rej) => new GLTFLoader().parse(JSON.stringify(j), '', res, rej));
     const byName = new Map(gltf.animations.map((c) => [c.name, c]));
-    const clips = Object.entries(map).map(([name, [source, loop]]) => {
+    const sped = new Set();
+    const clips = Object.entries(map).map(([name, [source, loop, speed = 1]]) => {
         const clip = byName.get(source);
         if (!clip) throw new Error(`clip "${source}" not found (have: ${[...byName.keys()].join(', ')})`);
+        if (speed !== 1 && !sped.has(clip)) {
+            sped.add(clip);
+            for (const t of clip.tracks) t.times = t.times.map((x) => x / speed);
+            clip.resetDuration();
+        }
         return { name, clip, loop };
     });
     return { root: gltf.scene, clips, unitScale: 1 };

@@ -67,6 +67,8 @@ export class TerrainMaterial {
                     attribute vec4 surface;
                     attribute float trail;
                     attribute vec4 roadInfo;
+                    attribute float roadWidth;
+                    varying float vRoadWidth;
                     varying vec4 vSurface;
                     varying float vTrail;
                     varying vec4 vRoadInfo;
@@ -76,6 +78,7 @@ export class TerrainMaterial {
                     vSurface = surface;
                     vTrail = trail;
                     vRoadInfo = roadInfo;
+                    vRoadWidth = roadWidth * 0.1;
                     vTerrainPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
                     vTerrainNormal = normalize(mat3(modelMatrix) * objectNormal);`);
             shader.fragmentShader = shader.fragmentShader
@@ -90,6 +93,7 @@ export class TerrainMaterial {
                     varying vec4 vSurface;
                     varying float vTrail;
                     varying vec4 vRoadInfo;
+                    varying float vRoadWidth;
                     varying vec3 vTerrainPos;
                     varying vec3 vTerrainNormal;`)
                 // Tunnel portals: the mountain mesh is one height per point, so where a tunnel
@@ -135,17 +139,31 @@ export class TerrainMaterial {
                         float detail = dot(w, vec4(d.r, d.g, rockDetail, d.a));
                         col *= 0.8 + 0.4 * detail;
 
-                        // Asphalt follows the major road contours; fine aggregate keeps it
-                        // matte, with dashed yellow centre lines and solid pale edge lines.
+                        // Asphalt; fine aggregate keeps it matte. The markings follow the road's
+                        // half-width: town streets (~3.5 m) a faint dashed white centre line,
+                        // two-lane roads (4.2 m) a dashed yellow centre and white edges, highways
+                        // (9 m) a double yellow centre, dashed white lane lines and white edges.
                         float paved = smoothstep(0.08, 0.88, vRoadInfo.y);
                         float roadDist = abs(vRoadInfo.x);
-                        vec3 asphalt = ${vec3(RoadColors.asphalt)} * (0.82 + 0.28 * d.g);
+                        float hw = vRoadWidth;
+                        float highway = smoothstep(6.0, 7.5, hw);
+                        float street = 1.0 - smoothstep(3.7, 4.0, hw);
+                        vec3 asphalt = ${vec3(RoadColors.asphalt)} * (0.82 + 0.28 * d.g) * mix(1.0, 0.92, highway);
                         col = mix(col, asphalt, paved);
-                        float centre = 1.0 - smoothstep(0.055, 0.12, roadDist);
                         float dash = smoothstep(-0.08, 0.08, vRoadInfo.w);
-                        float edgeLine = smoothstep(3.22, 3.42, roadDist) * (1.0 - smoothstep(3.62, 3.86, roadDist));
-                        col = mix(col, ${vec3(RoadColors.yellow)}, centre * dash * paved * ${RoadPaint.yellow});
-                        col = mix(col, ${vec3(RoadColors.white)}, edgeLine * paved * ${RoadPaint.white});
+                        float line = 0.0;
+                        // Two-lane road: dashed yellow centre.
+                        float centre = (1.0 - smoothstep(0.055, 0.12, roadDist)) * dash * (1.0 - highway) * (1.0 - street);
+                        // Highway: two solid yellow lines either side of the centre.
+                        float doubleYellow = smoothstep(0.1, 0.16, roadDist) * (1.0 - smoothstep(0.3, 0.36, roadDist)) * highway;
+                        col = mix(col, ${vec3(RoadColors.yellow)}, max(centre, doubleYellow) * paved * ${RoadPaint.yellow});
+                        // White: the street's dashed centre, the highway's lane dashes, and edge lines (not on streets).
+                        float lane = abs(roadDist - hw * 0.47);
+                        line = max(line, (1.0 - smoothstep(0.07, 0.13, lane)) * dash * highway);
+                        line = max(line, (1.0 - smoothstep(0.05, 0.1, roadDist)) * dash * street * 0.7);
+                        float edge = hw - 0.85;
+                        line = max(line, smoothstep(edge - 0.2, edge, roadDist) * (1.0 - smoothstep(edge + 0.2, edge + 0.44, roadDist)) * (1.0 - street));
+                        col = mix(col, ${vec3(RoadColors.white)}, line * paved * ${RoadPaint.white});
                         diffuseColor.rgb = col;
                     }`);
         };

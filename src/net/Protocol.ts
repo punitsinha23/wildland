@@ -7,7 +7,7 @@
  */
 
 /** Bumped when messages change shape: an old page and a new relay refuse each other. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 5;
 export const MAX_PLAYERS = 4;
 /** Room codes: 4 letters, no look-alikes (I/O/0/1). */
 export const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
