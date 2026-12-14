@@ -255,3 +255,19 @@ describe('zombies and a person on foot', () => {
         expect(kills).toBe(0);
     });
 });
+
+describe('Recoil and spread', () => {
+    it('a burst widens the cone up to its cap, moving widens it, and it settles when you stop', () => {
+        const guns = new Firearms();
+        guns.reset(120);
+        const s = FootGuns.m4.recoil.spread;
+        expect(guns.spread(0)).toBeCloseTo(s.base);
+        expect(guns.spread(1)).toBeGreaterThan(guns.spread(0));
+        for (let n = 0; n < 60; n++) guns.update(1 / 60, true, 120);
+        const burst = guns.spread(0);
+        expect(burst).toBeGreaterThan(s.base + s.perShot * 2);
+        expect(burst).toBeLessThanOrEqual(s.base + s.max + 1e-9);
+        for (let n = 0; n < 120; n++) guns.update(1 / 60, false, 120);
+        expect(guns.spread(0)).toBeLessThan(s.base + 0.001);
+    });
+});

@@ -25,6 +25,9 @@
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/oswald": "^5.3.1",
+    "@fontsource/permanent-marker": "^5.3.1",
     "alea": "^1.0.1",
     "simplex-noise": "^4.0.3",
     "three": "^0.187.0",

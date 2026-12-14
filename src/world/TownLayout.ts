@@ -19,14 +19,15 @@ export const TownLayoutConfig = {
     /** Half-width (m) of the side streets (narrow, two lanes). */
     streetHalfWidth: 3.5,
     /**
-     * Back streets and outer streets run along the avenue at these |v| (m). Shops line the avenue;
-     * houses line the far side of each back street and both sides of each outer street, their
-     * back yards meeting in the middle of the block.
+     * Back streets (and outer streets, if any: null for none) run along the avenue at these |v| (m).
+     * Shops line the avenue; houses line the far side of each back street and both sides of each
+     * outer street, their back yards meeting in the middle of the block. The start town is small
+     * now (more of the houses are out in the colonies, ColonyPlacement.ts): back streets only.
      */
     back: 46,
-    outer: 144,
-    /** Cross streets (from the avenue out to the outer streets) at these u (m). */
-    cross: [-190, -75, 75, 190],
+    outer: null as number | null,
+    /** Cross streets (from the avenue out to the farthest street) at these u (m). */
+    cross: [-58, 58],
     /** Space (m) between a street's edge and the front of the buildings: pavement and front yard. */
     setback: { avenue: 3, street: 3.5 },
     /** Deepest building (m, front to back) on the avenue and on the house streets. */
@@ -88,12 +89,12 @@ export function townStreets(core: number, cfg = TownLayoutConfig): Street[] {
     const r = core - 2;
     const hw = cfg.streetHalfWidth;
     const out: Street[] = [];
-    for (const v of [cfg.back, cfg.outer]) {
+    for (const v of cfg.outer === null ? [cfg.back] : [cfg.back, cfg.outer]) {
         const reach = Math.sqrt(Math.max(0, r * r - v * v));
         for (const s of [-1, 1]) out.push({ dir: 'u', at: s * v, from: -reach, to: reach, halfWidth: hw });
     }
     for (const u of cfg.cross) {
-        const reach = Math.min(cfg.outer, Math.sqrt(Math.max(0, r * r - u * u)));
+        const reach = Math.min(cfg.outer ?? cfg.back, Math.sqrt(Math.max(0, r * r - u * u)));
         out.push({ dir: 'v', at: u, from: -reach, to: reach, halfWidth: hw });
     }
     return out;
@@ -106,8 +107,8 @@ export function streetDistance(s: Street, u: number, v: number): { d: number; al
     return { d: Math.hypot(off, past), along };
 }
 
-interface Box { u0: number; u1: number; v0: number; v1: number }
-const overlaps = (a: Box, b: Box, gap: number) =>
+export interface Box { u0: number; u1: number; v0: number; v1: number }
+export const overlaps = (a: Box, b: Box, gap: number) =>
     a.u0 < b.u1 + gap && b.u0 < a.u1 + gap && a.v0 < b.v1 + gap && b.v0 < a.v1 + gap;
 
 /**
@@ -133,6 +134,7 @@ export function townPlots(core: number, models: PlotModel[], pick: (frontage: nu
     for (const side of [-1, 1]) {
         frontages.push({ at: 0, hw: 9, side, setback: cfg.setback.avenue, depth: cfg.depth.avenue, list: avenue });
         frontages.push({ at: side * cfg.back, hw, side, setback: cfg.setback.street, depth: cfg.depth.street, list: houses });
+        if (cfg.outer === null) continue;
         frontages.push({ at: side * cfg.outer, hw, side: -side, setback: cfg.setback.street, depth: cfg.depth.street, list: houses });
         frontages.push({ at: side * cfg.outer, hw, side, setback: cfg.setback.street, depth: cfg.depth.street, list: houses });
     }

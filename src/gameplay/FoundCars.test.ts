@@ -12,7 +12,9 @@ import { RivalCars } from '@/gameplay/rivals/RivalCars';
 import { sanitizeSavedRun } from '@/gameplay/SaveGame';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { Vehicle } from '@/vehicle/Vehicle';
-import { houseCarInCell, roadCarInCell, townCars, type CarSpot } from '@/world/CarPlacement';
+import { colonyCars, houseCarInCell, ownedCarFor, roadCarInCell, townCars, type CarSpot } from '@/world/CarPlacement';
+import { ColonyBuildings } from '@/world/TownBuildings';
+import { toColony } from '@/world/ColonyPlacement';
 import { TerrainGenerator, TownConfig } from '@/world/TerrainGenerator';
 import { townPlots } from '@/world/TownLayout';
 
@@ -55,8 +57,8 @@ describe('where cars are left', () => {
         const models = Object.entries(meta.models as Record<string, { size: number[] }>).map(([name, m]) => ({ name, sizeX: m.size[0], sizeZ: m.size[2] }));
         for (const seed of SEEDS) {
             const gen = new TerrainGenerator(seed), cars = townCars(gen);
-            expect(cars.length, seed).toBeGreaterThan(5);
-            expect(cars.length, seed).toBeLessThan(40);
+            expect(cars.length, seed).toBeGreaterThanOrEqual(3); // a small town now: most cars are out in the colonies
+            expect(cars.length, seed).toBeLessThan(25);
             const plots = townPlots(TownConfig.core, models, () => 0.4);
             expect(plots.length).toBeGreaterThan(10);
             cars.forEach((c, i) => {
@@ -66,6 +68,34 @@ describe('where cars are left', () => {
                 for (const o of cars.slice(i + 1)) expect(Math.hypot(o.x - c.x, o.z - c.z), `${c.id} ${o.id}`).toBeGreaterThan(7);
             });
         }
+    });
+
+    it('in colonies: one or two on the street, clear of the houses', () => {
+        const meta = JSON.parse(fs.readFileSync(path.resolve('public/models/buildings/buildings.json'), 'utf8'));
+        const models = Object.entries(meta.models as Record<string, { size: number[] }>).map(([name, m]) => ({ name, sizeX: m.size[0], sizeZ: m.size[2] }));
+        for (const seed of SEEDS) {
+            const gen = new TerrainGenerator(seed), t = gen.town;
+            const sites = gen.coloniesNear(t.x, t.z, 2500);
+            expect(sites.length, seed).toBeGreaterThan(3);
+            for (const site of sites) {
+                const cars = colonyCars(gen, site), plots = ColonyBuildings.plots(site, models, gen.seedHash);
+                expect(cars.length, site.id).toBeGreaterThanOrEqual(1);
+                expect(cars.length, site.id).toBeLessThanOrEqual(2);
+                for (const c of cars) {
+                    expect(gen.sample(c.x, c.z).road, `${c.id} on the street`).toBeGreaterThan(0.5);
+                    const { u, v } = toColony(site, c.x, c.z);
+                    for (const p of plots) expect(Math.abs(u - p.u) > p.du / 2 + 1 || Math.abs(v - p.v) > p.dv / 2 + 1, `${c.id} in ${p.model}`).toBe(true);
+                }
+            }
+        }
+    });
+
+    it('are only cars the player owns (the starter car when nothing else is)', () => {
+        const ids = Array.from({ length: 200 }, (_, i) => `car:test:${i}`);
+        expect(new Set(ids.map((id) => ownedCarFor(id, ['volga'], 1)))).toEqual(new Set(['volga']));
+        const two = ids.map((id) => ownedCarFor(id, ['volga', 'ferrari'], 1));
+        expect(new Set(two)).toEqual(new Set(['volga', 'ferrari']));
+        expect(ids.map((id) => ownedCarFor(id, ['volga', 'ferrari'], 1))).toEqual(two); // stable
     });
 
     it('outside houses: in front, not in the walls', () => {
@@ -140,7 +170,7 @@ describe('cars standing about', () => {
     }, 20_000);
 
     it('knows when you are standing next to one', () => {
-        const physics = new PhysicsWorld(1 / 60), config = vehicleConfig(vehicleDef('drifter'));
+        const physics = new PhysicsWorld(1 / 60), config = vehicleConfig(vehicleDef('volga'));
         const v = new Vehicle(physics, config, new THREE.Vector3(10, 1, 10));
         v.resetAt(10, 1, 10, Math.PI / 2); // facing +X
         v.render(1);

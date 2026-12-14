@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { FoundCarConfig } from '@/config/FoundCarConfig';
-import { isVehicleId, type VehicleId } from '@/config/VehicleIds';
+import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import type { VehicleConfigType } from '@/config/VehicleConfig';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { RivalCars } from '@/gameplay/rivals/RivalCars';
 import type { Vehicle } from '@/vehicle/Vehicle';
-import { townCars, type CarSpot } from '@/world/CarPlacement';
+import { colonyCars, ownedCarFor, townCars, type CarSpot } from '@/world/CarPlacement';
+import { ColonyConfig } from '@/world/ColonyPlacement';
 import type { Obstacle } from '@/world/Houses';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 
@@ -34,6 +35,12 @@ export class FoundCars {
     private left: LeftCar[] = [];
     private nextLeft = 1;
     private town: CarSpot[] | null = null;
+    /** Each colony's cars, by colony id, once worked out. */
+    private colonies = new Map<string, CarSpot[]>();
+    /** The cars the player owns: the only ones found standing about (just the starter car if nothing else). */
+    private owned: readonly VehicleId[] = [VEHICLE_IDS[0]];
+    /** Seeded spots with the owned car put in, by id (dropped when `owned` changes). */
+    private resolved = new Map<string, CarSpot>();
     private gen: TerrainGenerator;
     private origin: FloatingOrigin;
     private cars: Pick<RivalCars, 'create' | 'remove' | 'ensure' | 'config' | 'rideHeight'>;
@@ -47,6 +54,15 @@ export class FoundCars {
     set enabled(on: boolean) {
         this._enabled = on;
         if (!on) this.hideAll();
+    }
+
+    /** Only these models turn up (the player's own cars). Changing the list puts out the cars again. */
+    setOwned(ids: readonly VehicleId[]): void {
+        if (!ids.length) ids = [VEHICLE_IDS[0]];
+        if (ids.length === this.owned.length && ids.every((v, i) => v === this.owned[i])) return;
+        this.owned = [...ids];
+        this.resolved.clear();
+        this.hideAll();
     }
 
     /** New run: every car is back where it was, and the ones you left are gone. */
@@ -66,7 +82,7 @@ export class FoundCars {
         for (const [id, p] of this.shown) if (Math.hypot(p.spot.x - wx, p.spot.z - wz) > hide) this.take(id);
         if (this.shown.size >= max) return;
         let next: CarSpot | null = null, nextD = show;
-        this.each((c) => {
+        this.each(wx, wz, show, Infinity, (c) => {
             const d = Math.hypot(c.x - wx, c.z - wz);
             if (d < nextD && !this.shown.has(c.id)) { next = c; nextD = d; }
         });
@@ -77,7 +93,8 @@ export class FoundCars {
     nearest(wx: number, wz: number): CarSpot | null {
         if (!this._enabled) return null;
         let best: CarSpot | null = null, bestD = FoundCarConfig.searchRange;
-        this.each((c) => {
+        // Placing far colonies takes a moment: a few more each call, so the compass may find a nearer one later.
+        this.each(wx, wz, bestD, 3, (c) => {
             const d = Math.hypot(c.x - wx, c.z - wz);
             if (d < bestD && !isDead(c)) { best = c; bestD = d; }
         });
@@ -143,11 +160,39 @@ export class FoundCars {
         for (const id of [...this.shown.keys()]) this.take(id);
     }
 
-    /** Replacement cars live in the town/suburbs; rural roads and isolated farmhouses stay empty. */
-    private each(fn: (c: CarSpot) => void): void {
-        const visit = (c: CarSpot | null) => { if (c && !this.taken.has(c.id)) fn(c); };
+    /**
+     * Replacement cars live only in the town and the colonies; rural roads and lone farmhouses stay
+     * empty. Visits the ones within `range` of (wx, wz), working out at most `budget` colony cells
+     * the terrain hasn't placed yet.
+     */
+    private each(wx: number, wz: number, range: number, budget: number, fn: (c: CarSpot) => void): void {
+        const visit = (c: CarSpot) => { if (!this.taken.has(c.id)) fn(this.withOwned(c)); };
         for (const c of this.left) fn(c);
         for (const c of this.town ??= townCars(this.gen)) visit(c);
+        const size = ColonyConfig.cellSize, reach = range + ColonyConfig.core;
+        for (let cz = Math.floor((wz - reach) / size); cz <= Math.floor((wz + reach) / size); cz++) {
+            for (let cx = Math.floor((wx - reach) / size); cx <= Math.floor((wx + reach) / size); cx++) {
+                if (!this.gen.colonyKnown(cx, cz)) {
+                    if (budget <= 0) continue;
+                    budget--;
+                }
+                const site = this.gen.colonyInCell(cx, cz);
+                if (!site || Math.hypot(site.x - wx, site.z - wz) > reach) continue;
+                let cars = this.colonies.get(site.id);
+                if (!cars) { cars = colonyCars(this.gen, site); this.colonies.set(site.id, cars); }
+                for (const c of cars) visit(c);
+            }
+        }
+    }
+
+    /** A seeded spot, holding one of the player's own cars. */
+    private withOwned(c: CarSpot): CarSpot {
+        let r = this.resolved.get(c.id);
+        if (!r) {
+            r = { ...c, vehicle: ownedCarFor(c.id, this.owned, this.gen.seedHash) };
+            this.resolved.set(c.id, r);
+        }
+        return r;
     }
 }
 

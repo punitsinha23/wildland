@@ -3,7 +3,7 @@ import type { VehicleId } from '@/config/VehicleIds';
 /** Cars standing about in the world (single-player): when yours is dead, go and find one of these. */
 export const FoundCarConfig = {
     /** How often each car turns up: good ones are rare. */
-    shares: { volga: 3, drifter: 2.5, rangerover: 2, musclecar: 1.6, dcc: 1.2, police: 1.4, ural: 0.9, ferrari: 0.5 } as Record<VehicleId, number>,
+    shares: { volga: 3, rangerover: 2, musclecar: 1.6, dcc: 1.2, police: 1.4, ural: 0.9, ferrari: 0.5 } as Record<VehicleId, number>,
     /** The state they're found in (0..1, from … to): never as good as new. */
     health: [0.35, 0.85],
     fuel: [0.15, 0.6],
@@ -28,8 +28,8 @@ export const FoundCarConfig = {
     show: 240,
     hide: 280,
     max: 8,
-    /** The compass points to one no further than this (m). */
-    searchRange: 10000,
+    /** The compass points to one no further than this (m): colonies are a few hundred metres apart. */
+    searchRange: 4000,
     /** Smoke starts under the bonnet below this health; a dead car pours it out. */
     smokeBelow: 0.25,
 };

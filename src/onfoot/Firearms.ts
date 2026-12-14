@@ -14,17 +14,29 @@ export class Firearms {
     private cooldown = 0;
     private reloadLeft = 0;
     private away = false;
+    /** Extra spread from shots fired in a row (radians); settles back to none. */
+    private bloom = 0;
+    private sinceShot = 1;
 
     /** Both guns put away: empty hands. */
     get holstered(): boolean { return this.away; }
     get gun(): FootGun { return FootGuns[this.active]; }
     get reloading(): boolean { return this.reloadLeft > 0; }
 
+    /**
+     * Half-angle (radians) of the cone the next bullet goes in. `motion`: 0 standing, 1 walking,
+     * more running; in the air counts as running hard.
+     */
+    spread(motion: number): number {
+        const s = this.gun.recoil.spread;
+        return s.base + this.bloom + s.moving * Math.min(2, Math.max(0, motion));
+    }
+
     /** Full magazines; the M4 in hand if there's anything to put in it. */
     reset(reserve: number): void {
         this.mags = { m4: Math.min(FootGuns.m4.magazine, reserve), pistol: FootGuns.pistol.magazine };
         this.active = reserve > 0 ? 'm4' : 'pistol';
-        this.cooldown = this.reloadLeft = 0;
+        this.cooldown = this.reloadLeft = this.bloom = 0;
         this.away = false;
     }
 
@@ -53,6 +65,7 @@ export class Firearms {
         if (next === 'm4' && reserve <= 0) return false;
         this.active = next;
         this.reloadLeft = 0; // a reload broken off has to be started again
+        this.bloom = 0;
         this.cooldown = 0.45; // taking it out
         return true;
     }
@@ -70,6 +83,9 @@ export class Firearms {
         if (this.away) return null;
         const g = this.gun;
         this.cooldown -= dt;
+        // The spread only settles once you pause, not between the shots of a burst.
+        this.sinceShot += dt;
+        if (this.sinceShot > 1 / g.fireRate + 0.06) this.bloom *= Math.exp(-g.recoil.spread.settle * dt);
         if (this.reloadLeft > 0) {
             this.reloadLeft -= dt;
             if (this.reloadLeft > 0) return null;
@@ -83,6 +99,8 @@ export class Firearms {
         if (!trigger || this.cooldown > 0) return null;
         this.cooldown = 1 / g.fireRate;
         this.mags[g.id] = this.loaded(g.id, reserve) - 1;
+        this.bloom = Math.min(g.recoil.spread.max, this.bloom + g.recoil.spread.perShot);
+        this.sinceShot = 0;
         return 'fire';
     }
 }

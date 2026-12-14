@@ -1,16 +1,17 @@
 /**
- * Every handling constant for the placeholder SUV, in one place.
+ * Every handling constant, in one place: the stock values each vehicle (config/Vehicles.ts) tunes.
+ * They were hand-tuned on the old Drifter jeep, which has since been removed from the game.
  * The debug panel edits this object live.
  */
 export const VehicleConfig = {
-    name: 'Drifter',
+    name: 'Stock',
 
     /**
      * Visual model. The FBX is in centimetres and faces +X; it's rotated to face +Z,
      * scaled, then shifted by `offset` (chassis space, metres) so its wheels sit on the mounts.
      */
     model: {
-        url: 'models/jeep.fbx',
+        url: 'models/vehicles/volga.glb', // every vehicle sets its own
         scale: 0.0085,          // 85% of the original 5.7 m truck
         offset: { x: 0, y: -0.51, z: -0.115 },
         /** Parts that are wheels (RegExp source, case-insensitive): they spin, steer and follow the suspension. */

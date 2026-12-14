@@ -5,6 +5,9 @@ import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, WEAPON_IDS, type WeaponId } from '@/config/WeaponIds';
 import { saves, type SaveService } from '@/core/SaveService';
 import { TESTING, TESTING_COINS } from '@/config/Testing';
+
+/** What the Drifter cost before it was removed: refunded to anyone who bought it. */
+const REMOVED_DRIFTER_PRICE = 500;
 import type { RunStats } from '@/gameplay/RunStats';
 
 /**
@@ -148,10 +151,9 @@ export function sanitizeProgress(raw: unknown): Progress {
     }
     if (!playtestUnlockSave && isVehicleId(raw.equipped) && p.owned.includes(raw.equipped)) p.equipped = raw.equipped;
     else p.equipped = STARTER_VEHICLE;
-    // The Volga replaced the Drifter as the starter car. A save from before then (no Volga in
-    // `owned`) still sitting in the old default gets the new one; the Drifter stays owned. Once
-    // saved, `owned` lists the Volga, so choosing the Drifter again later sticks.
-    if (Array.isArray(raw.owned) && !raw.owned.includes(STARTER_VEHICLE) && raw.equipped === 'drifter') p.equipped = STARTER_VEHICLE;
+    // The Drifter was taken out of the game: whoever bought it gets its price back (once: the
+    // next save no longer lists it), and anyone driving it is put in the starter car above.
+    if (Array.isArray(raw.owned) && raw.owned.includes('drifter') && !playtestUnlockSave) p.bank += REMOVED_DRIFTER_PRICE;
 
     if (Array.isArray(raw.ownedWeapons) && !playtestUnlockSave) {
         for (const item of raw.ownedWeapons) if (isWeaponId(item) && !p.ownedWeapons.includes(item)) p.ownedWeapons.push(item);

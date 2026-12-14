@@ -53,6 +53,8 @@ export interface HudState {
     /** Where the gun is aimed, in screen pixels (null hides the reticle); `manual` shows a centre crosshair. */
     reticle: { x: number; y: number } | null;
     manualAim: boolean;
+    /** On foot: how far (px) the crosshair's lines stand from the centre, showing the guns' spread; null: a plain cross. */
+    spread?: number | null;
     /** Urgent "do this now" lines (low fuel / health), shown until the problem is gone. `key` is drawn as a key cap. */
     prompts: HudPrompt[];
     /** Pouring a fuel can: progress 0..1, or null when not refuelling. */
@@ -119,7 +121,8 @@ export class HUD {
     private ammoIndicators = h('div', { class: 'ammo-indicators' });
     private grenades = h('div', { class: 'weapon' });
     private reticle = h('div', { class: 'reticle' });
-    private crosshair = h('div', { class: 'crosshair' });
+    private crosshair = h('div', { class: 'crosshair' }, h('i'), h('i'), h('i'), h('i'));
+    private crossGap = -1;
     private prompts = h('div', { class: 'prompts' });
     private hurtLevel = 0;
     private hitArrow = h('div', { class: 'hit-arrow' });
@@ -250,6 +253,8 @@ export class HUD {
         this.reticle.hidden = !s.reticle;
         if (s.reticle) this.reticle.style.transform = `translate(${s.reticle.x}px, ${s.reticle.y}px)`;
         this.crosshair.hidden = !(s.manualAim && s.ammo !== null && s.ammo > 0);
+        const gap = s.spread == null ? 0 : Math.round(Math.min(60, 3 + s.spread));
+        if (gap !== this.crossGap) { this.crossGap = gap; this.crosshair.style.setProperty('--gap', `${gap}px`); }
 
         this.sinceText += dt;
         if (this.sinceText < 0.1) return;

@@ -13,7 +13,7 @@ import { Vehicle } from '@/vehicle/Vehicle';
 import { FollowCamera } from '@/camera/FollowCamera';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { activateVehicle, vehicleConfig, vehicleDef, type VehicleDef } from '@/config/Vehicles';
-import type { VehicleId } from '@/config/VehicleIds';
+import { VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { loadVehicleModel, type LoadedVehicleModel } from '@/vehicle/VehicleModel';
 import { WorldConfig } from '@/config/WorldConfig';
 import type { AudioManager } from '@/audio/AudioManager';
@@ -28,7 +28,7 @@ import { Dust } from '@/vehicle/Dust';
 import { PostProcessing } from '@/render/PostProcessing';
 import { Birds } from '@/environment/Birds';
 import type { VegetationAsset } from '@/world/VegetationAssets';
-import { CameraModeNames, CameraModes, lowerQuality, saveSettings, type PlayerSettings } from '@/config/Settings';
+import { CameraModeNames, CameraModes, lowerQuality, saveSettings, type CameraMode, type PlayerSettings } from '@/config/Settings';
 import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/PickupField';
@@ -58,7 +58,7 @@ import { weaponDef, type WeaponId } from '@/config/WeaponDefs';
 import { propMaterial, type Props } from '@/gameplay/Props';
 import { Houses, type Obstacle } from '@/world/Houses';
 import { loadBuildings } from '@/world/BuildingAssets';
-import { TownBuildings } from '@/world/TownBuildings';
+import { ColonyBuildings, TownBuildings } from '@/world/TownBuildings';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyFlip, applyHordeForces, applyShove, type Flip, type HordeContact } from '@/gameplay/zombies/HordePhysics';
@@ -152,17 +152,6 @@ export class Game {
     private splashTimer = 0;
     /** Frame-rate sampling for auto graphics (autoQuality). */
     private perf = { last: performance.now(), frames: 0, time: 0, grace: 5 };
-    /**
-     * First-person dashboard. The truck model has no interior, so from the driver's seat you'd
-     * look down through the floor at the wheels; this panel closes the gap under the windscreen.
-     * Shown only in the first-person camera.
-     */
-    private dashboard = (() => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.3, 0.5), new THREE.MeshStandardMaterial({ color: 0x1d1f1e, roughness: 0.85 }));
-        m.position.set(0, 0.44, -0.1);
-        m.visible = false;
-        return m;
-    })();
     /** On-screen buttons, on phones and tablets only. */
     private touch: TouchControls | null = null;
     private settings: PlayerSettings;
@@ -202,6 +191,11 @@ export class Game {
     private houses?: Houses;
     /** The town's buildings (along its streets, where you spawn); loaded in the background. */
     private town?: TownBuildings;
+    private colonies?: ColonyBuildings;
+    /** The cars the player owns (set by the app): the only models found standing about in the world. */
+    ownedVehicles: () => readonly VehicleId[] = () => [VEHICLE_IDS[0]];
+    /** True while an opaque screen (the main menu's painting) hides the world: it is then drawn only now and then. */
+    worldCovered: () => boolean = () => false;
     /** Houses and town buildings together, for the zombies to keep out of (refilled every frame). */
     private obstacles: Obstacle[] = [];
     private weapons: Weapons;
@@ -310,7 +304,7 @@ export class Game {
     constructor(o: GameOptions) {
         this.settings = o.settings;
         this.seed = o.seed;
-        this._vehicleId = o.vehicleId ?? 'drifter';
+        this._vehicleId = o.vehicleId ?? VEHICLE_IDS[0];
         this.dropRng = alea(`${o.seed}:drops`);
         this.input = o.input;
         if (isTouchDevice()) this.touch = new TouchControls(this.input);
@@ -356,7 +350,6 @@ export class Game {
         const spawn = new THREE.Vector3(start.x, this.world.heightAt(start.x, start.z) + 1.2, start.z);
         this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y), o.vehicleModel);
         this.vehicle.resetAt(spawn.x, spawn.y, spawn.z, this.world.generator.town.yaw); // facing down the avenue
-        this.vehicle.root.add(this.dashboard);
         this.scene.add(this.vehicle.root);
         this.scene.add(this.rain.mesh);
         // ?rain in the address: rain from the start (testing).
@@ -391,6 +384,7 @@ export class Game {
         loadBuildings()
             .then((pack) => {
                 this.town = new TownBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack);
+                this.colonies = new ColonyBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack);
             })
             .catch((err) => console.warn('Town: buildings failed to load:', err));
         this.scene.add(this.camera); // the hands and torch hang off it
@@ -416,7 +410,8 @@ export class Game {
         this.followCam = new FollowCamera(this.camera, (x, y, z) => this.world.groundAt(x, y, z), this.renderer.domElement);
         this.followCam.confine = (cam, target) => this.mountainTunnels.confineCamera(cam, target);
         if (this.settings.cameraViews) this.followCam.importViews(this.settings.cameraViews);
-        if (this._vehicleId !== 'drifter' && this.settings.cameraMode === 'cockpit') {
+        // The in-car (cockpit) view was the Drifter's only; no car has an inside now.
+        if (this.settings.cameraMode === 'cockpit') {
             this.settings.cameraMode = 'chase';
             saveSettings(this.settings);
         }
@@ -980,7 +975,7 @@ export class Game {
 
     private nowDriving(id: VehicleId): void {
         this._vehicleId = id;
-        if (id === 'drifter' || this.followCam.mode !== 'cockpit') return; // only the Drifter has an inside
+        if (this.followCam.mode !== 'cockpit') return; // no car has an inside
         this.followCam.setMode('chase');
         this.settings.cameraMode = 'chase';
         saveSettings(this.settings);
@@ -999,7 +994,6 @@ export class Game {
         const yaw = old.yaw;
 
         // These live in the old root but are reused: take them out before disposing it.
-        this.dashboard.removeFromParent();
         this.weapons.detachTruck();
         old.root.removeFromParent();
         this.physics.world.removeRigidBody(old.body);
@@ -1007,7 +1001,6 @@ export class Game {
 
         const spawn = new THREE.Vector3(p.x, this.world.groundAt(p.x, p.y + 1, p.z) + 1.2, p.z);
         this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y), model);
-        this.vehicle.root.add(this.dashboard);
         this.scene.add(this.vehicle.root);
         this.weapons.setTruck(this.vehicle.root);
         this.followCam.syncVehicleLayout();
@@ -2103,6 +2096,7 @@ export class Game {
             this.blood.shift(shift.dx, shift.dz);
             this.houses?.shift();
             this.town?.shift();
+            this.colonies?.shift();
             this.explosions.shift(shift.dx, shift.dz);
             this.weapons.shift(shift.dx, shift.dz);
             this.rivals.shift(shift.dx, shift.dz);
@@ -2146,7 +2140,6 @@ export class Game {
             watched = this.spectateTarget();
             if (this.watching !== before) this.hud.setSpectating(this.watchingLabel());
         }
-        this.dashboard.visible = this._state !== 'menu' && this.followCam.mode === 'cockpit' && VehicleConfig.layout.dashboard;
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else if (watched?.car) this.followCam.update(this.time.frameDt, watched.car.root.position, watched.car.root.quaternion, watched.state.speed);
         else if (this.walker) {
@@ -2158,11 +2151,14 @@ export class Game {
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
         this.treeField?.update(carWX, carWZ, this.world.chunks.density);
         this.houses?.update(carWX, carWZ);
+        this.colonies?.update(carWX, carWZ);
+        this.found.setOwned(this.ownedVehicles());
         this.found.update(carWX, carWZ);
         if (this.zombies) {
             this.obstacles.length = 0;
             for (const o of this.houses?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.town?.obstacles ?? []) this.obstacles.push(o);
+            for (const o of this.colonies?.obstacles ?? []) this.obstacles.push(o);
             if (this.walker) this.obstacles.push(this.parkedCar()); // they walk round it
             this.found.obstacles(this.obstacles);
             this.zombies.obstacles = this.obstacles;
@@ -2209,12 +2205,12 @@ export class Game {
         this.sky.setGloom(gloom);
         this.audio?.setRain(this.weather.rain);
         this.lakeSounds(playing ? dt : 0);
-        this.audio?.setAmbience(light * (1 - gloom), this.weather.rain, this.nearWater);
+        this.audio?.setAmbience(light * (1 - gloom), this.weather.rain, this.nearWater, this._state === 'menu');
         this.vehicle.physics.gripScale = this.weather.grip;
         this.rain.update(this.time.elapsedReal, this.camera.position, this.weather.rain * (1 - gloom), light);
         // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk
         // and in tunnels.
-        this.audio?.setMusicDaylight(light * (1 - gloom));
+        this.audio?.setMusicDaylight(light * (1 - gloom), this._state === 'menu');
         this.sky.apply(this.dayNight, this.time.elapsedReal);
         // While loading, draw some frames with headlights and some without: switching a light on
         // recompiles shaders, which would otherwise stutter at the first tunnel.
@@ -2292,6 +2288,7 @@ export class Game {
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
                 reticle: playing ? this.reticle : null,
                 manualAim: guns ? !guns.holstered : (this.settings.aimMode === 'manual' && !this.touch),
+                spread: guns && this.walker ? this.spreadPixels(guns.spread(this.footMotion(this.walker))) : null,
                 prompts: this.refuel ? [] : this.lowPrompts(),
                 refuel: this.refuel ? 1 - this.refuel.left / GameplayConfig.pickups.refuelSeconds : null,
                 fuelCans: this.stats.inventory.fuel,
@@ -2335,7 +2332,9 @@ export class Game {
         this.birds.update(dt, this.camera.position, this.dayNight.state.daylight);
         // Behind the loading screen nobody sees the frame: draw only now and then (compiles shaders,
         // uploads buffers) and give the rest of the time to building terrain.
-        if (this._state !== 'loading' || this.loadingFrames++ % 15 === 0) this.post.render();
+        // Same behind the main menu's painting: the GPU goes to the backdrop instead.
+        const hidden = this._state === 'loading' || this.worldCovered();
+        if (!hidden || this.loadingFrames++ % 15 === 0) this.post.render();
         // The readout is written before rendering, so it shows the frame before (counters reset each frame).
         this.lastDraw.calls = this.renderer.info.render.calls;
         this.lastDraw.triangles = this.renderer.info.render.triangles;
@@ -2376,7 +2375,7 @@ export class Game {
         if (this.input.consumePressed('useFuel')) this.useItem('fuel');
         if (this.input.consumePressed('useRepair')) this.useItem('repair');
         if (this.input.consumePressed('camera')) {
-            const modes = this._vehicleId === 'drifter' ? CameraModes : CameraModes.filter((mode) => mode !== 'cockpit');
+            const modes = CameraModes.filter((mode) => mode !== 'cockpit') as CameraMode[];
             const next = modes[(modes.indexOf(this.followCam.mode) + 1) % modes.length];
             this.followCam.setMode(next);
             this.settings.cameraMode = next;
@@ -2647,6 +2646,8 @@ export class Game {
         const gun = this.firearms.gun;
         if (!gun.unlimited) this.weapons.spendRifle();
         const eye = _from.copy(this.camera.position), dir = this.camera.getWorldDirection(new THREE.Vector3());
+        // Not every bullet goes dead centre: a cone that grows with a burst, walking, running or jumping.
+        spreadDir(dir, this.firearms.spread(this.footMotion(w)));
         const wall = this.physics.castRay(eye, dir, gun.range, w.body);
         let reach = wall?.distance ?? gun.range;
         let target = this.zombies?.rayTarget(eye, dir, reach) ?? null;
@@ -2675,7 +2676,17 @@ export class Game {
             if (rival) this.rivals.hurt(rival, gun.damage, true);
         }
         this.weapons.addTracer(this.hands.muzzle(_to), eye.addScaledVector(dir, reach));
-        w.kick(gun.kick);
+        w.kick(gun.recoil, Math.random(), Math.random());
+    }
+
+    /** A spread angle as pixels from the screen's centre. */
+    private spreadPixels(angle: number): number {
+        return Math.tan(angle) / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * (this.renderer.domElement.clientHeight / 2);
+    }
+
+    /** For the guns' spread: 0 standing, 1 walking, more running; in the air counts as 2. */
+    private footMotion(w: Walker): number {
+        return w.grounded ? w.speed / OnFootConfig.walkSpeed : 2;
     }
 
     /** Upright the car above the ground, keeping its heading (and position unless given). */
@@ -2703,6 +2714,18 @@ export class Game {
         this.lastWZ = this.world.origin.toWorldZ(this.vehicle.position.z);
     }
 }
+
+/** Turn a unit direction by a random angle within `cone` radians (evenly over the disc). */
+function spreadDir(dir: THREE.Vector3, cone: number): void {
+    if (cone <= 0) return;
+    const side = _spreadA.set(dir.z, 0, -dir.x);
+    if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+    side.normalize();
+    const up = _spreadB.crossVectors(side, dir).normalize();
+    const r = Math.tan(cone) * Math.sqrt(Math.random()), a = Math.random() * Math.PI * 2;
+    dir.addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
+}
+const _spreadA = new THREE.Vector3(), _spreadB = new THREE.Vector3();
 
 /** Compass bearing of a direction in degrees: 0 = north (−Z), 90 = east (+X, where the sun rises). */
 function compassBearing(dx: number, dz: number): number {

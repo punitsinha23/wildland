@@ -118,6 +118,12 @@ const PATHS = {
     // Walker: upright and stiff, both arms straight out, dragging a foot.
     // Crawler: flat on the ground, pulling itself forward, with a spark (it explodes).
     warning: `<path d="M12 3.2L22 20H2z" fill="currentColor"/><path d="M12 9.5v5" stroke="${SHADE}" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="${SHADE}"/>`,
+    plus: `<path d="M10 3.5h4v6.5h6.5v4H14v6.5h-4V14H3.5v-4H10z" fill="currentColor"/>`,
+    // Two people: one in front, one behind.
+    people: `<circle cx="15.5" cy="7.5" r="3.2" fill="currentColor" opacity="0.7"/><path d="M10.5 19.5c.3-4 2.3-6.5 5-6.5s4.7 2.5 5 6.5z" fill="currentColor" opacity="0.7"/>
+        <circle cx="8.5" cy="8.5" r="3.6" fill="currentColor"/><path d="M2.5 21c.3-4.6 2.7-7.3 6-7.3s5.7 2.7 6 7.3z" fill="currentColor"/>`,
+    // An open book.
+    book: `<path d="M2.5 5.5c3.4-.9 6.4-.5 9 1.3v13c-2.6-1.6-5.6-2-9-1.2zM21.5 5.5c-3.4-.9-6.4-.5-9 1.3v13c2.6-1.6 5.6-2 9-1.2z" fill="currentColor"/>`,
 };
 
 export type IconName = keyof typeof PATHS;

@@ -1,0 +1,188 @@
+/*
+ * Title screen ("mm"): key art, fog, a distressed logo and a column of menu bars.
+ * Grim and grounded: near-black smoke, bone white, dried-blood red, a little amber from the sunset.
+ * Scoped to .layer.main-menu.mm so the older menu rules in ui.css never win.
+ */
+.layer.main-menu.mm {
+    --mm-bone: var(--ui-text);
+    --mm-dim: var(--ui-dim);
+    --mm-red: var(--ui-accent);
+    --mm-red-hi: var(--ui-accent-hi);
+    --mm-ink: rgba(12, 11, 10, 0.78);
+    --mm-head: 'Oswald', 'Arial Narrow', var(--ui-font);
+    display: block; padding: 0; overflow: hidden;
+    background: #090807; color: var(--mm-bone); font-family: var(--mm-head);
+    transition: opacity 0.65s ease;
+}
+.layer.main-menu.mm.leaving { opacity: 0; pointer-events: none; }
+.layer.main-menu.mm[hidden] { display: none; }
+
+/* ---------- backdrop ---------- */
+.mm-art {
+    position: absolute; inset: -3%;
+    background: #120d0a url('/images/menu-bg.webp') center 40% / cover no-repeat;
+    animation: mm-drift 40s ease-in-out infinite alternate;
+    filter: saturate(0.85) contrast(1.05);
+}
+@media (max-width: 1000px) { .mm-art { background-image: url('/images/menu-bg-small.webp'); } }
+@keyframes mm-drift { from { transform: scale(1) translate(0, 0); } to { transform: scale(1.06) translate(-1.2%, -0.6%); } }
+/* The WebGL backdrop (MenuBackdrop) replaces the picture and the CSS fog once it's ready. */
+.mm-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 0.6s ease; }
+.mm.gl .mm-gl { opacity: 1; }
+.mm.gl .mm-fog { display: none; }
+.mm.gl .mm-art { animation: none; }
+/* Low fog rolling across the bottom third. */
+.mm-fog {
+    position: absolute; left: -50%; right: -50%; bottom: 0; height: 55%; pointer-events: none; opacity: 0.55;
+    background:
+        radial-gradient(ellipse 30% 40% at 20% 80%, rgba(170, 150, 130, 0.35), transparent 70%),
+        radial-gradient(ellipse 35% 45% at 55% 90%, rgba(150, 130, 115, 0.3), transparent 70%),
+        radial-gradient(ellipse 25% 35% at 85% 75%, rgba(160, 140, 120, 0.28), transparent 70%);
+    filter: blur(18px);
+    animation: mm-fog 60s linear infinite;
+}
+@keyframes mm-fog { from { transform: translateX(0); } to { transform: translateX(33%); } }
+/* Readability: dark on the left behind the menu, a vignette all round, darker at the very bottom. */
+.mm-shade {
+    position: absolute; inset: 0; pointer-events: none;
+    background:
+        linear-gradient(90deg, rgba(6, 5, 4, 0.88) 0%, rgba(6, 5, 4, 0.6) 24%, rgba(6, 5, 4, 0.1) 48%, transparent 62%),
+        linear-gradient(0deg, rgba(6, 5, 4, 0.75) 0%, transparent 22%),
+        radial-gradient(ellipse at 60% 45%, transparent 45%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+/* ---------- left column: logo, bars, next run ---------- */
+.mm-left {
+    position: absolute; left: max(28px, 4.5vw, env(safe-area-inset-left)); top: clamp(20px, 5vh, 56px); bottom: 64px;
+    width: min(470px, 40vw); display: flex; flex-direction: column; gap: clamp(10px, 2.2vh, 22px);
+    overflow: visible;
+}
+
+.mm-logo { margin: 0 0 -4px -1.5%; line-height: 0; }
+.mm-logo img { display: block; width: min(100%, 470px); max-height: 18vh; object-fit: contain; object-position: left center; height: auto;
+    filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.75)); user-select: none; }
+.mm-tagline {
+    margin: 2px 0 0; display: flex; align-items: center; gap: 0.7em; font: 500 clamp(13px, 1.35vw, 19px)/1 var(--mm-head);
+    letter-spacing: 0.26em; text-transform: uppercase; color: var(--mm-bone); white-space: nowrap;
+}
+.mm-tagline::before, .mm-tagline::after { content: ''; height: 1px; width: 2.2em; background: rgba(233, 227, 214, 0.5); }
+.mm-tagline i { font-style: normal; color: var(--mm-red-hi); }
+
+.mm-list { display: flex; flex-direction: column; gap: clamp(5px, 0.9vh, 9px); }
+.mm-item {
+    --cut: 14px;
+    display: flex; align-items: center; gap: 18px; width: 100%; min-height: clamp(44px, 6.4vh, 62px); padding: 6px 22px;
+    border: 0; border-left: 3px solid transparent; cursor: pointer; text-align: left; color: var(--mm-bone);
+    font: 500 clamp(17px, 1.7vw, 23px)/1 var(--mm-head); letter-spacing: 0.06em; text-transform: uppercase;
+    background: linear-gradient(90deg, rgba(14, 13, 12, 0.88), rgba(14, 13, 12, 0.62) 75%, rgba(14, 13, 12, 0.25));
+    clip-path: polygon(0 0, 100% 0, calc(100% - var(--cut)) 35%, 100% 62%, calc(100% - var(--cut) * 0.6) 100%, 0 100%);
+    transition: transform 0.14s ease, border-color 0.14s, background 0.14s, color 0.14s;
+}
+.mm-item .icon { width: 26px; height: 26px; flex: none; color: #cfc8ba; transition: color 0.14s; }
+.mm-item:hover, .mm-item:focus-visible { transform: translateX(6px); border-left-color: var(--mm-red-hi); outline: none;
+    background: linear-gradient(90deg, rgba(40, 14, 10, 0.92), rgba(24, 14, 12, 0.7) 75%, rgba(24, 14, 12, 0.3)); }
+.mm-item:hover .icon, .mm-item:focus-visible .icon { color: var(--mm-red-hi); }
+.mm-item:active { transform: translateX(6px) scale(0.99); }
+.mm-item[hidden] { display: none; }
+.mm-item.primary {
+    min-height: clamp(54px, 8vh, 76px); font-size: clamp(20px, 2.1vw, 29px); font-weight: 600; color: #fff;
+    background: linear-gradient(90deg, #a6110c, var(--ui-accent) 55%, #8c0f0a);
+    box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+}
+.mm-item.primary .icon { color: #fff; width: 30px; height: 30px; }
+.mm-item.primary:hover, .mm-item.primary:focus-visible { background: linear-gradient(90deg, #b8140e, var(--ui-accent-hi) 55%, #a0110c); border-left-color: #fff; }
+.mm-item.confirm { font-size: clamp(14px, 1.3vw, 17px); letter-spacing: 0.02em; text-transform: none; }
+.mm-text { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.mm-sub { font: 400 clamp(11px, 1vw, 14px)/1.1 var(--mm-head); letter-spacing: 0.08em; color: var(--mm-dim); text-transform: none; }
+.mm-item.primary .mm-sub { color: rgba(255, 255, 255, 0.85); }
+.mm-sub:empty { display: none; }
+
+/* Next run: difficulty and world seed, quieter than the bars. */
+.mm-options { display: flex; flex-direction: column; gap: 7px; padding: 12px 14px; background: rgba(10, 9, 8, 0.55);
+    border-left: 2px solid rgba(233, 227, 214, 0.18); }
+.mm-options-row { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 10px; }
+.mm-caption { font: 500 11px/1 var(--mm-head); letter-spacing: 0.22em; text-transform: uppercase; color: var(--mm-dim); }
+.mm-difficulty { display: grid; grid-template-columns: 1fr 1fr 1fr 1.35fr; gap: 4px; }
+.mm-chip { font: 500 12px/1 var(--mm-head); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mm-bone); cursor: pointer;
+    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); padding: 8px 2px; }
+.mm-chip:hover { background: rgba(255, 255, 255, 0.12); }
+.mm-chip[aria-pressed='true'] { background: var(--mm-red); border-color: var(--mm-red-hi); color: #fff; }
+.mm-chip.impossible[aria-pressed='true'] { background: #5c0d0a; border-color: var(--mm-red-hi); }
+.mm-hint { font: 400 12px/1.35 var(--ui-font); color: var(--mm-dim); }
+.mm-seed { display: flex; gap: 6px; }
+.mm-seed input[type='text'] { background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 0; padding: 7px 10px; font-size: 13px; color: var(--mm-bone); }
+.mm-seed input[type='text']:focus { outline: 1px solid var(--mm-red-hi); }
+.mm-dice { width: 34px; flex: none; display: grid; place-items: center; cursor: pointer; color: var(--mm-bone);
+    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); }
+.mm-dice:hover { color: var(--mm-red-hi); }
+.mm-dice .icon { width: 18px; height: 18px; }
+
+/* ---------- top right: coins, full screen ---------- */
+.mm-top { position: absolute; top: max(18px, env(safe-area-inset-top)); right: max(20px, env(safe-area-inset-right)); display: flex; gap: 10px; align-items: center; }
+.mm-bank { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--mm-ink); border: 1px solid rgba(233, 227, 214, 0.12);
+    font: 500 20px/1 var(--mm-head); letter-spacing: 0.04em; }
+.mm-bank .icon { width: 24px; height: 24px; color: var(--ui-gold); }
+.layer.main-menu.mm .mm-fullscreen { width: 40px; height: 40px; display: grid; place-items: center; cursor: pointer; padding: 0;
+    background: var(--mm-ink); border: 1px solid rgba(233, 227, 214, 0.12); color: var(--mm-bone); }
+.layer.main-menu.mm .mm-fullscreen .icon { width: 18px; height: 18px; }
+
+/* ---------- right: what's new ---------- */
+.mm-news {
+    position: absolute; right: max(20px, env(safe-area-inset-right)); top: clamp(80px, 17vh, 170px); width: min(330px, 26vw);
+    padding: 18px 20px 16px; background: linear-gradient(160deg, rgba(20, 16, 14, 0.9), rgba(12, 10, 9, 0.82));
+    border: 1px solid rgba(233, 227, 214, 0.14); border-left: 3px solid var(--mm-red); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+.mm-news h2 { margin: 0 0 10px; font: 400 clamp(22px, 2.2vw, 32px)/1 'Permanent Marker', var(--mm-head); color: var(--mm-red-hi); transform: rotate(-2deg); }
+.mm-news ul { margin: 0 0 14px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.mm-news li { font: 400 14px/1.3 var(--mm-head); letter-spacing: 0.02em; color: var(--mm-bone); padding-left: 14px; position: relative; }
+.mm-news li::before { content: ''; position: absolute; left: 0; top: 0.5em; width: 6px; height: 6px; background: var(--mm-red-hi); transform: rotate(45deg); }
+.mm-news-btn { font: 500 13px/1 var(--mm-head); letter-spacing: 0.14em; text-transform: uppercase; color: #fff; cursor: pointer;
+    background: var(--mm-red); border: 0; padding: 8px 12px; }
+.mm-news-btn:hover { background: var(--mm-red-hi); }
+
+/* ---------- bottom: status line, slogan, version ---------- */
+.mm-ticker {
+    position: absolute; left: max(28px, 4.5vw, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom));
+    display: flex; align-items: center; gap: 12px; padding: 9px 18px 9px 12px; max-width: min(520px, 60vw);
+    background: linear-gradient(90deg, rgba(10, 9, 8, 0.85), rgba(10, 9, 8, 0.4)); border-left: 2px solid var(--mm-red);
+    font: 400 15px/1.2 var(--mm-head); letter-spacing: 0.06em; color: #f0d2c4;
+}
+.mm-ticker .icon { width: 22px; height: 22px; color: var(--mm-red-hi); flex: none; animation: mm-pulse 1.6s ease-in-out infinite; }
+.mm-ticker.busy { color: var(--mm-bone); }
+.mm-ticker.busy .icon { animation-duration: 0.7s; }
+@keyframes mm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.mm-slogan {
+    position: absolute; right: max(26px, 3vw); bottom: max(34px, 6vh); text-align: right; transform: rotate(-7deg); pointer-events: none;
+    font: 400 clamp(18px, 1.9vw, 30px)/1.05 'Permanent Marker', var(--mm-head); color: var(--mm-bone);
+    text-shadow: 0 3px 12px rgba(0, 0, 0, 0.8); text-transform: uppercase;
+}
+.mm-slogan em { font-style: normal; color: var(--mm-red-hi); font-size: 1.25em; }
+.mm-foot { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); font: 400 10px/1 var(--ui-font); letter-spacing: 0.08em; color: rgba(233, 227, 214, 0.4); white-space: nowrap; }
+
+/* ---------- smaller screens ---------- */
+@media (max-width: 1100px) { .mm-news { display: none; } }
+@media (max-width: 900px) {
+    .mm-left { width: min(400px, 52vw); }
+    .mm-slogan { font-size: 18px; }
+}
+/* Landscape phones: logo and bars side by side would not fit; everything shrinks and the extras go. */
+@media (max-height: 560px) {
+    .mm-left { top: max(10px, env(safe-area-inset-top)); bottom: 46px; gap: 8px; width: min(380px, 52vw); }
+    .mm-logo img { max-height: 15vh; width: auto; }
+    .mm-tagline { font-size: 11px; letter-spacing: 0.22em; }
+    .mm-item { min-height: 36px; padding: 4px 16px; font-size: 15px; gap: 12px; }
+    .mm-item .icon { width: 20px; height: 20px; }
+    .mm-item.primary { min-height: 42px; font-size: 18px; }
+    .mm-item.primary .icon { width: 22px; height: 22px; }
+    /* Next-run options move to the empty right side of the picture. */
+    .mm-options { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: 52px; width: min(330px, 40vw); padding: 8px 10px; gap: 5px; }
+    .mm-options-row { grid-template-columns: 62px 1fr; }
+    .mm-options .mm-hint { display: none; }
+    .mm-slogan, .mm-foot { display: none; }
+    .mm-ticker { bottom: max(8px, env(safe-area-inset-bottom)); padding: 6px 12px 6px 8px; font-size: 12px; }
+    .mm-bank { font-size: 16px; padding: 6px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .mm-art, .mm-fog, .mm-ticker .icon { animation: none; }
+    .mm-item { transition: none; }
+}

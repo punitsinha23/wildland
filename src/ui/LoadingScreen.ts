@@ -8,7 +8,7 @@ export class LoadingScreen extends Layer {
     constructor() {
         super('loading');
         this.el.append(
-            h('h1', { class: 'title', style: 'font-size:44px' }, 'WILD', h('span', {}, 'LANDS')),
+            h('img', { class: 'logo-img', src: '/images/logo.webp', alt: 'Wildlands', width: 1200, height: 397 }),
             h('div', { class: 'bar' }, this.fill),
             this.status,
         );

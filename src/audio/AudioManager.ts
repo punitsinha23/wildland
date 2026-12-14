@@ -7,7 +7,7 @@
  * Skids, wind and landing thuds are made from filtered noise, so they need no extra files.
  *
  * Mixing: engine + road → engineBus, skid + wind + thuds → fxBus, both → gameGate → master;
- * day + night music (crossfaded) → musicGain → master. Pausing closes the gate (engine and effects go quiet) but the
+ * night music (and the menu theme) → musicGain → master; days have no music, only the wind and surroundings. Pausing closes the gate (engine and effects go quiet) but the
  * music keeps playing, so menus aren't silent.
  * Browsers only allow audio after a user gesture; the menu's Play click unlocks it,
  * then `begin()` cranks the engine.
@@ -41,14 +41,14 @@ export interface EngineSound {
 }
 
 const ENGINE_URL = 'audio/engine.mp3';
-/** Background music: cheerful by day, a thriller track by night (crossfaded with the light). */
-const MUSIC = { day: 'audio/music/day.mp3', night: 'audio/music/night.mp3', night2: 'audio/music/night2.mp3' };
+/** Background music: a thriller track by night (fading in with the dark); days are silent but for the wind. */
+const MUSIC = { night: 'audio/music/night.mp3', night2: 'audio/music/night2.mp3', menu: 'audio/leberch-epic-war-248014.mp3' };
+/** The title theme's loudness in the menus (before the music volume setting). */
+const MENU_MUSIC_LEVEL = 0.8;
 /** The night tracks take turns: when one ends the other carries on, so a long night isn't one loop. */
 type NightTrack = 'night' | 'night2';
-/** The day track is calm lo-fi: kept well under the nature sounds (night stays at full level). */
-const DAY_MUSIC_LEVEL = 0.5;
-/** Nature: birds by day, wind always (stronger at night and in rain). Long loops, streamed. */
-const AMBIENCE = { birds: 'audio/ambience/birds.mp3', wind: 'audio/ambience/wind.mp3', water: 'audio/ambience/water.mp3' };
+/** Nature: wind always (stronger at night and in rain), water by lakes. Long loops, streamed. */
+const AMBIENCE = { wind: 'audio/ambience/wind.mp3', water: 'audio/ambience/water.mp3' };
 /** The truck hitting water. */
 const SPLASH_URL = 'audio/fx/splash.mp3';
 const ZOMBIE_URL = 'audio/zombie-death.mp3';
@@ -148,13 +148,13 @@ export class AudioManager {
     private gameGate: GainNode;
     /** Music volume setting; both tracks go through it. */
     private musicGain: GainNode;
-    private tracks: Record<'day' | NightTrack, MusicTrack>;
+    private tracks: Record<'menu' | NightTrack, MusicTrack>;
     /** The night track playing now (or next, by day), and the current night music level. */
     private nightPick: NightTrack = Math.random() < 0.5 ? 'night' : 'night2';
     private nightLevel = 0;
     /** Nature sounds, at the Effects volume; they play behind the menus too (the world is visible there). */
     private ambienceGain: GainNode;
-    private ambience: Record<'birds' | 'wind' | 'water', MusicTrack>;
+    private ambience: Record<'wind' | 'water', MusicTrack>;
     private splashSample?: AudioBuffer;
     private skidGain: GainNode;
     private skidFilter: BiquadFilterNode;
@@ -250,10 +250,12 @@ export class AudioManager {
         };
         // Levels start unknown (-1) so the first setMusicDaylight() fades the right track in.
         this.tracks = {
-            day: track(MUSIC.day, -1, this.musicGain, 'auto'),
             night: track(MUSIC.night, -1, this.musicGain, 'metadata'),
             night2: track(MUSIC.night2, -1, this.musicGain, 'metadata'),
+            menu: track(MUSIC.menu, -1, this.musicGain, 'auto'),
         };
+        // The title theme plays from the first click until a run starts (the game calls setMusicDaylight then).
+        this.setTrack(this.tracks.menu, MENU_MUSIC_LEVEL);
         // Night tracks play to the end and hand over to the other one (no looping).
         for (const k of ['night', 'night2'] as const) {
             this.tracks[k].el.loop = false;
@@ -262,7 +264,6 @@ export class AudioManager {
         this.ambienceGain = this.ctx.createGain();
         this.ambienceGain.connect(this.master);
         this.ambience = {
-            birds: track(AMBIENCE.birds, 0, this.ambienceGain, 'auto', true),
             wind: track(AMBIENCE.wind, 0, this.ambienceGain, 'auto', true),
             water: track(AMBIENCE.water, 0, this.ambienceGain, 'metadata', true), // only fetched near a lake
         };
@@ -326,7 +327,7 @@ export class AudioManager {
             void this.ctx.resume();
             this.startMusic();
             // Keep listening until both the context and the music are really running.
-            if (this.ctx.state === 'running' && (!this.tracks.day.el.paused || !this.tracks.night.el.paused || !this.tracks.night2.el.paused)) {
+            if (this.ctx.state === 'running' && Object.values(this.tracks).some((tr) => !tr.el.paused)) {
                 removeEventListener('keydown', unlock, true);
                 removeEventListener('pointerdown', unlock, true);
             }
@@ -1092,15 +1093,15 @@ export class AudioManager {
     }
 
     /**
-     * Per frame with the daylight (0 = night, 1 = day): crossfade day ↔ night music.
-     * The day track fades out through dusk while the night track fades in (they overlap a
-     * little), and the other way round at dawn. A track silent for a while is paused.
+     * Per frame with the daylight (0 = night, 1 = day): the night music fades in through dusk and
+     * out at dawn; by day there is no music. A track silent for a while is paused.
+     * In the main menu (`menu`) the title theme plays instead, and crossfades out when a run starts.
      */
-    setMusicDaylight(daylight: number): void {
-        const day = smoothstep(daylight, 0.3, 0.65) * DAY_MUSIC_LEVEL;
-        const night = 1 - smoothstep(daylight, 0.15, 0.5);
+    setMusicDaylight(daylight: number, menu = false): void {
+        this.setTrack(this.tracks.menu, menu ? MENU_MUSIC_LEVEL : 0);
+        if (!menu && this.tracks.menu.level === 0 && this.tracks.menu.el.paused) this.tracks.menu.el.currentTime = 0; // from the top next time
+        const night = menu ? 0 : 1 - smoothstep(daylight, 0.15, 0.5);
         this.nightLevel = night;
-        this.setTrack(this.tracks.day, day);
         this.setTrack(this.tracks[this.nightPick], night);
         this.setTrack(this.tracks[this.nightPick === 'night' ? 'night2' : 'night'], 0);
     }
@@ -1142,15 +1143,12 @@ export class AudioManager {
 
     /**
      * Per frame: blend the nature sounds with the time of day and the weather, so they feel like
-     * one place. Birds sing by day (from dawn, quieting through dusk) and shelter when it rains;
-     * the wind is always there, softly, and picks up at night and in a storm.
+     * one place. No birds: the wind is always there, softly, and picks up at night and in a storm.
      */
-    setAmbience(daylight: number, rain: number, water = 0): void {
-        // Birds are gone before the game's night begins (dusk at daylight 0.45) and only come back
-        // once it's properly day again (after dawn at 0.55): never a bird at night.
-        const birds = 0.55 * smoothstep(daylight, 0.6, 0.85) * (1 - 0.85 * rain);
+    setAmbience(daylight: number, rain: number, water = 0, menu = false): void {
+        // The main menu has only its theme: no nature sounds there.
+        if (menu) { for (const tr of Object.values(this.ambience)) this.setTrack(tr, 0); return; }
         const wind = 0.22 + 0.12 * (1 - daylight) + 0.4 * rain;
-        this.setTrack(this.ambience.birds, birds);
         this.setTrack(this.ambience.wind, wind);
         // Lapping water by a lake: `water` is 0 (none near) … 1 (on the shore of a big one).
         this.setTrack(this.ambience.water, 0.7 * water);

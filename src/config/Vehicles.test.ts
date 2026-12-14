@@ -4,8 +4,8 @@ import { activateVehicle, vehicleConfig, vehicleDef } from '@/config/Vehicles';
 import { applyUpgrades } from '@/gameplay/Progression';
 
 afterEach(() => {
-    // These tests use the live configs; put the Drifter back with no upgrades.
-    activateVehicle(vehicleConfig(vehicleDef('drifter')));
+    // These tests use the live configs; put the starter back with no upgrades.
+    activateVehicle(vehicleConfig(vehicleDef('volga')));
     applyUpgrades({});
 });
 
@@ -19,10 +19,11 @@ describe('vehicle definitions', () => {
     });
 
     it('re-applies bought upgrades on top of the new vehicle’s stock values', () => {
-        const drifter = vehicleConfig(vehicleDef('drifter'));
+        const volga = vehicleConfig(vehicleDef('volga'));
+        activateVehicle(volga);
         applyUpgrades({ engine: 1, tank: 1 });
-        expect(VehicleConfig.engine.peakTorque).toBeCloseTo(drifter.engine.peakTorque * 1.09, 5);
-        expect(VehicleConfig.fuel.capacity).toBeCloseTo(drifter.fuel.capacity * 1.15, 5);
+        expect(VehicleConfig.engine.peakTorque).toBeCloseTo(volga.engine.peakTorque * 1.09, 5);
+        expect(VehicleConfig.fuel.capacity).toBeCloseTo(volga.fuel.capacity * 1.15, 5);
 
         // Switching vehicle re-snapshots the stock values, then applies the same levels again.
         const ferrari = vehicleConfig(vehicleDef('ferrari'));

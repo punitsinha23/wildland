@@ -1,6 +1,8 @@
 # Wildlands — Implementation Plan
 
 Browser-based third-person open-world off-road **survival** driving game: drive a procedurally generated wilderness, scavenge fuel to keep going, and run down zombies to earn coins for upgrades. Single-player first; co-op multiplayer is the final milestone.
+
+> **Current direction (M11, Dec 2026):** the game is moving from a low-poly driving game to a darker, scarier **survival** game. You can leave the car on foot in first person, you have your own health, and a wrecked car means finding another one. See *Milestone 11*. Everything must still run on phones.
 Stack: TypeScript · Three.js · Rapier (`@dimforge/rapier3d-compat`) · Vite · static deploy on Vercel.
 
 ---
@@ -242,7 +244,7 @@ Uses the rigged zombie pack (idle, walk, run, attack, two falls), baked for GPU 
 - [x] Day vs night: by day a few stragglers (4) that notice you only close up (14 m), jog after you and give up after ~7 s; at night the horde (30 within 120 m of the truck, +2 per minute survived, max 45) notices you from 85 m, sprints, never gives up, and one sighting pulls in every zombie within 45 m. Night zombies spawn twice as fast
 - [x] At most 12 zombies hang on at once (the rest crowd and block): all 12 on one side roll a truck that sits still; split round it they can't
 - [x] Horde physics (`HordePhysics.ts`): zombies hanging on drag the truck (≈20 stall it), shove it and rock their side up in rhythm (≈20 on one side roll it over); zombies in the way resist being pushed. They grab on below ~22 km/h and are shaken off above ~32 km/h. Tested in `Horde.test.ts`
-- [x] Music follows the light: `public/audio/music/day.mp3` by day, crossfading at dusk/dawn to `music/night.mp3` (thriller) by night
+- [x] Music follows the light: no music by day (just wind and surroundings; the day track and birds were removed in M11), `music/night.mp3` (thriller) fading in at dusk
 - [x] Heavier truck: 2600 kg (was 2000) with suspension, anti-roll, brakes, boost and air control scaled to match; torque 600 N·m (slightly less power per kg, so it feels heavier)
 - [x] Zombie voices, positional (max 4 groans at once): recorded groans (`zombie-groan.mp3`, 3 takes picked at random) while wandering, the same faster and grittier while chasing, recorded death grunt (`zombie-death.mp3`) when hit; synthesised fallback if a file fails
 - [x] Squish sound when a zombie goes under the truck (wet squelch + bone cracks, synthesised)
@@ -336,6 +338,78 @@ Co-op first (shared world, shared zombies), PvP later if wanted.
 
 **Done when:** 2–4 friends can drive the same world, fight the same horde and share fuel.
 
+
+### Milestone 11 — Survival Horror Update: graphics, on foot, scary world (single-player first)
+
+**Where the game was:** a low-poly driving game. You drive during the day, collect fuel, first aid and ammo, and run over zombies. The car's health was your health. It also has multiplayer.
+
+**Where it's going:** better graphics, a scarier world, and a survival game you also play on foot. It must stay light enough to play on a phone.
+
+**New rules (single-player)**
+- You and the car have **separate health bars**. Your health is shown on the HUD, and first aid heals **you**, not the car.
+- **A damaged car can't be repaired.** When it breaks down, get out and find another car in the world.
+- Out of the car you're in **first person**, with a pistol and a rifle, stamina and sprinting.
+- **Multiplayer keeps the old rules for now:** you can't leave the car. On foot in multiplayer is a later step (see below).
+
+**Done so far (branch `world-settlements`)**
+- [x] New textured trees replacing the low-poly ones
+- [x] Plains and a flat town area with suburban houses, streets to every house, and highways
+- [x] Darker, stormy weather
+- [x] New default car (Old Volga)
+- [x] On foot: get out of the car, first-person hands, pistol and M4, stamina, walking and running sounds (single-player only)
+- [x] Separate player health; first aid heals the player
+- [x] Cars to find in the world (`gameplay/FoundCars.ts`)
+- [x] Gun recoil: the view climbs and drifts with each shot and partly comes back down when you stop, the gun kicks back in your hands, bullets spread more during a burst or while moving, and the crosshair opens up to show it (`OnFootConfig` → `recoil`)
+- [x] Many small colonies instead of one big town (`world/ColonyPlacement.ts`): 8–10 houses on a short street off a road, ending in a turning circle, roughly one every 1–1.5 km. The start town is smaller (shops plus one back street each side)
+- [x] Cars are found **only in the town and colonies**, and **only models you own** (just the Volga until you unlock more)
+
+**Still to do: rules**
+- [ ] Check that nothing repairs the car any more (garage, pickups, tips text) and that the HUD clearly shows both bars
+- [ ] Make sure there's always a car to find within reach, so a breakdown far from town isn't a dead end
+- [ ] Update the "How to survive" guide and tips for the new rules
+
+**Still to do: phone performance first.** The new assets made forests about 2x slower to draw on the phone setting (measured Dec 11: forest triangles 648k → 974k on average, up to 1.26M). Fix this before adding more:
+- [ ] Far trees: very simple stand-ins or flat images (impostors) instead of the 452-triangle model; lighter nearby trees on Low
+- [ ] Half-size building, car and tree textures on Low (≈68 MB GPU memory → about a quarter of that)
+- [ ] A lighter Volga on Low (24k triangles now)
+- [ ] Measure again after the on-foot update (hands, guns, sounds) and drive a forest on a real phone
+
+**Still to do: make it scary (cheap effects only)**
+
+Scary comes mostly from **darkness, fog, sound and what you can't see**. These all cost little:
+- [ ] Darker nights and a colder, desaturated colour grade (light and fog colours, not a post-processing pass)
+- [ ] Thicker fog at night and in storms; the view distance shrinks, which also saves performance
+- [ ] Flashlight on foot (one spotlight, no shadow on Low) and car headlights as the main light at night
+- [ ] Sound does the heavy lifting: distant zombie groans, wind, creaks, a sting when a zombie spots you
+- [ ] Abandoned towns: wrecked cars, broken or flickering street lights (a few, emissive material, no real lights), boarded windows
+- [ ] Cheap decals: blood and dirt as textured quads
+- [ ] Optional on High only: lightning flashes in storms, vignette
+
+**Performance rules for this milestone**
+- Every new effect has a Low setting that is free or off; phones start on Low.
+- Stay inside the budget in section 4. On Low, aim for about 600k triangles and under 150 draw calls.
+- No new real-time lights beyond the flashlight and headlights; fake the rest with emissive materials.
+- Measure old against new on the phone setting after each step, as on Dec 11.
+
+**First-person ideas (pick from these next)**
+- [ ] New zombie models (waiting for the files; they need a skeleton and walk/attack animations)
+- [ ] Aim down sights (right mouse): zoom in a little, tighter spread, slower walk
+- [ ] Melee: a knife or a shove for when you're out of ammo or surrounded (`knife.glb` is already in the project root)
+- [ ] Hit feedback: a hit marker on the crosshair, blood puffs, headshots doing more damage, zombies flinching
+- [ ] Hurt feedback: red screen edges, a blurred, heavy heartbeat at low health, the camera knocked when hit
+- [ ] Flashlight on foot (doubles as the scary-atmosphere light)
+- [ ] Looting houses in colonies: search a door or a box for ammo, first aid and fuel (a reason to stop in colonies)
+- [ ] Inventory limits: carry only so much, so choosing matters
+- [ ] Crouch and quiet walking: zombies hear running and gunshots from further away
+- [ ] Barricading or a safe room in a colony house for the night
+- [ ] Sound: footsteps that change with the ground, distant gunshot echoes, zombies heard before they're seen
+
+**Later: on foot in multiplayer**
+- [ ] Send player position, look direction and shooting in the multiplayer protocol (bump `PROTOCOL_VERSION`)
+- [ ] Separate player and car health in co-op and PvP; decide how found cars are shared
+
+**Done when:** a single-player run feels tense at night, you can lose your car and survive on foot to find another, and a mid-range phone stays at 30 FPS in a forest.
+
 ---
 
 ## 4. Performance Budget (target: Ryzen 3 5300U, 720p, Medium)
@@ -397,6 +471,7 @@ About 3 months to a released single-player game, then multiplayer.
 ---
 
 ## 7. Immediate Next Steps
+0. **Now: M11 — Survival Horror Update.** Order: phone performance fixes (lighter far trees, smaller textures on Low) → rule checks (no car repair, both health bars) → scary environment. On foot in multiplayer comes after.
 1. M0–M9 are done; single-player is feature-complete. Remaining: M8 vehicle select (waits for a second vehicle model) and the M9 real-laptop profile; gamepad support is deliberately skipped.
 2. **M9.5 — lakes & water** (plan above) is the next content block.
 3. Then **M10 — multiplayer**, only once lakes are in and stable.
