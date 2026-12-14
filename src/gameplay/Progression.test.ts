@@ -71,7 +71,7 @@ function makeSnapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
         car: { x: 120, z: -80, yaw: 1.2 },
         collected: ['0,0:fuel'],
         killsAtDusk: -1,
-        vehicleId: 'drifter',
+        vehicleId: 'volga',
         ...overrides,
     };
 }
@@ -132,8 +132,8 @@ describe('progression (M8)', () => {
 
         saveProgress(Object.assign(newProgress(), {
             bank: 5000,
-            owned: ['drifter'],
-            equipped: 'drifter',
+            owned: ['rangerover'],
+            equipped: 'rangerover',
         }), store);
         const buy = purchaseVehicle('ferrari', 2500, store);
         expect(buy.ok).toBe(true);
@@ -141,10 +141,10 @@ describe('progression (M8)', () => {
         expect(loadProgress(store).equipped).toBe('ferrari');
         expect(loadProgress(store).bank).toBe(2500);
 
-        const equip = equipVehicleAndSave('drifter', store);
+        const equip = equipVehicleAndSave('rangerover', store);
         expect(equip.ok).toBe(true);
         expect(equip.equipped).toBe(true);
-        expect(loadProgress(store).equipped).toBe('drifter');
+        expect(loadProgress(store).equipped).toBe('rangerover');
 
         // An old progress file has no vehicle fields: the starter car is owned and equipped.
         const old = sanitizeProgress({ bank: 40, upgrades: { tank: 1 } });
@@ -156,15 +156,19 @@ describe('progression (M8)', () => {
         expect(tampered.equipped).toBe('volga');
     });
 
-    it('moves saves from before the Volga out of the old default Drifter, once', () => {
-        // Made when the Drifter was the starter: it is kept, but the new starter is equipped.
-        const before = sanitizeProgress({ owned: ['drifter', 'ferrari'], equipped: 'drifter' });
-        expect(before.owned).toEqual(['volga', 'drifter', 'ferrari']);
-        expect(before.equipped).toBe('volga');
-        // A save from before that chose another car keeps it.
+    it('refunds the removed Drifter once and moves its drivers to the starter', () => {
+        const store = new MemorySaveService();
+        store.save(PROGRESS_KEY, { bank: 100, owned: ['volga', 'drifter', 'ferrari'], equipped: 'drifter' });
+        const p = loadProgress(store);
+        expect(p.owned).toEqual(['volga', 'ferrari']);
+        expect(p.equipped).toBe('volga');
+        expect(p.bank).toBe(600);
+        // Saved: the Drifter is gone from the file, so loading again pays nothing more.
+        saveProgress(p, store);
+        expect(loadProgress(store).bank).toBe(600);
+        // Another car chosen stays chosen; never having bought it pays nothing.
         expect(sanitizeProgress({ owned: ['drifter', 'ferrari'], equipped: 'ferrari' }).equipped).toBe('ferrari');
-        // Once the Volga is in the save, picking the Drifter again sticks.
-        expect(sanitizeProgress({ owned: ['volga', 'drifter'], equipped: 'drifter' }).equipped).toBe('drifter');
+        expect(sanitizeProgress({ bank: 10, owned: ['volga'] }).bank).toBe(10);
     });
 
     it('applies levels from the original values, without compounding', () => {
@@ -284,7 +288,7 @@ describe('coin system validation & anti-exploit guarantees', () => {
         expect(legacy!.weapons).toEqual({ hasGun: true, ammo: 50, grenades: 0 });
         expect(legacy!.timeOfDay).toBe(2);
         expect(legacy!.collected).toEqual(['a']);
-        expect(legacy!.vehicleId).toBe('drifter'); // old saves had no vehicle
+        expect(legacy!.vehicleId).toBe('volga'); // old saves had no vehicle: the starter
 
         // A saved run keeps the vehicle it was saved in.
         const saved = writeSavedRun('seed', { ...makeSnapshot(), vehicleId: 'rangerover' }, 'r1', 0, new MemorySaveService());

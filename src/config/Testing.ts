@@ -9,7 +9,7 @@
  *   (coins, purchases, bests, the run in progress) is never touched, and switching
  *   back to `false` gives the player's real progress back exactly as it was.
  */
-const TESTING_SWITCH = false;
+const TESTING_SWITCH = true;
 
 /** The switch, except under Vitest: the unit tests always check the real (production) rules. */
 export const TESTING = TESTING_SWITCH && import.meta.env.MODE !== 'test';

@@ -1,5 +1,5 @@
 import { saves, type SaveService } from '@/core/SaveService';
-import { isVehicleId, type VehicleId } from '@/config/VehicleIds';
+import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, type WeaponId } from '@/config/WeaponIds';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
@@ -126,7 +126,7 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         ? Math.floor(raw.killsAtDusk)
         : -1;
 
-    const vehicleId: VehicleId = isVehicleId(raw.vehicleId) ? raw.vehicleId : 'drifter';
+    const vehicleId: VehicleId = isVehicleId(raw.vehicleId) ? raw.vehicleId : VEHICLE_IDS[0]; // the starter (also for a removed car, e.g. the Drifter)
     const weaponId: WeaponId = isWeaponId(raw.weaponId) ? raw.weaponId : 'rifle';
     const activeWeaponId: WeaponId = isWeaponId(raw.activeWeaponId) ? raw.activeWeaponId : weaponId;
 
@@ -194,7 +194,7 @@ export function writeSavedRun(
             ...(snap.weapons.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(snap.weapons.equippedAmmo) } : {}),
         },
         collected: [...snap.collected],
-        vehicleId: isVehicleId(snap.vehicleId) ? snap.vehicleId : 'drifter',
+        vehicleId: isVehicleId(snap.vehicleId) ? snap.vehicleId : VEHICLE_IDS[0],
         weaponId: isWeaponId(snap.weaponId) ? snap.weaponId : 'rifle',
         activeWeaponId: isWeaponId(snap.activeWeaponId) ? snap.activeWeaponId : (isWeaponId(snap.weaponId) ? snap.weaponId : 'rifle'),
         version: 1,

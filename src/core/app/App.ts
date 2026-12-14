@@ -210,6 +210,8 @@ export class App {
             const seed = this.session?.match?.seed ?? this.settings.seed;
             this.game = new Game({ seed, settings: this.settings, input: this.input, audio: this.audio, ...assets });
             this.game.hud.onPause = () => this.pause();
+            this.game.ownedVehicles = () => this.progress.owned; // only your own cars turn up in the world
+            this.game.worldCovered = () => this.mainMenu.coversScreen;
         } catch (err) {
             console.error(err);
             const msg = `Couldn't start the game: ${err instanceof Error ? err.message : String(err)}. Try reloading the page.`;

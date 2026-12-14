@@ -238,7 +238,7 @@ describe('M2 handling checklist', () => {
 
 /**
  * Every vehicle must still pass the basic handling checks. These run on the tuned config
- * (without a loaded model, so the Drifter's wheel positions stand in for auto-fit numbers):
+ * (without a loaded model, so the stock config's wheel positions stand in for auto-fit numbers):
  * enough to catch a mass/torque/suspension tune that cannot climb or stay upright.
  */
 describe('every vehicle drives', () => {

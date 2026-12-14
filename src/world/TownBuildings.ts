@@ -4,52 +4,51 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { TownConfig, type TerrainGenerator } from '@/world/TerrainGenerator';
 import { townPlots, type Plot } from '@/world/TownLayout';
+import { ColonyConfig, colonyPlots, hash01 as colonyHash, type ColonySite } from '@/world/ColonyPlacement';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { BuildingPack } from '@/world/BuildingAssets';
 import type { Obstacle } from '@/world/Houses';
 
+/** A settlement's own frame (WORLD): centre, and `u` along (ax, az), `v` across, (az, −ax). */
+interface Frame { x: number; z: number; yaw: number; ax: number; az: number }
+
+const fromFrame = (f: Frame, u: number, v: number) => ({ x: f.x + u * f.ax + v * f.az, z: f.z + u * f.az - v * f.ax });
+
 /**
- * The town's buildings: every plot of the town layout (TownLayout.ts) gets a model from the
- * building pack, facing its street, standing on the flat pad (TerrainGenerator.town). Seeded, so
- * every player sees the same town.
+ * The buildings on a set of plots (a town or a colony): every plot gets its model from the
+ * building pack, facing its street, standing on the flat pad.
  *
- * Drawn as one merged mesh per material (a handful of draw calls for ~70 buildings) and one fixed
- * physics body holding every collider box, both placed at the town centre. Positions are WORLD;
+ * Drawn as one merged mesh per material (a handful of draw calls) and one fixed physics body
+ * holding every collider box, both placed at the settlement's centre. Positions are WORLD;
  * shift() follows the floating origin.
  */
-export class TownBuildings {
-    readonly plots: Plot[];
+class PlotBuildings {
     /** Building footprints (RENDER space) for zombie steering, refreshed by shift(). */
     readonly obstacles: Obstacle[] = [];
     private group = new THREE.Group();
     private body: RAPIER.RigidBody;
-    private origin: FloatingOrigin;
+    private geometries: THREE.BufferGeometry[] = [];
     private physics: PhysicsWorld;
     private gen: TerrainGenerator;
-    private geometries: THREE.BufferGeometry[] = [];
-    private sizes = new Map<string, THREE.Vector3>();
+    private origin: FloatingOrigin;
+    private frame: Frame;
 
-    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack) {
-        this.origin = origin;
+    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack, plots: Plot[], frame: Frame, name: string) {
         this.physics = physics;
         this.gen = gen;
-        const town = gen.town;
-        const models = [...pack.models.values()].map((m) => ({ name: m.name, sizeX: m.size.x, sizeZ: m.size.z }));
-        for (const m of pack.models.values()) this.sizes.set(m.name, m.size);
-        this.plots = townPlots(TownConfig.core, models, (frontage, slot) => hash01(frontage, slot, gen.seedHash));
-
-        // Everything is laid out relative to the town centre, turned with the town (yaw).
+        this.origin = origin;
+        this.frame = frame;
         const byMaterial = new Map<number, THREE.BufferGeometry[]>();
         const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
         const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-        for (const plot of this.plots) {
+        for (const plot of plots) {
             const model = pack.models.get(plot.model)!;
-            const { x, z } = gen.fromTown(plot.u, plot.v);
-            const yaw = town.yaw + plot.yaw;
+            const { x, z } = fromFrame(frame, plot.u, plot.v);
+            const yaw = frame.yaw + plot.yaw;
             // The pad is level, but stand on its lowest point under the footprint all the same.
             const y = this.lowestGround(x, z, plot) - 0.05;
             q.setFromAxisAngle(up, yaw);
-            m.compose(new THREE.Vector3(x - town.x, y, z - town.z), q, new THREE.Vector3(1, 1, 1));
+            m.compose(new THREE.Vector3(x - frame.x, y, z - frame.z), q, new THREE.Vector3(1, 1, 1));
             for (const part of model.parts) {
                 const g = part.geometry.clone().applyMatrix4(m);
                 const list = byMaterial.get(part.texture) ?? [];
@@ -72,17 +71,23 @@ export class TownBuildings {
             mesh.castShadow = mesh.receiveShadow = true;
             this.group.add(mesh);
         }
-        this.group.name = 'town';
+        this.group.name = name;
         scene.add(this.group);
+        this.footprints = plots.map((p) => {
+            const w = fromFrame(frame, p.u, p.v), size = pack.models.get(p.model)!.size;
+            return { x: w.x, z: w.z, yaw: frame.yaw + p.yaw, hx: size.x / 2, hz: size.z / 2 };
+        });
         this.shift();
-        console.info(`[town] ${this.plots.length} buildings`);
     }
+
+    /** Footprints in WORLD space (centre, yaw, half-sizes in the model's own frame). */
+    private footprints: { x: number; z: number; yaw: number; hx: number; hz: number }[];
 
     /** Lowest ground under a plot's corners and centre (WORLD). */
     private lowestGround(x: number, z: number, plot: Plot): number {
         let min = this.gen.height(x, z);
         for (const [du, dv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-            const p = this.gen.fromTown(plot.u + (du * plot.du) / 2, plot.v + (dv * plot.dv) / 2);
+            const p = fromFrame(this.frame, plot.u + (du * plot.du) / 2, plot.v + (dv * plot.dv) / 2);
             min = Math.min(min, this.gen.height(p.x, p.z));
         }
         return min;
@@ -90,23 +95,110 @@ export class TownBuildings {
 
     /** Floating-origin shift (and first placement): render positions from the WORLD ones. */
     shift(): void {
-        const t = this.gen.town;
-        const x = this.origin.toRenderX(t.x), z = this.origin.toRenderZ(t.z);
+        const x = this.origin.toRenderX(this.frame.x), z = this.origin.toRenderZ(this.frame.z);
         this.group.position.set(x, 0, z);
         this.body.setTranslation({ x, y: 0, z }, false);
         this.obstacles.length = 0;
-        for (const p of this.plots) {
-            // In the model's own frame (x, z), turned by its yaw.
-            const w = this.gen.fromTown(p.u, p.v), yaw = t.yaw + p.yaw, size = this.sizes.get(p.model)!;
-            this.obstacles.push({ x: this.origin.toRenderX(w.x), z: this.origin.toRenderZ(w.z), cos: Math.cos(yaw), sin: Math.sin(yaw), hx: size.x / 2, hz: size.z / 2 });
+        for (const f of this.footprints) {
+            this.obstacles.push({ x: this.origin.toRenderX(f.x), z: this.origin.toRenderZ(f.z), cos: Math.cos(f.yaw), sin: Math.sin(f.yaw), hx: f.hx, hz: f.hz });
         }
     }
 
-    /** New world: take everything out (the materials stay with the pack). */
+    /** Take everything out (the materials stay with the pack). */
     dispose(): void {
         this.group.removeFromParent();
         this.geometries.forEach((g) => g.dispose());
         this.physics.world.removeRigidBody(this.body);
+    }
+}
+
+/**
+ * The start town's buildings: every plot of the town layout (TownLayout.ts), on the town pad
+ * (TerrainGenerator.town). Seeded, so every player sees the same town.
+ */
+export class TownBuildings {
+    readonly plots: Plot[];
+    private inner: PlotBuildings;
+
+    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack) {
+        const models = [...pack.models.values()].map((m) => ({ name: m.name, sizeX: m.size.x, sizeZ: m.size.z }));
+        this.plots = townPlots(TownConfig.core, models, (frontage, slot) => hash01(frontage, slot, gen.seedHash));
+        this.inner = new PlotBuildings(scene, physics, gen, origin, pack, this.plots, gen.town, 'town');
+        console.info(`[town] ${this.plots.length} buildings`);
+    }
+
+    /** Building footprints (RENDER space) for zombie steering. */
+    get obstacles(): Obstacle[] { return this.inner.obstacles; }
+    shift(): void { this.inner.shift(); }
+    dispose(): void { this.inner.dispose(); }
+}
+
+/**
+ * The colonies' houses (ColonyPlacement.ts), built as you come near and taken down behind you.
+ * At most one colony is built per update (it takes a few milliseconds).
+ */
+export class ColonyBuildings {
+    /** Footprints (RENDER space) of every colony that stands right now. */
+    readonly obstacles: Obstacle[] = [];
+    private built = new Map<string, PlotBuildings>();
+    private models: { name: string; sizeX: number; sizeZ: number }[];
+    private scene: THREE.Scene;
+    private physics: PhysicsWorld;
+    private gen: TerrainGenerator;
+    private origin: FloatingOrigin;
+    private pack: BuildingPack;
+
+    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack) {
+        this.scene = scene;
+        this.physics = physics;
+        this.gen = gen;
+        this.origin = origin;
+        this.pack = pack;
+        this.models = [...pack.models.values()].map((m) => ({ name: m.name, sizeX: m.size.x, sizeZ: m.size.z }));
+    }
+
+    /** The houses of one colony (seeded by its cell, so neighbouring colonies differ). */
+    static plots(site: ColonySite, models: { name: string; sizeX: number; sizeZ: number }[], seed: number): Plot[] {
+        const [cx, cz] = site.id.split(':').slice(1).map(Number);
+        return colonyPlots(models, (side, slot) => colonyHash(cx * 7 + side, cz * 13 + slot, 7000, seed));
+    }
+
+    /** Per frame with the player's WORLD position. */
+    update(wx: number, wz: number): void {
+        const { show, hide } = ColonyConfig.buildings;
+        let changed = false;
+        for (const [id, b] of this.built) {
+            const [cx, cz] = id.split(':').slice(1).map(Number);
+            const site = this.gen.colonyInCell(cx, cz)!;
+            if (Math.hypot(site.x - wx, site.z - wz) > hide) { b.dispose(); this.built.delete(id); changed = true; }
+        }
+        let next: ColonySite | null = null, nextD = show;
+        for (const site of this.gen.coloniesNear(wx, wz, show)) {
+            const d = Math.hypot(site.x - wx, site.z - wz);
+            if (d < nextD && !this.built.has(site.id)) { next = site; nextD = d; }
+        }
+        if (next) {
+            const plots = ColonyBuildings.plots(next, this.models, this.gen.seedHash);
+            this.built.set(next.id, new PlotBuildings(this.scene, this.physics, this.gen, this.origin, this.pack, plots, next, next.id));
+            changed = true;
+        }
+        if (changed) this.collect();
+    }
+
+    shift(): void {
+        for (const b of this.built.values()) b.shift();
+        this.collect();
+    }
+
+    dispose(): void {
+        for (const b of this.built.values()) b.dispose();
+        this.built.clear();
+        this.obstacles.length = 0;
+    }
+
+    private collect(): void {
+        this.obstacles.length = 0;
+        for (const b of this.built.values()) for (const o of b.obstacles) this.obstacles.push(o);
     }
 }
 

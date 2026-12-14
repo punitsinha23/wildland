@@ -5,6 +5,7 @@ import { LakeConfig, LAKE_CARVE_REACH, lakesInCell, type LakeSpot } from '@/worl
 import { TunnelConfig, coverAt, floorAt, tunnelsInCell, type TunnelSpot } from '@/world/TunnelPlacement';
 import { HouseConfig, placeHousesInCell, type HouseGround, type HouseSpot } from '@/world/HousePlacement';
 import { townStreets, streetDistance, type Street } from '@/world/TownLayout';
+import { ColonyConfig, placeColonyInCell, type ColonyGround, type ColonySite } from '@/world/ColonyPlacement';
 
 const smoothstep = (e0: number, e1: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
@@ -76,8 +77,8 @@ export const PlainsConfig = {
  * and two-lane roads stop at it. Near the town the highway runs dead straight along `yaw`.
  */
 export const TownConfig = {
-    core: 160,
-    blend: 80,
+    core: 110,
+    blend: 100,
     /** The site is the highway point nearest the world's centre, searched within this radius on this grid (m). */
     searchRadius: 600,
     searchStep: 12,
@@ -181,6 +182,10 @@ export class TerrainGenerator {
     /** Lazily computed houses per cell (see `housesInCell`), placed on the land before their pads. */
     private houseCache = new Map<number, Map<number, HouseSpot[]>>();
     private _streets: Street[] | null = null;
+    /** Lazily placed colonies per cell (see `colonyInCell`); null: none in that cell. */
+    private colonyCache = new Map<number, Map<number, ColonySite | null>>();
+    private readonly preColony: ColonyGround;
+    private _colonyProbe = newTerrainSample();
     /** The terrain as house placement sees it: everything but the house pads (see `housesInCell`). */
     private readonly preHouse: HouseGround;
 
@@ -211,6 +216,20 @@ export class TerrainGenerator {
         let h = 2166136261;
         for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
         this.seedHash = h >>> 0;
+        this.preColony = {
+            seedHash: this.seedHash,
+            sample: (x, z, out) => {
+                this.baseSample(x, z, out);
+                this.carveLakes(x, z, out);
+                this.levelTown(x, z, out);
+                return out;
+            },
+            waterLevel: (x, z) => this.waterLevel(x, z),
+            townGap: (x, z) => {
+                const t = this.town;
+                return Math.hypot(x - t.x, z - t.z) - TownConfig.core - TownConfig.blend;
+            },
+        };
         const probe = newTerrainSample();
         const preHeight = (x: number, z: number) => this.preHouseSample(x, z, probe).height;
         this.preHouse = {
@@ -388,6 +407,7 @@ export class TerrainGenerator {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
         this.levelTown(x, z, out);
+        this.levelColonies(x, z, out);
         this.carveTunnels(x, z, out);
         return out;
     }
@@ -397,6 +417,7 @@ export class TerrainGenerator {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
         this.levelTown(x, z, out);
+        this.levelColonies(x, z, out);
         return out;
     }
 
@@ -421,7 +442,7 @@ export class TerrainGenerator {
             const gl = Math.hypot(gx, gz) || 1;
             const ax = -gz / gl, az = gx / gl;
             let sum = 0, n = 0;
-            const r = c.core * 0.6;
+            const r = c.core; // the whole core: on a hillside the pad then meets the land gently all round
             for (let dx = -r; dx <= r; dx += 25) {
                 for (let dz = -r; dz <= r; dz += 25) {
                     if (dx * dx + dz * dz > r * r) continue;
@@ -552,6 +573,70 @@ export class TerrainGenerator {
             const tx = s.dir === 'u' ? t.ax : t.az, tz = s.dir === 'u' ? t.az : -t.ax;
             const side = (s.dir === 'u' ? v - s.at : u - s.at) < 0 ? -d : d;
             this.pave(out, cover, side, along, tx, tz, s.halfWidth);
+        }
+    }
+
+    // --- colonies --------------------------------------------------------------
+
+    /** The colony in one cell of the colony grid (ColonyPlacement), or null. Deterministic and cached. */
+    colonyInCell(cx: number, cz: number): ColonySite | null {
+        let row = this.colonyCache.get(cx);
+        if (!row) { row = new Map(); this.colonyCache.set(cx, row); }
+        let c = row.get(cz);
+        if (c === undefined) {
+            c = placeColonyInCell(this.preColony, cx, cz, this._colonyProbe);
+            row.set(cz, c);
+        }
+        return c;
+    }
+
+    /** Whether a cell's colony has been worked out already (placing one takes a little time). */
+    colonyKnown(cx: number, cz: number): boolean {
+        return this.colonyCache.get(cx)?.has(cz) ?? false;
+    }
+
+    /** Colonies whose centre is within `range` m of (x, z). */
+    coloniesNear(x: number, z: number, range: number): ColonySite[] {
+        const out: ColonySite[] = [];
+        const c = ColonyConfig.cellSize;
+        for (let cz = Math.floor((z - range) / c); cz <= Math.floor((z + range) / c); cz++) {
+            for (let cx = Math.floor((x - range) / c); cx <= Math.floor((x + range) / c); cx++) {
+                const col = this.colonyInCell(cx, cz);
+                if (col && Math.hypot(col.x - x, col.z - z) <= range) out.push(col);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Level each colony's pad and pave its street. The pad counts as `town` ground (no trees, lone
+     * houses or roadside cars on it); the road it sits beside is left as it is.
+     */
+    private levelColonies(x: number, z: number, out: TerrainSample): void {
+        if (this.townPending) return; // colonies are placed knowing where the town is
+        const cfg = ColonyConfig, c = cfg.cellSize, reach = cfg.core + cfg.blend;
+        const c0x = Math.floor((x - reach) / c), c1x = Math.floor((x + reach) / c);
+        const c0z = Math.floor((z - reach) / c), c1z = Math.floor((z + reach) / c);
+        for (let cz = c0z; cz <= c1z; cz++) {
+            for (let cx = c0x; cx <= c1x; cx++) {
+                const col = this.colonyInCell(cx, cz);
+                if (!col) continue;
+                const dx = x - col.x, dz = z - col.z;
+                if (dx * dx + dz * dz >= reach * reach) continue;
+                const k = 1 - smoothstep(cfg.core, reach, Math.hypot(dx, dz));
+                out.height = lerp(out.height, col.y, k);
+                if (k > out.town) out.town = k;
+                const u = dx * col.ax + dz * col.az, v = dx * col.az - dz * col.ax;
+                for (const st of col.streets) {
+                    const { d, along } = streetDistance(st, u, v);
+                    if (d > st.halfWidth + STREET_EDGE) continue;
+                    const cover = 1 - smoothstep(st.halfWidth - 0.5, st.halfWidth + STREET_EDGE, d);
+                    if (cover > out.trail) out.trail = cover;
+                    // The turning circle is painted as a street, its centre line shrunk to a dot.
+                    const circle = st.from === st.to;
+                    this.pave(out, cover, circle ? d : v, along, col.ax, col.az, circle ? cfg.streetHalfWidth : st.halfWidth);
+                }
+            }
         }
     }
 

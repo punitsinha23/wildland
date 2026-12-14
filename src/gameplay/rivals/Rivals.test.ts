@@ -194,7 +194,7 @@ describe('rivals', () => {
     it('use a class whose stand-in has a sensible ride height', () => {
         const physics = new PhysicsWorld(DT);
         const car = new Vehicle(physics, structuredClone(VehicleConfig), new THREE.Vector3());
-        expect(RivalCars.rideHeight('drifter', car)).toBeGreaterThan(0.6);
-        expect(RivalCars.rideHeight('drifter', car)).toBeLessThan(1.4);
+        expect(RivalCars.rideHeight('volga', car)).toBeGreaterThan(0.6);
+        expect(RivalCars.rideHeight('volga', car)).toBeLessThan(1.4);
     });
 });

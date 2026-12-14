@@ -72,7 +72,7 @@ describe('town', () => {
     it('has paved side streets that join the avenue', () => {
         const gen = new TerrainGenerator('wildlands');
         const streets = townStreets(TownConfig.core);
-        expect(streets.length).toBe(4 + TownLayoutConfig.cross.length);
+        expect(streets.length).toBe((TownLayoutConfig.outer === null ? 2 : 4) + TownLayoutConfig.cross.length);
         for (const st of streets) {
             for (let a = st.from + 2; a <= st.to - 2; a += 7) {
                 const p = st.dir === 'u' ? gen.fromTown(a, st.at) : gen.fromTown(st.at, a);
@@ -81,8 +81,8 @@ describe('town', () => {
                 expect(s.trail).toBeGreaterThan(0.9); // keeps grass and trees off
             }
         }
-        // The cross streets cross the avenue.
-        for (const u of TownLayoutConfig.cross) expect(streets.some((st) => st.dir === 'v' && st.at === u && st.from < -TownLayoutConfig.back && st.to > TownLayoutConfig.back)).toBe(true);
+        // The cross streets cross the avenue (out to the back streets at least).
+        for (const u of TownLayoutConfig.cross) expect(streets.some((st) => st.dir === 'v' && st.at === u && st.from <= -TownLayoutConfig.back && st.to >= TownLayoutConfig.back)).toBe(true);
     });
 
     it('lays out buildings that face a street, keep their distance and stay on the flat core', () => {

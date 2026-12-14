@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { OnFootConfig as C } from '@/config/OnFootConfig';
+import { OnFootConfig as C, type GunRecoil } from '@/config/OnFootConfig';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 
 export interface WalkInput { forward: number; right: number; run: boolean; jump: boolean; /** No gun in the hands: running builds up to a sprint. */ free?: boolean }
@@ -36,7 +36,11 @@ export class Walker {
     private curr = new THREE.Vector3();
     /** Middle of the body, as drawn this frame (RENDER space). */
     readonly position = new THREE.Vector3();
-    private recoil = 0;
+    /** Recoil: the jolt that springs back, the view's tilt, and the climb still to come back down. */
+    private punch = 0;
+    private roll = 0;
+    private climbDebt = 0;
+    private sinceShot = 1;
     private _sprint = 0;
     private bob = 0;
     /** Speed really made over the last step (m/s): walking into a wall is 0. */
@@ -78,11 +82,24 @@ export class Walker {
 
     /** Turn the head (radians). */
     look(yaw: number, pitch: number): void {
+        // Pulling down against the climb: that much less comes back by itself.
+        if (pitch < 0) this.climbDebt = Math.max(0, this.climbDebt + pitch);
         this.yaw = Math.atan2(Math.sin(this.yaw + yaw), Math.cos(this.yaw + yaw));
         this.pitch = THREE.MathUtils.clamp(this.pitch + pitch, -1.45, 1.45);
     }
 
-    kick(amount: number): void { this.recoil = Math.min(0.12, this.recoil + amount); }
+    /**
+     * A shot's recoil: the view climbs and drifts sideways, a share of the climb comes back once
+     * you stop, and a quick jolt and tilt spring back by themselves. `rand` are two 0..1 numbers.
+     */
+    kick(r: GunRecoil, rand1: number, rand2: number): void {
+        const before = this.pitch;
+        this.look((rand1 * 2 - 1) * r.side, r.climb);
+        this.climbDebt += (this.pitch - before) * r.recover; // not past straight up
+        this.punch = Math.min(0.12, this.punch + r.punch);
+        this.roll = THREE.MathUtils.clamp(this.roll + (rand2 * 2 - 1) * r.roll, -0.05, 0.05);
+        this.sinceShot = 0;
+    }
 
     /** Knock the player back (m/s). */
     shove(vx: number, vy: number, vz: number): void {
@@ -137,13 +154,21 @@ export class Walker {
     /** Per frame: put the camera at the eyes. */
     render(alpha: number, dt: number, camera: THREE.PerspectiveCamera): void {
         this.position.lerpVectors(this.prev, this.curr, alpha);
-        this.recoil *= Math.exp(-9 * dt);
+        this.punch *= Math.exp(-14 * dt);
+        this.roll *= Math.exp(-10 * dt);
+        // Stopped shooting: the gun comes back down part of the way.
+        this.sinceShot += dt;
+        if (this.sinceShot > 0.12 && this.climbDebt > 1e-5) {
+            const back = this.climbDebt * (1 - Math.exp(-7 * dt));
+            this.climbDebt -= back;
+            this.pitch = THREE.MathUtils.clamp(this.pitch - back, -1.45, 1.45);
+        }
         if (this.grounded) this.bob += this.speed * dt;
         const pace = Math.min(1.35, this.speed / C.walkSpeed);
         camera.position.copy(this.position);
         // Keep a subtle walking gait without adding running shake to the view.
         camera.position.y += C.eyeHeight - CENTRE + Math.sin(this.bob * 2.6) * 0.018 * pace;
-        camera.quaternion.setFromEuler(_euler.set(THREE.MathUtils.clamp(this.pitch + this.recoil, -1.5, 1.5), this.yaw + Math.PI, 0, 'YXZ'));
+        camera.quaternion.setFromEuler(_euler.set(THREE.MathUtils.clamp(this.pitch + this.punch, -1.5, 1.5), this.yaw + Math.PI, this.roll, 'YXZ'));
         const fov = C.fov + C.sprintFov * this._sprint;
         if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
         camera.updateMatrixWorld();

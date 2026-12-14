@@ -1,0 +1,155 @@
+/*
+ * Wildlands theme: grim survival. Loaded after ui.css and overrides it.
+ *
+ * Palette (from the logo):
+ *   ink      #0c0a09  near-black smoke, the panels
+ *   bone     #ece2cc  text, the "WILD" of the logo
+ *   ash      #a3988a  secondary text
+ *   blood    #c4140e  accent, the "LANDS" of the logo (hover/active: #e3211a, deep: #7a0b07)
+ *   rust     #d9a440  coins, records, warnings
+ *   moss     #8fae5a  good (bought, saved, maxed)
+ * Change them here and every screen follows.
+ */
+:root {
+    --ui-bg: rgba(12, 10, 9, 0.9);
+    --ui-panel: rgba(14, 11, 10, 0.94);
+    --ui-line: rgba(236, 226, 204, 0.12);
+    --ui-text: #ece2cc;
+    --ui-dim: #a3988a;
+    --ui-accent: #c4140e;
+    --ui-accent-hi: #e3211a;
+    --ui-accent-deep: #7a0b07;
+    --ui-good: #8fae5a;
+    --ui-warn: #d9a440;
+    --ui-bad: #ff4b3a;
+    --ui-gold: #e0a93a;
+    --ui-head: 'Oswald', 'Arial Narrow', system-ui, sans-serif;
+    --ui-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+body { background: #090807; }
+
+/* ---------- overlays: the menu art stays faintly visible behind ---------- */
+.layer.dim { background: radial-gradient(ellipse at 50% 40%, rgba(16, 10, 8, 0.7), rgba(5, 4, 3, 0.9)); backdrop-filter: blur(6px) saturate(0.7); }
+
+/* ---------- panels ---------- */
+.panel {
+    background: linear-gradient(180deg, rgba(20, 15, 13, 0.96), rgba(10, 8, 7, 0.96));
+    border: 1px solid var(--ui-line); border-top: 3px solid var(--ui-accent); border-radius: 2px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(236, 226, 204, 0.04);
+}
+.panel h2 {
+    font: 600 26px/1.1 var(--ui-head); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ui-text);
+    display: flex; align-items: center; gap: 10px;
+}
+/* A short blood-red stroke before every panel title. */
+.panel h2::before { content: ''; flex: none; width: 5px; height: 0.95em; background: var(--ui-accent); transform: skewX(-12deg); }
+.panel h3 { font-family: var(--ui-head); letter-spacing: 0.04em; }
+
+/* ---------- buttons ---------- */
+.btn {
+    font: 500 15px/1 var(--ui-head); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-text);
+    background: rgba(236, 226, 204, 0.05); border: 1px solid rgba(236, 226, 204, 0.16); border-left: 3px solid rgba(236, 226, 204, 0.16);
+    border-radius: 0; padding: 13px 20px;
+    transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.08s;
+}
+.btn:hover { background: rgba(196, 20, 14, 0.16); border-color: rgba(227, 33, 26, 0.5); border-left-color: var(--ui-accent-hi); }
+.btn:focus-visible { outline: 2px solid var(--ui-accent-hi); outline-offset: 2px; }
+.btn.primary {
+    font-size: 18px; font-weight: 600; color: #fff; padding: 15px 24px;
+    background: linear-gradient(90deg, #a6110c, var(--ui-accent) 55%, #8c0f0a); border-color: var(--ui-accent-hi); border-left-color: #fff;
+    box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+}
+.btn.primary:hover { background: linear-gradient(90deg, #b8140e, var(--ui-accent-hi) 55%, #a0110c); }
+.btn.small { font-size: 12px; padding: 8px 12px; }
+.btn.confirm { background: rgba(196, 20, 14, 0.22) !important; border-color: var(--ui-bad) !important; color: #ffd6cc !important; text-transform: none; letter-spacing: 0.02em; }
+.btn.saved { border-color: var(--ui-good); color: #d4ecb4; }
+.btn .icon { margin-right: 0.55em; }
+
+/* ---------- form controls ---------- */
+input[type='text'] { border-radius: 0; background: rgba(0, 0, 0, 0.5); border-color: rgba(236, 226, 204, 0.16); color: var(--ui-text); }
+input[type='text']:focus { outline: 1px solid var(--ui-accent-hi); }
+.row select { border-radius: 0; background: rgba(0, 0, 0, 0.5); border-color: rgba(236, 226, 204, 0.16); }
+.row input[type='range'], .row input[type='checkbox'] { accent-color: var(--ui-accent); }
+.row { border-bottom-color: rgba(236, 226, 204, 0.06); }
+.row label { color: var(--ui-text); }
+kbd { border-radius: 2px; border-color: rgba(236, 226, 204, 0.3); background: rgba(236, 226, 204, 0.06); }
+.label { font-family: var(--ui-head); letter-spacing: 0.2em; color: var(--ui-dim); }
+.hint { color: var(--ui-dim); }
+
+/* ---------- tabs ---------- */
+.tabs { border-bottom-color: var(--ui-line); gap: 2px; }
+.tab { font: 500 14px var(--ui-head); text-transform: uppercase; letter-spacing: 0.12em; color: var(--ui-dim); border-bottom: 3px solid transparent; border-radius: 0; padding: 10px 16px; }
+.tab:hover { color: var(--ui-text); background: rgba(236, 226, 204, 0.04); }
+.tab.active { color: var(--ui-text); border-bottom-color: var(--ui-accent); background: linear-gradient(0deg, rgba(196, 20, 14, 0.14), transparent); }
+.garage .tabs { border-color: var(--ui-line); }
+.garage .tab { border-radius: 0; }
+.garage .tab:hover { background: rgba(236, 226, 204, 0.04); }
+.garage .tab.active { color: var(--ui-text); border-bottom-color: var(--ui-accent); }
+
+/* ---------- stat tiles (pause, game over, best) ---------- */
+.stat { background: rgba(236, 226, 204, 0.04); border: 1px solid rgba(236, 226, 204, 0.08); border-radius: 0; }
+.stat b { font: 600 24px/1.1 var(--ui-head); letter-spacing: 0.02em; }
+.stat.record { border-color: rgba(217, 164, 64, 0.6); background: rgba(217, 164, 64, 0.08); }
+.stat em { color: var(--ui-warn); }
+.game-over .reason { font-family: var(--ui-head); text-transform: uppercase; letter-spacing: 0.14em; color: var(--ui-accent-hi); }
+.game-over .earned { color: #f0cf8a; }
+.best-panel h2 .icon { color: var(--ui-gold); }
+
+/* ---------- garage ---------- */
+.garage .garage-panel { background: linear-gradient(180deg, rgba(20, 15, 13, 0.97), rgba(10, 8, 7, 0.97)); border-color: var(--ui-line); border-top: 3px solid var(--ui-accent); }
+.garage .panel-scroll::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.5); border-radius: 0; }
+.garage .panel-scroll::-webkit-scrollbar-thumb { background: #5a2a22; border: 2px solid rgba(0, 0, 0, 0.5); border-radius: 0; }
+.garage .panel-scroll::-webkit-scrollbar-thumb:hover { background: var(--ui-accent); }
+.garage .panel-scroll::-webkit-scrollbar-corner { background: transparent; }
+.bank { font: 500 22px var(--ui-head); letter-spacing: 0.04em; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(236, 226, 204, 0.12); border-radius: 0; }
+.bank .icon, .bank-chip .icon, .cost .icon, .earned .icon { color: var(--ui-gold); }
+.upgrade-card { background: rgba(236, 226, 204, 0.035); border-color: rgba(236, 226, 204, 0.1); border-radius: 0; }
+.upgrade-card:not(.vehicle-card):hover, .upgrade-card:not(.vehicle-card):focus-within,
+.vehicle-card:hover, .vehicle-card:focus-within { border-color: rgba(227, 33, 26, 0.55); background-color: rgba(196, 20, 14, 0.07); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45); }
+.vehicle-card.equipped { border-color: var(--ui-accent); background: rgba(196, 20, 14, 0.1); }
+.vehicle-card.equipped:hover, .vehicle-card.equipped:focus-within { border-color: var(--ui-accent-hi); background-color: rgba(196, 20, 14, 0.16); }
+.vehicle-card .vehicle-name, .upgrade-name { font: 600 18px var(--ui-head); text-transform: uppercase; letter-spacing: 0.05em; }
+.vehicle-card .vehicle-buy.equipped { color: var(--ui-accent-hi); border-color: rgba(227, 33, 26, 0.6); }
+.garage-preview { border-radius: 0; background: radial-gradient(ellipse at 50% 70%, rgba(120, 40, 25, 0.25), rgba(0, 0, 0, 0.35)); border-color: rgba(236, 226, 204, 0.08); }
+.vehicle-card:hover .garage-preview, .vehicle-card:focus-within .garage-preview { border-color: rgba(227, 33, 26, 0.45); }
+.vehicle-bar span, .pip { border-radius: 0; background: rgba(236, 226, 204, 0.12); }
+.vehicle-bar span.on, .pip.on { background: var(--ui-accent); }
+.vehicle-card.equipped .vehicle-bar span.on { background: var(--ui-accent-hi); }
+.upgrade-icon { border-radius: 0; background: rgba(0, 0, 0, 0.45); color: var(--ui-accent-hi); }
+.weapon-name .icon { color: var(--ui-accent-hi); }
+.upgrade-effect { color: #f0cf8a; }
+.upgrade-buy:not([disabled]) { background: var(--ui-accent); border-color: var(--ui-accent-hi); }
+.upgrade-buy:not([disabled]):hover { background: var(--ui-accent-hi); }
+.coming-soon-card { border-color: rgba(236, 226, 204, 0.2); background: rgba(236, 226, 204, 0.02); }
+.upgrade-card.coming-soon-card:hover { border-color: rgba(236, 226, 204, 0.28); background: rgba(236, 226, 204, 0.03); }
+.coming-soon-mark { border-radius: 0; border-color: rgba(227, 33, 26, 0.45); color: var(--ui-accent-hi); }
+.garage-sub { font-family: var(--ui-head); letter-spacing: 0.2em; }
+.garage-sub .icon { color: var(--ui-gold); }
+
+/* ---------- "How to survive" ---------- */
+.guide-goal { font: 500 18px var(--ui-head); letter-spacing: 0.04em; color: #f0cf8a; }
+.guide-kind { background: rgba(236, 226, 204, 0.035); border-color: rgba(236, 226, 204, 0.1); border-radius: 0; }
+.guide-kind h3 { font: 600 18px var(--ui-head); text-transform: uppercase; letter-spacing: 0.06em; }
+.guide-portrait { filter: saturate(0.75) contrast(1.08); }
+.guide-portrait::after { background: linear-gradient(transparent, rgba(12, 10, 9, 0.95)); }
+.guide-tag { border-radius: 0; font-family: var(--ui-head); letter-spacing: 0.14em; }
+.guide-save { border-radius: 0; border-color: rgba(217, 164, 64, 0.35); background: rgba(217, 164, 64, 0.06); }
+.guide-rule .icon { color: var(--ui-accent-hi); }
+.guide-rule b, .guide-rule strong { font-family: var(--ui-head); letter-spacing: 0.04em; }
+
+/* ---------- credits ---------- */
+.credits-table td { border-bottom-color: rgba(236, 226, 204, 0.06); }
+.credits-table a { color: var(--ui-accent-hi); }
+
+/* ---------- loading ---------- */
+.layer.loading { background: #090807 url('/images/menu-bg-small.webp') center / cover no-repeat; }
+.layer.loading::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, rgba(9, 8, 7, 0.55), rgba(9, 8, 7, 0.92)); }
+.layer.loading > * { position: relative; }
+.layer.loading .logo-img { width: min(460px, 70vw); height: auto; filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.7)); }
+.layer.loading .bar { height: 4px; border-radius: 0; background: rgba(236, 226, 204, 0.12); }
+.layer.loading .bar > div { background: linear-gradient(90deg, var(--ui-accent-deep), var(--ui-accent-hi)); }
+.layer.loading .status { font: 400 14px var(--ui-head); letter-spacing: 0.14em; text-transform: uppercase; }
+
+/* ---------- controls card (pause, guide) ---------- */
+.controls h3 { font: 500 14px var(--ui-head); letter-spacing: 0.2em; text-transform: uppercase; color: var(--ui-dim); text-align: left; }
+.controls td:first-child { text-align: left; padding-right: 14px; }

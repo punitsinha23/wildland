@@ -5,9 +5,9 @@ import { refreshUpgradeBase } from '@/gameplay/Progression';
 export { VEHICLE_IDS, type VehicleId };
 
 /**
- * The vehicles you can drive (GaragePlan.md §4.1, §5.4). Each is the stock Drifter config with
- * its own handling `tune` merged on top, plus — for every vehicle but the Drifter — the wheel
- * mounts, chassis box and camera seats measured from its model (vehicle/AutoFit.ts).
+ * The vehicles you can drive (GaragePlan.md §4.1, §5.4). Each is the stock config (VehicleConfig.ts)
+ * with its own handling `tune` merged on top, plus the wheel mounts, chassis box and camera seats
+ * measured from its model (vehicle/AutoFit.ts).
  *
  * The chosen vehicle is written INTO the live `VehicleConfig` object (`activateVehicle`), so
  * physics, fuel, damage, upgrades and the debug panel keep reading the one config they know.
@@ -49,16 +49,16 @@ export interface VehicleDef {
     /** 1–5, for the garage card's bars. */
     stats: { speed: number; grip: number; armour: number; fuel: number };
     model: VehicleModelDef;
-    /** Handling differences from the stock Drifter. */
+    /** Handling differences from the stock config. */
     tune: DeepPartial<VehicleConfigType>;
 }
 
-/** The stock Drifter, before any vehicle tuning or upgrade (taken when this module loads). */
+/** The stock config, before any vehicle tuning or upgrade (taken when this module loads). */
 export const STOCK: VehicleConfigType = structuredClone(VehicleConfig);
 
 export const Vehicles: VehicleDef[] = [
     {
-        // The starter car (first in the list): owned from the start, like the Drifter used to be.
+        // The starter car (first in the list): owned from the start.
         id: 'volga', name: 'Old Volga', price: 0,
         blurb: 'A rusty old sedan with a roof rack full of junk. Forgiving, honest, and nobody will miss the paint.',
         stats: { speed: 3, grip: 3, armour: 3, fuel: 3 },
@@ -76,21 +76,6 @@ export const Vehicles: VehicleDef[] = [
             tire: { friction: 0.97, grip: 0.71, maxLateralAccel: 9.2 },
             controls: { steerSpeed: 4.3 },
             fuel: { capacity: 55 },
-        },
-    },
-    {
-        id: 'drifter', name: 'Drifter', price: 500,
-        blurb: 'The old camper jeep. Steady, forgiving, does everything well enough.',
-        stats: { speed: 3, grip: 3, armour: 3, fuel: 3 },
-        model: {
-            url: STOCK.model.url, autoFit: false, wheels: STOCK.model.wheels,
-            // The jeep FBX is in centimetres and faces +X; its exhaust smoke is baked in.
-            yaw: -Math.PI / 2, scale: STOCK.model.scale, offset: STOCK.model.offset, drop: '^smoke',
-        },
-        tune: {
-            steering: { maxAngle: 38, speedFalloff: 0.045 },
-            tire: { friction: 0.98, grip: 0.72, maxLateralAccel: 9.4 },
-            controls: { steerSpeed: 4.5 },
         },
     },
     {

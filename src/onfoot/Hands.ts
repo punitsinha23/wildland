@@ -25,6 +25,9 @@ export class Hands {
     private lens = new THREE.PerspectiveCamera(OnFootConfig.handsFov, 1, 0.01, 10);
     private flash: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
     private flashTime = 0;
+    /** Recoil in the hands: 1 just after a shot, settling to 0; and a little sideways jump. */
+    private kick = 0;
+    private kickSide = 0;
     private shown: FootGunId | 'bare' | null = null;
     private arms: Arms | null = null;
     /** Empty hands: coming up into view (0 … 1), how hard we're running, and how closed the fists are. */
@@ -160,6 +163,8 @@ export class Hands {
         this.flash.rotation.z = Math.random() * Math.PI;
         this.flash.scale.setScalar(0.8 + Math.random() * 0.5);
         this.flashTime = 0.045;
+        this.kick = Math.min(1.6, this.kick + 1);
+        this.kickSide = (Math.random() * 2 - 1) * 0.6;
     }
 
     /** Where the muzzle appears to be, in the world (the start of a tracer). */
@@ -192,12 +197,15 @@ export class Hands {
             return;
         }
         const p = Math.min(1.7, pace);
+        // Recoil: the gun slams back and its muzzle jumps up, then settles (fast, so bursts stay readable).
+        this.kick *= Math.exp(-16 * dt);
+        const r = (this.gun ?? FootGuns.m4).recoil, k = this.kick;
         this.holder.position.set(
-            Math.sin(stride) * 0.011 * p,
-            -Math.abs(Math.cos(stride)) * 0.012 * p + Math.sin(time * 1.6) * 0.0025,
-            Math.max(0, p - 1) * 0.05,
+            Math.sin(stride) * 0.011 * p + this.kickSide * 0.006 * k,
+            -Math.abs(Math.cos(stride)) * 0.012 * p + Math.sin(time * 1.6) * 0.0025 + 0.008 * k,
+            Math.max(0, p - 1) * 0.05 + r.back * k,
         );
-        this.holder.rotation.set(-Math.max(0, p - 1) * 0.12, this.lag, 0);
+        this.holder.rotation.set(-Math.max(0, p - 1) * 0.12 + r.tilt * k, this.lag + this.kickSide * 0.02 * k, this.kickSide * 0.03 * k);
     }
 
     /**

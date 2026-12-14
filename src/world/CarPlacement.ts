@@ -2,6 +2,7 @@ import { FoundCarConfig } from '@/config/FoundCarConfig';
 import { VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { HouseConfig } from '@/world/HousePlacement';
 import { TownConfig, type TerrainGenerator } from '@/world/TerrainGenerator';
+import { colonyCarSpots, fromColony, type ColonySite } from '@/world/ColonyPlacement';
 
 /** A car somebody left behind, in WORLD coordinates. `id` is stable: same seed, same car. */
 export interface CarSpot {
@@ -79,6 +80,27 @@ export function townCars(gen: TerrainGenerator, cfg: Config = FoundCarConfig): C
         }
     });
     return out;
+}
+
+/** The cars parked in one colony's street (one or two, at the kerb). */
+export function colonyCars(gen: TerrainGenerator, site: ColonySite, cfg: Config = FoundCarConfig): CarSpot[] {
+    return colonyCarSpots(site, gen.seedHash).map((spot, k) => {
+        const p = fromColony(site, spot.u, spot.v);
+        return { id: `car:${site.id}:${k}`, x: p.x, z: p.z, yaw: site.yaw + spot.yaw + (spot.roll(4) - 0.5) * 0.12, ...condition(spot.roll, cfg) };
+    });
+}
+
+/**
+ * Which car a seeded spot holds, from the ones the player owns: the spot's own roll, weighted by
+ * how common each is. The same spot gives the same car as long as the list doesn't change.
+ */
+export function ownedCarFor(id: string, owned: readonly VehicleId[], seed: number, cfg: Config = FoundCarConfig): VehicleId {
+    if (owned.length <= 1) return owned[0] ?? VEHICLE_IDS[0];
+    let h = seed;
+    for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+    let pick = hash01(h, 0, 3001, seed) * owned.reduce((sum, v) => sum + cfg.shares[v], 0);
+    for (const v of owned) { pick -= cfg.shares[v]; if (pick < 0) return v; }
+    return owned[owned.length - 1];
 }
 
 function condition(r: Roll, cfg: Config): Pick<CarSpot, 'vehicle' | 'health' | 'fuel'> {

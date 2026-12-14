@@ -1,6 +1,25 @@
 /** Getting out of the car: walking, the guns in your hands, and what zombies do to a person. */
 export type FootGunId = 'm4' | 'pistol';
 
+/**
+ * Recoil, per shot. The view climbs (`climb`, radians) and drifts sideways at random (±`side`);
+ * stop shooting and `recover` of the climb comes back down by itself. `punch` is a quick extra
+ * jolt that springs straight back, `roll` a tilt of the view. The gun in your hands slides back
+ * `back` (m) and its muzzle tips up `tilt` (radians). Bullets go within a cone: `spread.base`
+ * when still, plus `perShot` for every shot fired in a row (up to `max`) and `moving` at a walk
+ * (more running or in the air); the extra settles at `settle` per second.
+ */
+export interface GunRecoil {
+    climb: number;
+    side: number;
+    recover: number;
+    punch: number;
+    roll: number;
+    back: number;
+    tilt: number;
+    spread: { base: number; perShot: number; max: number; moving: number; settle: number };
+}
+
 export interface FootGun {
     id: FootGunId;
     name: string;
@@ -14,8 +33,8 @@ export interface FootGun {
     damage: number;
     range: number;
     reloadSeconds: number;
-    /** View kick per shot (radians). */
-    kick: number;
+    /** What each shot does to your aim and the gun in your hands. */
+    recoil: GunRecoil;
     /** How fast the "take it out" animation plays (1 = as made). */
     drawSpeed: number;
     /** Model units → metres, and where the eye and the muzzle are in the model (it faces +Z, +X is its left). */
@@ -27,12 +46,16 @@ export interface FootGun {
 export const FootGuns: Record<FootGunId, FootGun> = {
     m4: {
         id: 'm4', name: 'M4', model: 'models/hands/m4.glb', magazine: 30, unlimited: false,
-        fireRate: 9, damage: 1, range: 90, reloadSeconds: 2.6, kick: 0.011, drawSpeed: 1.4,
+        fireRate: 9, damage: 1, range: 90, reloadSeconds: 2.6, drawSpeed: 1.4,
+        recoil: { climb: 0.0075, side: 0.0035, recover: 0.6, punch: 0.01, roll: 0.012, back: 0.035, tilt: 0.05,
+            spread: { base: 0.003, perShot: 0.0045, max: 0.04, moving: 0.012, settle: 6 } },
         scale: 1, eye: [0.011, 1.539, -0.101], muzzle: [-0.06, 1.475, 0.64],
     },
     pistol: {
         id: 'pistol', name: 'Pistol', model: 'models/hands/pistol.glb', magazine: 9, unlimited: true,
-        fireRate: 3.2, damage: 1, range: 50, reloadSeconds: 1.6, kick: 0.028, drawSpeed: 2,
+        fireRate: 3.2, damage: 1, range: 50, reloadSeconds: 1.6, drawSpeed: 2,
+        recoil: { climb: 0.018, side: 0.004, recover: 0.85, punch: 0.03, roll: 0.02, back: 0.05, tilt: 0.16,
+            spread: { base: 0.004, perShot: 0.012, max: 0.035, moving: 0.01, settle: 5 } },
         scale: 0.01, eye: [8, 20, -34], muzzle: [0, 11, 29],
     },
 };
