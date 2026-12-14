@@ -322,12 +322,18 @@ export const GameplayConfig = {
      */
     weather: {
         /**
-         * Stormy skies (0..1): a lasting cloud cover, rain or not. Dims the sun, greys and closes in
-         * the fog and draws the cloud layer, like rain of this strength does (rain makes it darker
-         * still). 0 = the old clear blue days.
+         * Weather spells (game hours; a game day is 24 real minutes at normal speed): days of
+         * clear, hazy sunshine with no rain at all, then days of storm: a dark sky, showers that
+         * come and go (day and night) and thunder. A run starts in clear weather.
+         * Later: more kinds (snow, fog…) take turns the same way.
          */
-        overcast: 0.75,
-        /** The first shower comes after this long… */
+        spells: {
+            clear: { hours: [24, 60] as [number, number], overcast: 0.12 },
+            storm: { hours: [24, 36] as [number, number], overcast: 0.8 },
+            /** Game hours for the sky to cover over or clear when the weather turns. */
+            turnHours: 2,
+        },
+        /** In a storm the first shower comes after this long (seconds of play)… */
         firstRain: [40, 100] as [number, number],
         /** …then dry spells and showers take turns: mostly wet. */
         clearSeconds: [90, 200] as [number, number],

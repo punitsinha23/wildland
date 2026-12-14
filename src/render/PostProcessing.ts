@@ -42,8 +42,8 @@ export class PostProcessing {
         this.grade = new ShaderPass({
             uniforms: {
                 tDiffuse: { value: null },
-                uSaturation: { value: 1.12 },
-                uContrast: { value: 1.06 },
+                uSaturation: { value: 0.85 },
+                uContrast: { value: 1.08 },
                 uTint: { value: new THREE.Color(1, 1, 1) },
                 uVignette: { value: 0.28 },
             },
@@ -69,16 +69,20 @@ export class PostProcessing {
         this.composer.addPass(this.grade);
     }
 
-    /** Warm at sunrise/sunset, neutral by day, cool and slightly desaturated at night. */
+    /**
+     * The look of a dead world: drained colours with a faint sickly yellow-green by day, warm at
+     * sunrise/sunset, cold and grey at night, and a heavier vignette. (On Low there is no grading
+     * pass: the palette, light and fog colours carry the same look on their own.)
+     */
     setTimeOfDay(daylight: number, golden: number, gloom = 0): void {
         const tint = this.grade.uniforms.uTint.value as THREE.Color;
-        tint.setRGB(1, 1, 1)
-            .lerp(_c.setRGB(1.06, 0.98, 0.9), golden)
-            .lerp(_c.setRGB(0.88, 0.95, 1.1), 1 - daylight)
+        tint.setRGB(1.0, 1.0, 0.93)
+            .lerp(_c.setRGB(1.06, 0.95, 0.85), golden)
+            .lerp(_c.setRGB(0.86, 0.93, 1.05), 1 - daylight)
             .lerp(_c.setRGB(0.9, 0.98, 0.88), gloom);
         // In a tunnel: sickly, drained colours, and the dark closing in from the edges.
-        this.grade.uniforms.uSaturation.value = (0.9 + 0.22 * daylight) * (1 - 0.3 * gloom);
-        this.grade.uniforms.uVignette.value = 0.28 + 0.3 * gloom;
+        this.grade.uniforms.uSaturation.value = (0.66 + 0.16 * daylight) * (1 - 0.3 * gloom);
+        this.grade.uniforms.uVignette.value = 0.38 + 0.3 * gloom;
         // The sky is very bright in HDR (≈ 2–8× white towards the sun; the disc is capped at 24),
         // the ground ≈ 0.25. By day only the sun and its tight halo bloom — a soft glare, not a
         // white-out; at night headlights, lamps and stars do.

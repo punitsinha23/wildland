@@ -4,9 +4,12 @@ import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import { propMaterial, type Props } from '@/gameplay/Props';
+import { weather } from '@/render/Weathering';
 import { HOUSE_TYPES, HouseConfig, housesInCell, type HouseSpot, type HouseType } from '@/world/HousePlacement';
 
 const MAX_PER_TYPE = 48;
+/** The props' material, weathered for the houses only (pickups and the garage keep the clean one). */
+const houseMaterial = weather(propMaterial.clone(), { fade: 0.3, grime: 0.6 });
 /** Houses within this distance (m) of the truck get colliders. */
 const COLLIDER_RANGE = 200;
 /** Re-check which houses to show once the truck has moved this far (m). */
@@ -41,7 +44,7 @@ export class Houses {
         this.gen = gen;
         this.origin = origin;
         for (const t of HOUSE_TYPES) {
-            const m = new THREE.InstancedMesh(props[t].geometry, propMaterial, MAX_PER_TYPE);
+            const m = new THREE.InstancedMesh(props[t].geometry, houseMaterial, MAX_PER_TYPE);
             m.castShadow = true;
             m.receiveShadow = true;
             m.frustumCulled = false; // spread over a kilometre; only ever a handful

@@ -98,9 +98,10 @@ export class Sky {
                 void main() {
                     float up = clamp(vDir.y, 0.0, 1.0);
                     vec2 uv = vDir.xz / (0.25 + up) * 3.0 + uTime * 0.02;
-                    float cloud = 0.6 * soft(uv) + 0.4 * soft(uv * 2.3);
-                    // Heavier overhead, lighter toward the horizon (where the fog takes over).
-                    vec3 col = uColor * mix(1.0, 0.62, pow(up, 0.5)) * (0.85 + 0.3 * cloud);
+                    float cloud = 0.5 * soft(uv) + 0.3 * soft(uv * 2.3) + 0.2 * soft(uv * 5.1 - uTime * 0.015);
+                    // Heavy, dark and ragged overhead (smoke and storm), lighter toward the horizon
+                    // where the fog takes over.
+                    vec3 col = uColor * mix(0.95, 0.42, pow(up, 0.5)) * (0.6 + 0.65 * smoothstep(0.25, 0.85, cloud));
                     gl_FragColor = vec4(col, uOpacity * smoothstep(-0.05, 0.1, vDir.y + 0.05));
                     #include <colorspace_fragment>
                 }`,
@@ -200,7 +201,7 @@ export class Sky {
         // Under storm clouds the light is diffuse: shadows go soft and faint.
         this.sun.shadow.intensity = 1 - 0.65 * cloud;
         const u = this.overcast.material.uniforms;
-        u.uOpacity.value = Math.min(1, cloud * 1.3) * 0.92;
+        u.uOpacity.value = Math.min(1, cloud * 1.4);
         u.uColor.value.copy(fog.color);
     }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { weather } from '@/render/Weathering';
 
 /**
  * Buildings built by scripts/build-buildings.mjs (public/models/buildings/):
@@ -77,7 +78,8 @@ export async function loadBuildings(): Promise<BuildingPack> {
     ]);
     const loader = new THREE.TextureLoader();
     const materials = await Promise.all(meta.textures.map(async (file) => {
-        const material = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
+        // Weathered: faded paint, rain streaks, soot and dirty, mossy roofs (render/Weathering.ts).
+        const material = weather(new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 }), { fade: 0.35, grime: 0.55 });
         try {
             const map = await loader.loadAsync(dir + file);
             map.colorSpace = THREE.SRGBColorSpace;

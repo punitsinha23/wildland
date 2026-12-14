@@ -100,11 +100,12 @@ export class NetPlay {
         // Host: the clock and the weather. (Guests take them from the host's 'env' messages.)
         if (this.isHost) {
             this.deps.weather.remote = null;
+            this.deps.weather.remoteCloud = null;
             this.envTimer -= dt;
             if (this.envTimer <= 0) {
                 this.envTimer = 1 / ENV_HZ;
                 const d = this.deps;
-                this.session.send({ k: 'env', hour: d.dayNight.time, timeScale: d.dayNight.timeScale, rain: d.weather.goal });
+                this.session.send({ k: 'env', hour: d.dayNight.time, timeScale: d.dayNight.timeScale, rain: d.weather.goal, cloud: d.weather.cloud });
             }
         }
         if (this.isHost) this.sendHorde(dt);
@@ -215,6 +216,7 @@ export class NetPlay {
         this.remotes.clear();
         this.tagLayer.remove();
         this.deps.weather.remote = null;
+        this.deps.weather.remoteCloud = null;
     }
 
     /** Host, every frame: ~10×/s send each guest the zombies near them, what hit them, and the gore. */
@@ -275,6 +277,7 @@ export class NetPlay {
                     if (Math.abs(off) > CLOCK_SLACK_HOURS) d.dayNight.time = m.hour;
                 }
                 if (typeof m.rain === 'number') d.weather.remote = Math.max(0, Math.min(1, m.rain));
+                if (typeof m.cloud === 'number') d.weather.remoteCloud = Math.max(0, Math.min(1, m.cloud));
                 return;
             }
             default:

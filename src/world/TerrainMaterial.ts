@@ -149,6 +149,46 @@ export class TerrainMaterial {
                         float highway = smoothstep(6.0, 7.5, hw);
                         float street = 1.0 - smoothstep(3.7, 4.0, hw);
                         vec3 asphalt = ${vec3(RoadColors.asphalt)} * (0.82 + 0.28 * d.g) * mix(1.0, 0.92, highway);
+                        // Years without upkeep: the asphalt has faded to grey in big patches, its
+                        // edges crumble into the verge, dust and leaves drift onto it, and it's
+                        // cracked and potholed with weeds in the cracks. Fine detail fades with
+                        // distance (it would only shimmer). Skipped off the road.
+                        float paint = 1.0;
+                        vec3 grassHere = col;
+                        if (paved > 0.002) {
+                            float far = smoothstep(35.0, 90.0, distance(vTerrainPos, cameraPosition));
+                            float faded = texture2D(uDetail, p.xz / 37.0 + 0.61).a;
+                            // Sun-bleached: grey overall, paler in big patches.
+                            asphalt *= 1.55;
+                            asphalt = mix(asphalt, ${vec3(RoadColors.asphalt)} * 2.6 * (0.85 + 0.3 * d.r), smoothstep(0.42, 0.68, faded) * 0.85);
+                            // Crumbling edges: the verge eats into the road along a ragged line.
+                            float ragged = (texture2D(uDetail, p.xz / 4.0 + 0.3).g - 0.5) * 2.6 + (macro.b - 0.5) * 2.0;
+                            float crumble = smoothstep(hw - 1.7, hw - 0.1, roadDist + ragged);
+                            paved *= 1.0 - 0.85 * crumble;
+                            // Dust and dead leaves, more towards the edges.
+                            float dust = smoothstep(0.55, 0.78, texture2D(uDetail, p.xz / 9.0 + 0.17).g) * (0.3 + 0.5 * smoothstep(hw * 0.4, hw, roadDist));
+                            asphalt = mix(asphalt, uTrail * 0.55, dust * 0.6);
+                            // Potholes: clustered, dark and muddy inside, a lighter broken rim.
+                            float ph = texture2D(uDetail, p.xz / 7.0 + 0.43).a + (macro.a - 0.5) * 0.5;
+                            float hole = smoothstep(0.64, 0.68, ph);
+                            float rim = smoothstep(0.6, 0.64, ph) * (1.0 - hole);
+                            asphalt = mix(asphalt, asphalt * 1.6, rim * 0.6);
+                            asphalt = mix(asphalt, uMud * 0.55, hole);
+                            // Cracks: thin lines along noise contours, two scales; weeds grow in some.
+                            float c1 = texture2D(uDetail, p.xz / 11.0 + 0.27).g;
+                            float c2 = texture2D(uDetail, p.xz / 4.3 + 0.71).r;
+                            float crack = max(
+                                1.0 - smoothstep(0.0, 0.009 + fwidth(c1) * 1.2, abs(c1 - 0.5)),
+                                (1.0 - smoothstep(0.0, 0.007 + fwidth(c2) * 1.2, abs(c2 - 0.5))) * 0.8);
+                            // Only in stretches of badly broken road, not an even web everywhere.
+                            float broken = smoothstep(0.44, 0.6, texture2D(uDetail, p.xz / 29.0 + 0.83).g + (macro.r - 0.5) * 0.4);
+                            crack *= broken * (1.0 - far);
+                            vec3 crackCol = mix(vec3(0.012), grassHere * 0.7, smoothstep(0.55, 0.7, d.r));
+                            asphalt = mix(asphalt, crackCol, crack * 0.85);
+                            // Paint: worn thin, gone in stretches, never over holes and cracks.
+                            paint = (0.25 + 0.4 * smoothstep(0.3, 0.7, d.g)) * smoothstep(0.44, 0.54, texture2D(uDetail, p.xz / 19.0 + 0.09).b + (d.r - 0.5) * 0.25)
+                                  * (1.0 - hole) * (1.0 - crack) * (1.0 - dust * 0.7);
+                        }
                         col = mix(col, asphalt, paved);
                         float dash = smoothstep(-0.08, 0.08, vRoadInfo.w);
                         float line = 0.0;
@@ -156,14 +196,14 @@ export class TerrainMaterial {
                         float centre = (1.0 - smoothstep(0.055, 0.12, roadDist)) * dash * (1.0 - highway) * (1.0 - street);
                         // Highway: two solid yellow lines either side of the centre.
                         float doubleYellow = smoothstep(0.1, 0.16, roadDist) * (1.0 - smoothstep(0.3, 0.36, roadDist)) * highway;
-                        col = mix(col, ${vec3(RoadColors.yellow)}, max(centre, doubleYellow) * paved * ${RoadPaint.yellow});
+                        col = mix(col, ${vec3(RoadColors.yellow)}, max(centre, doubleYellow) * paved * paint * ${RoadPaint.yellow});
                         // White: the street's dashed centre, the highway's lane dashes, and edge lines (not on streets).
                         float lane = abs(roadDist - hw * 0.47);
                         line = max(line, (1.0 - smoothstep(0.07, 0.13, lane)) * dash * highway);
                         line = max(line, (1.0 - smoothstep(0.05, 0.1, roadDist)) * dash * street * 0.7);
                         float edge = hw - 0.85;
                         line = max(line, smoothstep(edge - 0.2, edge, roadDist) * (1.0 - smoothstep(edge + 0.2, edge + 0.44, roadDist)) * (1.0 - street));
-                        col = mix(col, ${vec3(RoadColors.white)}, line * paved * ${RoadPaint.white});
+                        col = mix(col, ${vec3(RoadColors.white)}, line * paved * paint * ${RoadPaint.white});
                         diffuseColor.rgb = col;
                     }`);
         };

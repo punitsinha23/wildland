@@ -377,13 +377,93 @@ Co-op first (shared world, shared zombies), PvP later if wanted.
 **Still to do: make it scary (cheap effects only)**
 
 Scary comes mostly from **darkness, fog, sound and what you can't see**. These all cost little:
-- [ ] Darker nights and a colder, desaturated colour grade (light and fog colours, not a post-processing pass)
+- [x] Darker nights and a colder, desaturated colour grade (see the post-apocalyptic world section)
 - [ ] Thicker fog at night and in storms; the view distance shrinks, which also saves performance
 - [ ] Flashlight on foot (one spotlight, no shadow on Low) and car headlights as the main light at night
 - [ ] Sound does the heavy lifting: distant zombie groans, wind, creaks, a sting when a zombie spots you
-- [ ] Abandoned towns: wrecked cars, broken or flickering street lights (a few, emissive material, no real lights), boarded windows
-- [ ] Cheap decals: blood and dirt as textured quads
+- [ ] Abandoned towns and decals: see "a post-apocalyptic world" below
 - [ ] Optional on High only: lightning flashes in storms, vignette
+
+**Still to do: a post-apocalyptic world**
+
+Right now the world looks normal: clean roads with crisp lane lines, tidy houses, green grass, a bright sky. Most of the change should come from **changing what's already there** (colour, wear, decay), which costs almost nothing. New models must be few, small and reused many times (instanced).
+
+*1. Change what's already there (biggest effect, almost free)*
+- [x] Colour grade: olive and straw grass, drained and browning leaves, a dark ragged storm-cloud sky, dusty grey-brown haze, a dimmer yellow sun, darker nights; on Medium/High also a desaturated, slightly sickly grading pass and a heavier vignette (`TerrainPalette`, `DayNight`, `Sky`, `PostProcessing`)
+- [x] Ruined roads (terrain shader, no new texture): sun-bleached grey asphalt in patches, crumbling edges eaten by the verge, dust, potholes, stretches of cracks with weeds, worn and missing paint (`TerrainMaterial`)
+- [x] Aged houses (shader, `render/Weathering.ts`): faded colours, rain streaks and soot blotches on walls, dirty mossy roofs; town, colony and lone houses
+- [ ] Broken and boarded windows (texture swap on the existing houses): dark smashed panes and plank-covered ones
+- [ ] Overgrowth (instanced, reusing the grass): tall weeds on lawns, driveways and road cracks; ivy as dark patches on walls
+- [x] Dead and dying trees: about a quarter of trees (more on plains and high up), the textured trees with most leaf cards cut away and the rest brown; drawn and solid far away too. Cost measured on the laptop GPU: same FPS, +20 draw calls, +2% triangles
+
+*2. A small set of props (instanced, low-poly, one shared texture atlas)*: about 10–15 models, under about 2 MB in total
+- [ ] Wrecked cars: burnt, rusted shells of the existing car models (a burnt material, no wheels or interior, no new mesh). Pile-ups on roads, cars in ditches, flipped cars
+- [ ] Roadblocks: concrete barriers, sandbags, an abandoned military checkpoint (tent, crates)
+- [ ] Debris: rubble piles, tyres, oil drums, pallets, shopping carts
+- [ ] Fences: broken chain-link, fallen sections, barbed wire
+- [ ] Power lines: tilted poles, drooping and snapped wires (they say "the world stopped" from far away)
+- [ ] Signs: rusted, bent, shot-up road signs; hand-painted warnings on plywood ("TURN BACK", "INFECTED", "NO ENTRY")
+- [ ] Body bags and covered shapes, used sparingly
+
+*3. Decals (flat textured quads, one atlas, nearly free)*
+- [ ] Blood smears and splatters on roads and walls, scorch marks where cars burned, skid marks, spray-painted graffiti and X-codes on doors, oil stains
+
+*Weather cycle (done)*
+- [x] Weather comes in spells (`Weather.ts`, `GameplayConfig.weather.spells`): about 1–2.5 game days of **clear** weather (hazy sunshine, no rain day or night), then about 1–1.5 days of **storm** (dark sky, showers day and night, thunder). A run starts clear; the sky covers over or clears in about 2 game hours, with a HUD message when the weather turns. Multiplayer hosts send their cloud cover too. Debug panel: "weather spell".
+- [ ] Save the current spell with a saved run (a continued run starts clear now)
+- [ ] More kinds later: snow, thick fog, dust storms
+
+*4. Atmosphere (shaders and particles, no models)*
+- [ ] Ground fog in low areas and at dusk; thicker distance haze (which also lets us draw less far)
+- [ ] Ash or dust particles floating around the camera (one particle system that follows the player)
+- [ ] Smoke columns on the horizon: a few billboards rising from distant burning towns
+- [ ] Fires at night: an orange glow on the horizon, burning barrels in some colonies (at most 2–3 real point lights, near the player only)
+- [ ] Darker nights: almost no working lights; a rare flickering street light or one lit window
+- [ ] The flying birds become crows circling over bodies and wrecks (same system, new look)
+
+*5. Story details (cheap, strong effect)*
+- [ ] Evacuation jams: cars bumper-to-bumper heading out of town, doors open
+- [ ] Barricaded houses: planks on doors, furniture against windows
+- [ ] Small survivor camps: a dead campfire, a tent, scattered supplies (good loot spots)
+- [ ] Military: a rare crashed helicopter landmark, an abandoned army truck (the Ural model), sandbag walls
+- [ ] "MISSING" flyers and quarantine notices on poles and walls
+
+*6. Sound*
+- [ ] Distant screams, faint far-away gunshots, a car alarm looping in a town, wind through broken windows, creaking metal (short clips, no rendering cost)
+
+*Phone rules for the environment*
+- One draw call per prop type (instancing): a hundred wrecks cost the same as one.
+- One texture atlas (about 1024²) for all props; half size on Low.
+- Detail fades with distance and quality: decals, weeds and small debris only within about 60–100 m (fewer on Low); wrecks and smoke columns everywhere (cheap and visible).
+- Reuse before modelling: burnt versions of existing cars and dead versions of existing trees cost no download.
+- Each new prop under about 300–800 triangles; the whole pack under about 2 MB; no new real-time lights except 2–3 fire lights near the player.
+
+*Order:* colour grade and dead vegetation → ruined roads and aged, boarded houses → burnt wrecks and pile-ups → smoke columns, ash and ground fog → signs, barricades and blood decals → the rest.
+
+**Still to do: realistic blood**
+
+*Today (`gameplay/zombies/BloodFX.ts`):* bright red, glossy, slightly glowing (emissive) droplets made of low-poly balls, flat red pools that look the same from the first second to the last, and nothing on the car, the zombies, walls or the screen. It reads as red paint.
+
+*How realistic: grounded, not cartoon and not extreme.* Blood should look like the real thing: the right dark colour, wet when fresh, drying and darkening with time, and leaving stains on what it touches. Not dismemberment or medical-level detail: the horror comes from the aftermath (trails, stains, a bloody windscreen), not from showing more gore.
+
+*Look*
+- [ ] Real colours: fresh blood dark red (about #5a0000–#7a0a0a), not bright red; no emissive glow (it glowed in the dark)
+- [ ] Pools: wet and shiny at first, then over about 1–2 minutes they darken to brown-red (#3a0f0a), go matte and shrink a little at the edges. One shader with an age value per instance; no new textures
+- [ ] Pool shape: irregular edges and satellite drops around each pool (several splotch shapes in one small atlas instead of one)
+- [ ] Spatter that matches the hit: a cone of drops in the direction of the shot or impact, long streaks when the car is fast, a small puff for a bullet
+- [ ] Droplets: elongated streaks while flying (stretched along their speed) instead of round balls; they leave small marks where they land
+- [ ] Mist: darker, brief and thin, not a red cloud
+
+*Where it ends up*
+- [ ] On the car: blood builds up on the bumper, bonnet and windscreen as you hit zombies (a stain amount per area, blended in the car's material); rain slowly washes it off. The windscreen in hood view gets splatter you can see, wiped by rain
+- [ ] On zombies: wounds where they were shot (a darker patch at the hit point), bloody hands and mouths on some
+- [ ] On walls and the road: spatter decals behind a zombie shot near a wall; tyre tracks after driving through a pool (already partly there)
+- [ ] On the screen (on foot): a few drops on the screen edges when a zombie is shot close by or hits you, fading in about 2 s (this is also the "hurt" feedback)
+
+*Settings and limits*
+- [ ] A "Blood" setting: Full / Reduced (fewer drops, no chunks, darker and smaller) / Off (sparks or dust instead), for players who don't want gore and for app stores
+- [ ] Phones: on Low, fewer drops (about a third), no car stains or wall decals; pools and drying stay on (they're cheap)
+- [ ] Same draw-call budget as now (3 draw calls); the oldest marks fade first, so long runs don't build up a cost
 
 **Performance rules for this milestone**
 - Every new effect has a Low setting that is free or off; phones start on Low.
@@ -471,7 +551,7 @@ About 3 months to a released single-player game, then multiplayer.
 ---
 
 ## 7. Immediate Next Steps
-0. **Now: M11 — Survival Horror Update.** Order: phone performance fixes (lighter far trees, smaller textures on Low) → rule checks (no car repair, both health bars) → scary environment. On foot in multiplayer comes after.
+0. **Now: M11 — Survival Horror Update.** Order: phone performance fixes (lighter far trees, smaller textures on Low) → rule checks (no car repair, both health bars) → post-apocalyptic world (colour grade and dead vegetation first) → realistic blood. On foot in multiplayer comes after.
 1. M0–M9 are done; single-player is feature-complete. Remaining: M8 vehicle select (waits for a second vehicle model) and the M9 real-laptop profile; gamepad support is deliberately skipped.
 2. **M9.5 — lakes & water** (plan above) is the next content block.
 3. Then **M10 — multiplayer**, only once lakes are in and stable.

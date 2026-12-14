@@ -80,7 +80,8 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
         const coniferChance = Math.min(0.95, 0.12 + smooth(30, 190, s.height) * 0.8 + s.mountain * 0.6);
         const roll = r(4);
         let cat: number = VegCategory.Broadleaf, height = 7 + r(5) * 5;
-        if (roll < 0.035 + 0.05 * smooth(60, 200, s.height)) { cat = VegCategory.Bare; height = 6 + r(5) * 4; }
+        // A dying world: about a quarter of the trees are dead (more up high and in the plains).
+        if (roll < 0.22 + 0.08 * smooth(60, 200, s.height) + 0.1 * s.plains) { cat = VegCategory.Bare; height = 6 + r(5) * 5; }
         else if (roll < coniferChance) { cat = VegCategory.Conifer; height = 9 + r(5) * 8; }
         push(cat, r(6), wx, wz, 0.15, r(7) * Math.PI * 2, height, r(8));
     });

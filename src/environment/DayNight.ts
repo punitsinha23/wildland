@@ -59,22 +59,26 @@ export class DayNight {
         const golden = smooth(h, -0.05, 0.05) * (1 - smooth(h, 0.08, 0.35)); // sunrise / sunset glow
         s.golden = golden;
 
-        // Sun light: white-ish by day, orange low down, gone at night.
-        s.sunColor.setRGB(1, 0.94, 0.86, SRGB).lerp(_tmp.setRGB(1, 0.55, 0.28, SRGB), golden);
-        s.sunIntensity = 3.2 * smooth(h, -0.02, 0.2);
-        // Moon: faint blue light from the opposite side at night.
-        s.moonIntensity = 0.45 * (1 - s.daylight);
+        // After the end of the world: the sun comes through a haze of dust and smoke, so it's
+        // dimmer and yellower; the sky light is grey, not blue; the air is a dirty grey-brown.
+        // Sun light: pale yellow by day, deep orange low down, gone at night.
+        s.sunColor.setRGB(1, 0.9, 0.74, SRGB).lerp(_tmp.setRGB(1, 0.5, 0.24, SRGB), golden);
+        s.sunIntensity = 2.6 * smooth(h, -0.02, 0.2);
+        // Moon: faint cold light from the opposite side at night (dark nights: the dark is the danger).
+        s.moonIntensity = 0.3 * (1 - s.daylight);
 
-        s.hemiSky.setRGB(0.75, 0.85, 1, SRGB).lerp(_tmp.setRGB(0.95, 0.7, 0.55, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.18, 0.24, 0.4, SRGB), 1 - s.daylight);
-        s.hemiGround.setRGB(0.35, 0.29, 0.2, SRGB).lerp(_tmp.setRGB(0.05, 0.05, 0.07, SRGB), 1 - s.daylight);
-        s.hemiIntensity = 0.25 + 0.6 * s.daylight;
+        s.hemiSky.setRGB(0.66, 0.68, 0.7, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.13, 0.16, 0.24, SRGB), 1 - s.daylight);
+        s.hemiGround.setRGB(0.3, 0.26, 0.2, SRGB).lerp(_tmp.setRGB(0.04, 0.04, 0.05, SRGB), 1 - s.daylight);
+        s.hemiIntensity = 0.2 + 0.55 * s.daylight;
 
-        // Fog ≈ horizon colour: hazy blue by day, warm at sunset, deep blue at night.
-        s.fogColor.setRGB(0.76, 0.83, 0.88, SRGB).lerp(_tmp.setRGB(0.86, 0.66, 0.52, SRGB), golden).lerp(_tmp.setRGB(0.035, 0.05, 0.09, SRGB), 1 - s.daylight);
+        // Fog ≈ horizon colour: dusty grey-brown by day, rust at sunset, near black at night.
+        s.fogColor.setRGB(0.6, 0.58, 0.54, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.02, 0.024, 0.034, SRGB), 1 - s.daylight);
 
         s.headlights = 1 - smooth(h, -0.02, 0.12);
-        s.rayleigh = 1.6 + 2.4 * golden;
-        s.turbidity = 5 + 7 * golden;
+        // A paler, washed-out blue than a clean sky; not much more haze, though: in clear weather
+        // with the sun low, thick haze turns half the screen into glare.
+        s.rayleigh = 1.1 + 1.8 * golden;
+        s.turbidity = 6 + 4 * golden;
         s.exposure = 1 + 0.35 * (1 - s.daylight); // let the eye adapt a little at night
     }
 

@@ -738,6 +738,8 @@ export class Game {
         f.add(this.dayNight, 'timeScale', 0, 60, 1).name('game min / real s').onChange((v: number) => { s.timeScale = v; saveSettings(s); });
         f.add({ gameOver: () => this.endRun('Test: ended from the debug panel') }, 'gameOver').name('test game over');
         f.add(this.weather, 'force', ['auto', 'rain', 'clear']).name('weather');
+        f.add(this.weather, 'spell', ['clear', 'storm']).name('weather spell').listen().onChange((v: 'clear' | 'storm') => this.weather.setSpell(v));
+        f.add(this.weather, 'spellHours', 0, 72, 0.5).name('spell: hours left').listen();
         f.add(this.weather, 'rain', 0, 1).name('rain now').listen().disable();
         f.close();
         const g = this.debug.gui.addFolder('Survival');
@@ -2196,7 +2198,11 @@ export class Game {
         this.lastDaylight = light;
         // Weather: showers come and go while playing; rain tints the light, closes the fog in,
         // drums on the roof and makes the ground slippery.
-        if (this.weather.update(worldDt)) this.hud.toast('Rain — the ground is getting slippery', 2.6, 'rain');
+        // Spells of clear days and stormy days take turns (game hours: worldDt × game minutes per second / 60).
+        const news = this.weather.update(worldDt, worldDt * this.dayNight.timeScale / 60);
+        if (playing && news === 'storm') this.hud.toast('A storm is moving in — days of rain ahead', 3.2, 'rain');
+        else if (playing && news === 'clear') this.hud.toast('The storm is passing — clear skies ahead', 3.2, 'sun');
+        else if (news === 'rain') this.hud.toast('Rain — the ground is getting slippery', 2.6, 'rain');
         const strike = this.weather.lightning(playing ? dt : 0);
         if (strike !== null) this.audio?.thunder(strike);
         this.weather.tint(this.dayNight.state);

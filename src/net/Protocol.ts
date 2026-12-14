@@ -93,8 +93,8 @@ export type ServerMsg =
 export type GameMsg =
     /** Own car, ~20×/s. `ts` is the sender's clock (ms); `s` is a packed CarState. */
     | { k: 'car'; ts: number; s: number[] }
-    /** Host → guests, 1×/s: time of day (hours), game minutes per second, rain 0..1. */
-    | { k: 'env'; hour: number; timeScale: number; rain: number }
+    /** Host → guests, 1×/s: time of day (hours), game minutes per second, rain 0..1, cloud cover 0..1 (optional: older hosts don't send it). */
+    | { k: 'env'; hour: number; timeScale: number; rain: number; cloud?: number }
     // --- the shared horde (MP2): the host runs it, guests draw it ---
     /** Host → one guest, ~10×/s: the zombies near them (ZombieManager.snapshot). */
     | { k: 'zs'; s: number[] }
