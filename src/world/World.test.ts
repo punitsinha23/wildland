@@ -142,21 +142,21 @@ describe('Vegetation', () => {
 
     it('far-LOD chunks have no colliders for things the renderer hides', () => {
         const physics = new PhysicsWorld(1 / 60);
-        // A chunk with bare trees or logs (things the far models leave out).
-        const { veg } = chunkWith(new TerrainGenerator('wildlands'), (v) => count(v, [VegCategory.Bare, VegCategory.Log]) > 0);
+        // A chunk with logs (the far models leave them out; dead trees are drawn and solid far away).
+        const { veg } = chunkWith(new TerrainGenerator('wildlands'), (v) => count(v, [VegCategory.Log]) > 0);
         const body = (x: number) => physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(x, 0, 0));
         const near = addVegetationColliders(physics, body(0), veg, SIZE, 1, true);
         const far = addVegetationColliders(physics, body(1000), veg, SIZE, 1, false);
         let expectedFar = 0, hidden = 0;
         for (let i = 0; i < veg.length; i += VEG_STRIDE) {
             const cat = veg[i], sz = veg[i + 6];
-            if (cat === VegCategory.Broadleaf || cat === VegCategory.Conifer) expectedFar++;
-            else if (cat === VegCategory.Bare || cat === VegCategory.Log) hidden++;
+            if (cat === VegCategory.Broadleaf || cat === VegCategory.Conifer || cat === VegCategory.Bare) expectedFar++;
+            else if (cat === VegCategory.Log) hidden++;
             else if (cat === VegCategory.Rock && sz >= 1.2) expectedFar++;
             else if (cat === VegCategory.Rock && sz > 0.9) hidden++; // solid near; smaller rocks never are
         }
         expect(hidden).toBeGreaterThan(0);         // the chunk must have something to hide, or this proves nothing
-        expect(far.length).toBe(expectedFar);      // bare trees, logs and small rocks are not solid far away
+        expect(far.length).toBe(expectedFar);      // logs and small rocks are not solid far away
         expect(near.length).toBeGreaterThan(far.length);
     });
 

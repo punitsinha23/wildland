@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { setWeatheringOrigin } from '@/render/Weathering';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
@@ -140,6 +141,7 @@ export class ChunkManager {
     /** Floating-origin shift: move every chunk mesh and collider back by (dx, dz). */
     shift(dx: number, dz: number): void {
         this.terrainMaterial.setOriginOffset(this.origin.offsetX, this.origin.offsetZ);
+        setWeatheringOrigin(this.origin.offsetX, this.origin.offsetZ);
         for (const c of this.chunks.values()) {
             if (c.mesh) {
                 c.mesh.position.x -= dx;

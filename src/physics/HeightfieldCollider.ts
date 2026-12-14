@@ -27,7 +27,7 @@ export function createHeightfieldBody(physics: PhysicsWorld, heights: Float32Arr
  * Small rocks and saplings are left out so the car isn't stopped by every pebble.
  *
  * `near` must say whether the chunk is drawn at full detail (Vegetation's detailRing).
- * The far LOD hides some things (bare trees, logs, small rocks) to save triangles; those
+ * The far LOD hides some things (logs, small rocks) to save triangles; those
  * must not be solid, or the car hits trees that are not on screen.
  */
 export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.RigidBody, vegetation: Float32Array, size: number,
@@ -39,7 +39,7 @@ export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.Rigid
         // Same filter as Vegetation.rebuild: a tree the density setting hides must not be solid.
         if (cat <= VegCategory.Bare && vegetation[i + 7] > treeDensity) continue;
         // Same filter as the far LOD in Vegetation.rebuild: invisible things are not solid.
-        if (!near && (cat === VegCategory.Bare || cat === VegCategory.Log)) continue;
+        if (!near && cat === VegCategory.Log) continue; // dead (bare) trees are drawn far away too
         if (!near && cat === VegCategory.Rock && vegetation[i + 6] < 1.2) continue;
         const x = vegetation[i + 2] - half, y = vegetation[i + 3], z = vegetation[i + 4] - half;
         const rot = vegetation[i + 5], sz = vegetation[i + 6];

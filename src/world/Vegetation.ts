@@ -56,18 +56,25 @@ export class Vegetation {
         this.options = options;
         const byKind = (k: string) => assets.filter((a) => a.kind === k);
         const cheapest = (list: VegetationAsset[]) => list.length ? list.reduce((a, b) => (a.tris <= b.tris ? a : b)) : null;
+        // Dead and dying trees: the textured trees with most of their leaf cards cut away and the
+        // rest gone brown (a separate material, see treeMaterial): same meshes and textures,
+        // nothing new to download. Falls back to the old low-poly bare tree with no textured ones.
+        const dead: VegetationAsset[] = byKind('tree')
+            .filter((a) => a.parts.some((p) => p.alpha))
+            .map((a) => ({ ...a, name: a.name + '-dead', kind: 'bare' as const }));
+        const bare = dead.length ? dead : byKind('bare');
         this.near = {
             [VegCategory.Broadleaf]: byKind('tree'),
             // The textured tree packs have no conifers: mountain forests use the same trees.
             [VegCategory.Conifer]: byKind('conifer').length ? byKind('conifer') : byKind('tree'),
-            [VegCategory.Bare]: byKind('bare'),
+            [VegCategory.Bare]: bare,
             [VegCategory.Rock]: byKind('rock'),
             [VegCategory.Log]: [...byKind('log'), ...byKind('stump')],
         };
         this.far = {
             [VegCategory.Broadleaf]: cheapest(byKind('tree')),
             [VegCategory.Conifer]: cheapest(byKind('conifer').length ? byKind('conifer') : byKind('tree')),
-            [VegCategory.Bare]: null,                 // too thin to see far away
+            [VegCategory.Bare]: dead.length ? cheapest(dead) : null, // the old bare tree was too thin to see far away
             [VegCategory.Rock]: cheapest(byKind('rock')),
             [VegCategory.Log]: null,
         };
@@ -102,14 +109,17 @@ export class Vegetation {
      * Trees: wind sway, darker low down / lighter at the crown, and a little fill light inside the
      * canopy so the undersides aren't pitch black. Textured leaf cards are alpha-tested and two-sided.
      */
-    private treeMaterial(part: VegetationPart): THREE.MeshStandardMaterial {
-        const key = part.texture ? `${part.texture.uuid}|${part.alpha}` : 'flat';
+    private treeMaterial(part: VegetationPart, dead = false): THREE.MeshStandardMaterial {
+        const key = part.texture ? `${part.texture.uuid}|${part.alpha}|${dead && part.alpha}` : 'flat';
         let mat = this.treeMaterials.get(key);
         if (mat) return mat;
+        const dying = dead && part.alpha;
         mat = part.texture
             ? new THREE.MeshStandardMaterial({
                 map: part.texture, roughness: 0.85, metalness: 0,
-                alphaTest: part.alpha ? 0.45 : 0, side: part.alpha ? THREE.DoubleSide : THREE.FrontSide,
+                // Dying trees: only the densest bits of the leaf cards survive, and they're brown.
+                alphaTest: part.alpha ? (dying ? 0.93 : 0.45) : 0, side: part.alpha ? THREE.DoubleSide : THREE.FrontSide,
+                color: dying ? new THREE.Color(0.75, 0.5, 0.28) : new THREE.Color(1, 1, 1),
                 flatShading: !part.alpha,           // leaves come with soft crown normals
             })
             : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
@@ -130,7 +140,9 @@ export class Vegetation {
             shader.fragmentShader = shader.fragmentShader
                 .replace('#include <common>', '#include <common>\nuniform float uFill;\nvarying float vH;')
                 .replace('#include <color_fragment>', `#include <color_fragment>
-                    diffuseColor.rgb *= mix(0.72, 1.12, smoothstep(0.05, 0.95, vH));`)
+                    diffuseColor.rgb *= mix(0.72, 1.12, smoothstep(0.05, 0.95, vH));
+                    ${part.alpha ? `// Tired leaves: the fresh green drained towards olive and straw.
+                    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))) * vec3(1.15, 1.0, 0.62), 0.4);` : ''}`)
                 .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
                     totalEmissiveRadiance += diffuseColor.rgb * uFill;`);
             // Cut-out leaves fade to nothing in the smaller mip levels (the alpha averages out), so
@@ -142,6 +154,7 @@ export class Vegetation {
                     float mip = max(0.0, 0.5 * log2(max(dot(ddx, ddx), dot(ddy, ddy))));
                     diffuseColor.a *= 1.0 + mip * 0.3;`);
         };
+        if (dying) mat.customProgramCacheKey = () => 'dying-leaves';
         this.treeMaterials.set(key, mat);
         return mat;
     }
@@ -236,9 +249,15 @@ export class Vegetation {
                 q.setFromAxisAngle(up, l[j + 3]);
                 s.setScalar(l[j + 4]);
                 m.compose(p, q, s);
-                // A little colour variation so a forest isn't a wall of clones.
-                const v = 0.86 + l[j + 5] * 0.24;
-                tint.setRGB(v, v * (0.97 + l[j + 5] * 0.05), v);
+                // Colour variation so a forest isn't a wall of clones, and a dying world: many
+                // trees olive or browning; dead ones grey and bleached.
+                const pick = l[j + 5];
+                const v = 0.86 + pick * 0.24;
+                const sick = (pick * 7.13) % 1;
+                if (asset.kind === 'bare') tint.setRGB(0.8 * v, 0.76 * v, 0.72 * v);
+                else if (sick < 0.35) tint.setRGB(v * 1.12, v * 0.82, v * 0.45);     // browning
+                else if (sick < 0.7) tint.setRGB(v * 1.02, v * 0.92, v * 0.6);       // olive, tired
+                else tint.setRGB(v * 0.9, v * 0.88, v * 0.72);
                 for (const mesh of meshes) { mesh.setMatrixAt(k, m); mesh.setColorAt(k, tint); }
             }
             for (const mesh of meshes) {
@@ -260,7 +279,7 @@ export class Vegetation {
         }
         const capacity = Math.max(64, Math.ceil(count * 1.5));
         const isTree = asset.kind === 'tree' || asset.kind === 'conifer' || asset.kind === 'bare';
-        const material = isTree ? this.treeMaterial(part) : asset.kind === 'rock' ? this.rockMaterial : this.solidMaterial;
+        const material = isTree ? this.treeMaterial(part, asset.kind === 'bare') : asset.kind === 'rock' ? this.rockMaterial : this.solidMaterial;
         const next = new THREE.InstancedMesh(part.geometry, material, capacity);
         next.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         next.setColorAt(0, new THREE.Color(1, 1, 1)); // allocate instanceColor
