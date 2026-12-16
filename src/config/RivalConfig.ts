@@ -17,8 +17,6 @@ export const RivalConfig = {
     ] as RivalType[],
 
     spawn: {
-        /** TESTING: this many rivals right next to you as a run starts. Set to 0 for the real game. */
-        testAtStart: 0,
         /** Most alive at once. */
         maxDay: 2,
         maxNight: 1,

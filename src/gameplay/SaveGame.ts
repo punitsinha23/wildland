@@ -272,7 +272,3 @@ export function loadCoopWorld(store: SaveService = saves): CoopWorld | null {
     const room = isRecord(raw) && typeof raw.room === 'string' && /^[A-Z]{4}$/.test(raw.room) ? raw.room : null;
     return { ...s, room };
 }
-
-export function clearCoopWorld(store: SaveService = saves): boolean {
-    return store.remove(COOP_WORLD_KEY);
-}

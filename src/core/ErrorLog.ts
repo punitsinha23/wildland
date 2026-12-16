@@ -64,20 +64,6 @@ function record(entry: LoggedError): void {
     report(entry);
 }
 
-/** Errors kept from this and earlier sessions (most recent last). */
-export function recentErrors(): LoggedError[] {
-    return [...buffer];
-}
-
-export function clearErrors(): void {
-    buffer.length = 0;
-    try {
-        localStorage.removeItem(STORAGE_KEY);
-    } catch {
-        /* blocked */
-    }
-}
-
 /** Install the global handlers once. Call before the game starts. */
 export function installErrorLogging(): void {
     if (installed || typeof window === 'undefined') return;

@@ -195,8 +195,6 @@ export class Game {
     private smokeTimer = 0;
     /** Told the player (once) that they're out of fuel but not out of the game. */
     private strandedTold = false;
-    /** Testing: rivals still to put next to the player this run (RivalConfig.spawn.testAtStart). */
-    private testRivals = RivalConfig.spawn.testAtStart;
     private blood: BloodFX;
     private explosions: Explosions;
     private houses?: Houses;
@@ -480,7 +478,6 @@ export class Game {
         this.watching = -1;
         this.wasHost = session.isHost;
         this.rivals.clear();
-        this.testRivals = 0;
         this.found.enabled = false; // everyone stays in their own car for now
         this.net = new NetPlay(session, match, {
             scene: this.scene, physics: this.physics, origin: this.world.origin, camera: this.camera,
@@ -919,7 +916,6 @@ export class Game {
             this.zombies?.clear();
         }
         this.rivals.clear();
-        this.testRivals = this.net ? 0 : RivalConfig.spawn.testAtStart;
         this.blood.clear();
         this.explosions.clear();
         this.weapons.reset();
@@ -1525,13 +1521,6 @@ export class Game {
 
     /** Rival survivors: drive them, then turn what they did into damage, sounds, loot and coins. */
     private updateRivals(dt: number): void {
-        if (this.testRivals > 0) {
-            // Ahead, left and right in turn. (spawn gives null until the models have loaded: try again next frame.)
-            const { types } = RivalConfig, p = this.vehicle.position, o = this.world.origin;
-            const a = this.vehicle.yaw + (this.testRivals % 2 ? 0.5 : -0.5);
-            const x = o.toWorldX(p.x) + Math.sin(a) * 25, z = o.toWorldZ(p.z) + Math.cos(a) * 25;
-            if (this.rivals.spawn(types[this.testRivals % types.length], x, z, GameplayConfig.difficultyLevels[this.difficulty].rivals)) this.testRivals--;
-        }
         const v = this.walker ? { x: 0, z: 0 } : this.vehicle.body.linvel();
         const r = this.rivals.update(dt, {
             player: this.me, playerVX: v.x, playerVZ: v.z,
