@@ -102,7 +102,7 @@ kbd { border-radius: 2px; border-color: rgba(236, 226, 204, 0.3); background: rg
 .garage .panel-scroll::-webkit-scrollbar-thumb:hover { background: var(--ui-accent); }
 .garage .panel-scroll::-webkit-scrollbar-corner { background: transparent; }
 .bank { font: 500 22px var(--ui-head); letter-spacing: 0.04em; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(236, 226, 204, 0.12); border-radius: 0; }
-.bank .icon, .bank-chip .icon, .cost .icon, .earned .icon { color: var(--ui-gold); }
+.bank .icon, .cost .icon, .earned .icon { color: var(--ui-gold); }
 .upgrade-card { background: rgba(236, 226, 204, 0.035); border-color: rgba(236, 226, 204, 0.1); border-radius: 0; }
 .upgrade-card:not(.vehicle-card):hover, .upgrade-card:not(.vehicle-card):focus-within,
 .vehicle-card:hover, .vehicle-card:focus-within { border-color: rgba(227, 33, 26, 0.55); background-color: rgba(196, 20, 14, 0.07); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45); }
@@ -123,8 +123,6 @@ kbd { border-radius: 2px; border-color: rgba(236, 226, 204, 0.3); background: rg
 .coming-soon-card { border-color: rgba(236, 226, 204, 0.2); background: rgba(236, 226, 204, 0.02); }
 .upgrade-card.coming-soon-card:hover { border-color: rgba(236, 226, 204, 0.28); background: rgba(236, 226, 204, 0.03); }
 .coming-soon-mark { border-radius: 0; border-color: rgba(227, 33, 26, 0.45); color: var(--ui-accent-hi); }
-.garage-sub { font-family: var(--ui-head); letter-spacing: 0.2em; }
-.garage-sub .icon { color: var(--ui-gold); }
 
 /* ---------- "How to survive" ---------- */
 .guide-goal { font: 500 18px var(--ui-head); letter-spacing: 0.04em; color: #f0cf8a; }

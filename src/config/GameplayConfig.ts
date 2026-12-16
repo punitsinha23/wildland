@@ -65,9 +65,9 @@ export const GameplayConfig = {
         nightMax: 45,
         /** Most zombies hanging on the truck at once; the rest crowd round and block. */
         maxGrabbers: 12,
-        /** Night spawn distance in metres; daytime uses a shorter 80–140 m ring. */
-        spawnMin: 100,
-        spawnMax: 300,
+        /** Night spawn distance in metres (they're slow: much further and they'd never arrive); daytime uses an 80–140 m ring. */
+        spawnMin: 60,
+        spawnMax: 150,
         /** Zombies further than this from the car are recycled. */
         despawnDistance: 340,
         /** Seconds between spawns while below the target (halved at night). */
@@ -110,60 +110,17 @@ export const GameplayConfig = {
         coinsPerDrop: 10,
         weaponDropChance: 0.025,
         fuelDropChance: 0.015,
-        /** Bullets it takes to kill a runner or walker (picked per zombie), and a crawler. */
+        /** Bullets it takes to kill a man or woman (picked per zombie), and a crawler. */
         bulletsMin: 2,
         bulletsMax: 3,
         crawlerBullets: 2,
-        /** …and a soldier, in his body armour: at least, at most. */
-        soldierBullets: [5, 6] as [number, number],
         /**
-         * Which kinds spawn, by share of new zombies: by day only runners (a few, they chase you
-         * until you get away); at night mostly runners with walkers, a few crawlers and the odd soldier.
+         * Which kinds spawn, by share of new zombies: men and women alike, with a few crawlers at night.
          * `maxCrawlers` caps crawlers alive at once.
          */
-        mixDay: { runner: 1, walker: 0, crawler: 0, soldier: 0 },
-        mixNight: { runner: 0.55, walker: 0.24, crawler: 0.13, soldier: 0.08 },
+        mixDay: { woman: 0.5, man: 0.5, crawler: 0 },
+        mixNight: { woman: 0.44, man: 0.43, crawler: 0.13 },
         maxCrawlers: 4,
-        /**
-         * The boss: a brute (one and a half times a normal zombie) that comes `minPerNight`–`maxPerNight` times
-         * on some nights, at random. Too tough to run over: ramming hurts it a bit and the truck a lot. It
-         * smashes the truck over with both arms, after a wind-up long enough to drive out from under.
-         */
-        boss: {
-            /** Chance that a night has a boss at all (0 = never, 1 = every night). */
-            nightChance: 0.4,
-            minPerNight: 1,
-            maxPerNight: 2,
-            /** Seconds after nightfall the first one comes, and from one to the next. */
-            firstDelay: [12, 30] as [number, number],
-            nextDelay: [120, 300] as [number, number],
-            /** Outrun it (despawnDistance) and it's back behind you this much later, as wounded as it was. */
-            returnDelay: 10,
-            /** Rifle bullets it takes; what a grenade, rocket or crawler blast counts for; and a ram, per m/s. */
-            health: 150,
-            blastDamage: 12,
-            ramDamagePerSpeed: 0.3,
-            /** Ramming it costs the truck this much health per m/s, bounces it back, and counts at most this often (s). */
-            ramHurtPerSpeed: 0.006,
-            ramCooldown: 1,
-            /** Starts a smash within this gap to the truck (m)… its arms reach this far. */
-            attackRange: 1.3,
-            slamReach: 2.4,
-            /** Length of the smash (the boss model's attack clip) and when in it the blow lands (s). */
-            swingSeconds: 1.6,
-            slamAt: 0.93,
-            /** Health one smash costs, and how it throws the truck (m/s: away, up) and rolls it (rad/s): one hit flips it. */
-            slamDamage: 0.2,
-            slamPush: 5,
-            slamLift: 5,
-            slamRoll: 4.5,
-            /** After a hit it stands over you this long (s) before the next: time to flip the truck back and go. */
-            restAfterHit: 4,
-            /** How hard it is to push out of the way, in ordinary zombies. */
-            bulk: 10,
-            /** Reward for killing it. */
-            coins: 150,
-        },
         /**
          * Tunnels are always night: zombies lurk in them at any hour, with night senses, speed and
          * herding, for as long as they're inside. One per `metresEach` of bore, up to `max`.
@@ -181,55 +138,36 @@ export const GameplayConfig = {
     },
 
     /**
-     * The kinds of zombie. Speeds in m/s, distances in m. Every kind but the boss can be run over;
-     * `runner` and `walker` grab and claw at a slow truck, a `crawler` blows up next to it.
+     * The kinds of zombie. Speeds in m/s, distances in m. They shamble, day and night: nobody runs.
+     * Any of them can be run over; men and women grab and claw at a slow truck, a `crawler` blows up next to it.
      */
     zombieTypes: {
-        runner: {
-            model: 'models/zombie', texture: 'textures/zombie.png', emissive: 'textures/zombie_emission.png' as string | null, gltfUVs: false,
-            // By day: notice you within 25 m and sprint after you, but give up once you're ~45 m
+        woman: {
+            model: 'models/zombie-woman', texture: 'textures/zombie-woman.webp',
+            // By day: notices you within 25 m and comes after you, but gives up once you're ~45 m
             // away (1.8 × notice) — get away and they stop. At night: relentless herd.
-            walkSpeed: 1.1, chaseSpeedDay: 4.5, chaseSpeedNight: 5.6,
+            walkSpeed: 0.6, chaseSpeedDay: 0.95, chaseSpeedNight: 1.3,
             noticeDay: 25, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
             radius: 0.35, clawMultiplier: 1,
         },
-        walker: {
-            // Slow and dogged: walks after you day and night, never runs, rarely gives up.
-            model: 'models/walker', texture: 'textures/walker.jpg', emissive: null as string | null, gltfUVs: true,
-            walkSpeed: 0.8, chaseSpeedDay: 1.2, chaseSpeedNight: 1.5,
-            noticeDay: 22, noticeNight: 60, dayPatience: 25, herds: false, grabs: true, explodes: false,
-            radius: 0.35, clawMultiplier: 0.5,
+        man: {
+            // Heavier and a little slower, but he hits as hard.
+            model: 'models/zombie-man', texture: 'textures/zombie-man.webp',
+            walkSpeed: 0.5, chaseSpeedDay: 0.85, chaseSpeedNight: 1.15,
+            noticeDay: 25, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
+            radius: 0.35, clawMultiplier: 1,
         },
         crawler: {
             // Crawls at the truck and blows up next to it — taking any zombies nearby with it.
-            model: 'models/crawler', texture: 'textures/crawler.jpg', emissive: null as string | null, gltfUVs: true,
-            walkSpeed: 0.5, chaseSpeedDay: 1.0, chaseSpeedNight: 1.4,
+            model: 'models/zombie-crawler', texture: 'textures/zombie-man.webp',
+            walkSpeed: 0.4, chaseSpeedDay: 0.7, chaseSpeedNight: 0.95,
             noticeDay: 30, noticeNight: 70, dayPatience: 40, herds: false, grabs: false, explodes: true,
             radius: 0.5, clawMultiplier: 0,
-        },
-        boss: {
-            // The brute (see zombies.boss): hunts you from anywhere, all night, and never gives up.
-            model: 'models/boss', texture: 'textures/boss.jpg', emissive: null as string | null, gltfUVs: true,
-            walkSpeed: 1.3, chaseSpeedDay: 3, chaseSpeedNight: 3.4,
-            noticeDay: 400, noticeNight: 400, dayPatience: 1e9, herds: false, grabs: false, explodes: false,
-            radius: 0.6, clawMultiplier: 0,
-        },
-        soldier: {
-            // Night only. Slower than a runner but armoured (zombies.soldierBullets), and he hits harder.
-            model: 'models/soldier', texture: 'textures/soldier.jpg', emissive: null as string | null, gltfUVs: true,
-            walkSpeed: 1.1, chaseSpeedDay: 3.4, chaseSpeedNight: 4.4,
-            noticeDay: 30, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
-            radius: 0.38, clawMultiplier: 1.5,
         },
     },
 
     /** The roof gun and grenades. */
     weapons: {
-        /** Every run starts with the rifle and this many rounds (0 = no gun until you find one). */
-        startAmmo: 60,
-        /** Rounds per rifle pickup, and the most you can carry. */
-        ammoPerPickup: 60,
-        maxAmmo: 300,
         maxGrenades: 5,
         /** Shots per second while F is held. */
         fireRate: 6,
@@ -244,10 +182,6 @@ export const GameplayConfig = {
         throwRange: 22,
         /** With this many zombies within 6 m of the truck, the grenade goes down right beside you. */
         surroundedCount: 3,
-        /** Shots leave from the front side windows (truck space, m): half-width, height, forward. */
-        windowSide: 1.02,
-        windowHeight: 1.05,
-        windowForward: 0.35,
     },
 
     /** Crawler blasts and grenades. */

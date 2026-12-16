@@ -1,0 +1,131 @@
+{
+ "vertices": 5514,
+ "triangles": 8228,
+ "bones": 16,
+ "animTexture": {
+  "width": 48,
+  "height": 463,
+  "format": "RGBA half float"
+ },
+ "height": 1.95,
+ "footY": 0,
+ "clips": [
+  {
+   "name": "idle",
+   "start": 0,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true
+  },
+  {
+   "name": "idle",
+   "start": 154,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true
+  },
+  {
+   "name": "walk",
+   "start": 0,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true
+  },
+  {
+   "name": "walk",
+   "start": 154,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true
+  },
+  {
+   "name": "run",
+   "start": 0,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true
+  },
+  {
+   "name": "run",
+   "start": 154,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true
+  },
+  {
+   "name": "attack",
+   "start": 0,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true
+  },
+  {
+   "name": "attack",
+   "start": 154,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true
+  },
+  {
+   "name": "fallBack",
+   "start": 308,
+   "frames": 155,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": false
+  },
+  {
+   "name": "fallForward",
+   "start": 308,
+   "frames": 155,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": false
+  }
+ ],
+ "layout": {
+  "position": {
+   "offset": 0,
+   "length": 16542,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 66168,
+   "length": 16542,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 132336,
+   "length": 11028,
+   "type": "Float32Array"
+  },
+  "skinIndex": {
+   "offset": 176448,
+   "length": 22056,
+   "type": "Uint8Array"
+  },
+  "skinWeight": {
+   "offset": 198504,
+   "length": 22056,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 286728,
+   "length": 24684,
+   "type": "Uint16Array"
+  },
+  "anim": {
+   "offset": 336096,
+   "length": 88896,
+   "type": "Uint16Array"
+  }
+ }
+}

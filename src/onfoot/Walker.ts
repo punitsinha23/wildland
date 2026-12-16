@@ -30,7 +30,7 @@ export class Walker {
     private physics: PhysicsWorld;
     private env: WalkGround;
     private vel = new THREE.Vector3();
-    /** Thrown by a boss: dies away by itself. */
+    /** Thrown by a blast: dies away by itself. */
     private push = new THREE.Vector3();
     private prev = new THREE.Vector3();
     private curr = new THREE.Vector3();

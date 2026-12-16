@@ -224,7 +224,7 @@ describe('zombies and a person on foot', () => {
 
     it('a bullet hits the first zombie on its line, and misses beside, above and behind', () => {
         const { zm, put } = setup();
-        const far = put('runner', 0, 20), near = put('runner', 0.2, 10);
+        const far = put('woman', 0, 20), near = put('woman', 0.2, 10);
         const dir = new THREE.Vector3(0, 0, 1);
         const hit = zm.rayTarget(eye, dir, 50)!;
         expect(hit.handle).toBe(near);
@@ -246,7 +246,7 @@ describe('zombies and a person on foot', () => {
 
     it('zombies have to come right up to a person, claw even at a running one, and are never run over', () => {
         const { zm, pool, put, ctx } = setup();
-        const i = put('runner', 0, 2.4, 'chase');
+        const i = put('woman', 0, 2.4, 'chase');
         expect(zm.update(DT, ctx(true)).attackers).toBe(0); // the truck's bumper would be within reach here
         Object.assign(pool[i], { z: 1, x: 0, state: 'chase' });
         let attackers = 0, kills = 0;

@@ -36,7 +36,7 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     },
     night: {
         title: 'Night: the horde wakes',
-        text: () => 'They sprint and never give up. Keep moving, don\'t get cornered, and shoot crawlers before they reach you: they explode.',
+        text: () => 'They\'re slow, but they never give up. Keep moving, don\'t get surrounded, and shoot crawlers before they reach you: they explode.',
     },
     getOut: {
         title: 'You can get out',

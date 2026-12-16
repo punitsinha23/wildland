@@ -57,7 +57,7 @@ export const Weapons: WeaponDef[] = [
     },
     {
         id: 'hmg', name: 'Heavy MG', price: 1600,
-        blurb: 'Twice the punch of the light gun. Runners drop in one burst.',
+        blurb: 'Twice the punch of the light gun. Zombies drop in one burst.',
         icon: 'lmg', model: 'hmg', shot: 'bullet',
         fireRate: 8, range: 50, damage: 2,
         ammo: { start: 120, perPickup: 100, max: 400 },

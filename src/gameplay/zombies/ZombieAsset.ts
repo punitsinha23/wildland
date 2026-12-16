@@ -8,18 +8,26 @@ export interface ZombieClip {
     fps: number;
     duration: number;
     loop: boolean;
+    /** Walking clips: the speed (m/s) at which the feet don't slide. */
+    pace?: number;
 }
 export type ClipName = 'idle' | 'walk' | 'run' | 'attack' | 'fallBack' | 'fallForward';
 
-/** The zombie as built by scripts/build-zombie.mjs: one skinned geometry + baked animations. */
+/** The zombie as built by scripts/build-people.mjs: one skinned geometry + baked animations. */
 export interface ZombieAsset {
     geometry: THREE.BufferGeometry;
     /** Bone matrices per frame: row = frame, 3 RGBA texels per bone. */
     animTexture: THREE.DataTexture;
-    clips: Record<ClipName, ZombieClip>;
+    /** One or more ways to do each move (see `variant`). */
+    clips: Record<ClipName, ZombieClip[]>;
     map: THREE.Texture;
-    emissiveMap: THREE.Texture | null;
     height: number;
+}
+
+/** Which of a zombie's clips for a move goes with its `gait` (any whole number). */
+export function variant(asset: ZombieAsset, name: ClipName, gait: number): ZombieClip {
+    const all = asset.clips[name];
+    return all[gait % all.length];
 }
 
 interface Entry { offset: number; length: number }
@@ -30,20 +38,32 @@ interface Meta {
     layout: Record<'position' | 'normal' | 'uv' | 'skinIndex' | 'skinWeight' | 'index' | 'anim', Entry & { type: string }>;
 }
 
-/** Load public/<base>.json + .bin and the textures (emissive optional: glowing eyes). */
-/** `flipY`: false for models that came from glTF (their UVs expect the image top row at v = 0). */
-export async function loadZombieAsset(base: string, texture: string, emissive: string | null, flipY = true): Promise<ZombieAsset> {
+/** Zombies that share a picture share one copy of it. */
+const textures = new Map<string, Promise<THREE.Texture>>();
+
+function loadTexture(url: string): Promise<THREE.Texture> {
+    let texture = textures.get(url);
+    if (!texture) {
+        texture = new THREE.TextureLoader().loadAsync(url).then((map) => {
+            map.colorSpace = THREE.SRGBColorSpace;
+            map.flipY = false; // glTF UVs: the image's top row is v = 0
+            map.anisotropy = 4;
+            return map;
+        });
+        texture.catch(() => textures.delete(url)); // a later try may do better
+        textures.set(url, texture);
+    }
+    return texture;
+}
+
+/** Load public/<base>.json + .bin and the texture. */
+export async function loadZombieAsset(base: string, texture: string): Promise<ZombieAsset> {
     const root = import.meta.env.BASE_URL;
-    const [meta, bin] = await Promise.all([
+    const [meta, bin, map] = await Promise.all([
         fetch(root + base + '.json').then((r) => { if (!r.ok) throw new Error(`${base}.json: HTTP ${r.status}`); return r.json() as Promise<Meta>; }),
         fetch(root + base + '.bin').then((r) => { if (!r.ok) throw new Error(`${base}.bin: HTTP ${r.status}`); return r.arrayBuffer(); }),
+        loadTexture(root + texture),
     ]);
-    const tl = new THREE.TextureLoader();
-    const [map, emissiveMap] = await Promise.all([tl.loadAsync(root + texture), emissive ? tl.loadAsync(root + emissive) : null]);
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.flipY = flipY;
-    if (emissiveMap) emissiveMap.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 4;
 
     const L = meta.layout;
     const f32 = (e: Entry) => new Float32Array(bin, e.offset, e.length);
@@ -67,6 +87,7 @@ export async function loadZombieAsset(base: string, texture: string, emissive: s
     animTexture.minFilter = animTexture.magFilter = THREE.NearestFilter;
     animTexture.needsUpdate = true;
 
-    const clips = Object.fromEntries(meta.clips.map((c) => [c.name, c])) as Record<ClipName, ZombieClip>;
-    return { geometry, animTexture, clips, map, emissiveMap, height: meta.height };
+    const clips = {} as Record<ClipName, ZombieClip[]>;
+    for (const c of meta.clips) (clips[c.name] ??= []).push(c);
+    return { geometry, animTexture, clips, map, height: meta.height };
 }
