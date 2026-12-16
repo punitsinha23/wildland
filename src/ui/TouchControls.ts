@@ -1,5 +1,6 @@
 import { h } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
+import { Joystick } from '@/ui/Joystick';
 import type { Action, InputManager } from '@/input/InputManager';
 
 /** A thumb zone; a finger can slide between the buttons of one zone without lifting. */
@@ -10,15 +11,19 @@ interface Btn { el: HTMLButtonElement; action: Action; zone: Zone }
 /**
  * On-screen controls for phones and tablets.
  *
- *   left thumb:  accelerate / brake-reverse (with boost and handbrake beside them)
- *   right thumb: steer left / right, with shoot / grenade / camera just above
- *   above the pedals: refuel (pour a carried can) and repair (use a carried kit), with counts
+ *   in the car   left thumb: up / down arrows (gas, brake-reverse), boost and handbrake beside them
+ *                right thumb: left / right arrows to steer, shoot and grenade just above
+ *   on foot      left thumb: a stick to walk and run (ui/Joystick.ts)
+ *                right thumb: shoot (dragging it aims, too), grenade, jump; drag anywhere else to look
+ *   both         a column beside the right thumb: car, switch weapon, camera or guns away;
+ *                refuel and first aid, with counts, beside the left thumb
  *
- * Every button holds its action in the InputManager exactly like its key would, so the
- * game doesn't know (or care) whether a key or a thumb is driving. In the drive and steer
- * zones a finger can slide from one button to the next (gas → brake, left → right) the way
- * thumbs naturally rock; action buttons never pick up a sliding finger, so a grenade is
- * only thrown on purpose. Shoot and grenade only show while there's something to use.
+ * Every button has its own place (ui.css), so nothing moves when another one comes or goes.
+ * Buttons hold their action in the InputManager exactly like a key would, so the game doesn't
+ * know (or care) whether a key or a thumb is driving. In the drive and steer zones a finger can
+ * slide from one button to the next (gas → brake, left → right) the way thumbs naturally rock;
+ * action buttons never pick up a sliding finger, so a grenade is only thrown on purpose. Shoot
+ * and grenade only show while there's something to use.
  *
  * Flipping the truck back over uses the existing "Flip upright" button, which appears
  * by itself when the truck is stuck on its side or roof. Holding the phone upright is
@@ -30,6 +35,13 @@ export class TouchControls {
     private byEl = new Map<Element, Btn>();
     /** The button each finger (pointer id) is holding. */
     private fingers = new Map<number, Btn>();
+    private stick: Joystick;
+    private driving: Btn[];
+    private jump: Btn;
+    private onFoot: boolean | null = null;
+    /** The finger on the shoot button, where it was last: on foot, dragging it aims. */
+    private aim: { id: number; x: number; y: number } | null = null;
+    private onLook: (dx: number, dy: number) => void;
     private fire: Btn;
     private switchWeapon: Btn;
     private grenade: Btn;
@@ -41,8 +53,11 @@ export class TouchControls {
     private refuelBtn: Btn;
     private repairBtn: Btn;
 
-    constructor(input: InputManager) {
+    /** `onLook`: a finger holding the shoot button on foot moved this far (px). */
+    constructor(input: InputManager, onLook: (dx: number, dy: number) => void) {
         this.input = input;
+        this.onLook = onLook;
+        this.stick = new Joystick(input);
         document.body.classList.add('touch');
 
         const gas = this.button('forward', 'drive', 'tc-gas', chevron(-90), 'Accelerate');
@@ -51,6 +66,8 @@ export class TouchControls {
         const handbrake = this.button('handbrake', 'drive', 'tc-handbrake', icon('handbrake'), 'Handbrake');
         const left = this.button('left', 'steer', 'tc-left', chevron(180), 'Steer left');
         const right = this.button('right', 'steer', 'tc-right', chevron(0), 'Steer right');
+        this.driving = [gas, brake, boost, handbrake, left, right];
+        this.jump = this.button('handbrake', 'actions', 'tc-jump', chevron(-90), 'Jump');
         this.camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
         this.useCar = this.button('enterExit', 'actions', 'tc-car', icon('car'), 'Get out of the car / get in');
         this.holster = this.button('holster', 'actions', 'tc-holster', icon('hand'), 'Put the guns away / take one out');
@@ -63,9 +80,10 @@ export class TouchControls {
         this.repairBtn.el.append(this.repairCount);
 
         this.el = h('div', { class: 'touch-controls' },
+            this.stick.el,
             this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
-            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.switchWeapon.el, this.grenade.el, this.fire.el),
+            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.switchWeapon.el, this.grenade.el, this.jump.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
         );
         this.el.hidden = true;
@@ -78,15 +96,22 @@ export class TouchControls {
     setVisible(show: boolean): void {
         if (!show) {
             for (const id of [...this.fingers.keys()]) this.lift(id);
+            this.stick.release();
             this.input.clearPresses();
         }
         this.el.hidden = !show;
     }
 
-    /** On foot there's no camera to change, but guns to put away; the car button shows when you can get out, or in. */
+    /** At the wheel: the arrows. On foot: the stick, a jump button, and guns to put away. The car button shows when you can get out, or in. */
     setOnFoot(onFoot: boolean, canUseCar: boolean): void {
-        this.show(this.camera, !onFoot);
         this.show(this.useCar, canUseCar);
+        if (onFoot === this.onFoot) return;
+        this.onFoot = onFoot;
+        this.el.classList.toggle('on-foot', onFoot);
+        this.stick.setVisible(onFoot);
+        for (const b of this.driving) this.show(b, !onFoot);
+        this.show(this.camera, !onFoot);
+        this.show(this.jump, onFoot);
         this.show(this.holster, onFoot);
     }
 
@@ -135,9 +160,14 @@ export class TouchControls {
             e.stopPropagation(); // not a camera drag
             z.setPointerCapture(e.pointerId);
             this.hold(e.pointerId, b);
+            if (b === this.fire) this.aim = { id: e.pointerId, x: e.clientX, y: e.clientY };
         });
         z.addEventListener('pointermove', (e) => {
-            const cur = this.fingers.get(e.pointerId);
+            const cur = this.fingers.get(e.pointerId), aim = this.aim;
+            if (cur === this.fire && aim?.id === e.pointerId) {
+                if (this.onFoot) this.onLook(e.clientX - aim.x, e.clientY - aim.y);
+                aim.x = e.clientX; aim.y = e.clientY;
+            }
             if (!cur || cur.zone === 'actions') return;
             // Off every button (a thumb drifting past the edge) keeps the current press.
             const b = this.at(e);

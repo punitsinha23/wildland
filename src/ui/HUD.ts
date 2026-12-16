@@ -199,8 +199,8 @@ export class HUD {
             this.spectateEl,
             this.toastEl,
             this.bannerEl,
-            this.prompts,
-            this.refuelBar,
+            // On touch screens these stack up between the thumbs; elsewhere each has its own place.
+            h('div', { class: 'mid' }, this.prompts, this.refuelBar, this.subtitle),
             this.reticle,
             this.crosshair,
             h('div', { class: 'corner' },
@@ -210,7 +210,6 @@ export class HUD {
                         h('div', {}, this.speed, h('span', { class: 'unit' }, 'km/h')),
                         h('div', { class: 'gear-row' }, this.gear, h('div', { class: 'boost', title: 'Boost' }, this.boostFill))),
                     this.gun)),
-            this.subtitle,
             this.help,
             this.minimap.el,
         );

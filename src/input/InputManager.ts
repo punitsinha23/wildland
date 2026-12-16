@@ -88,6 +88,8 @@ export class InputManager {
     /** Actions held / just pressed through on-screen (touch) buttons. */
     private virtualDown = new Set<Action>();
     private virtualPressed = new Set<Action>();
+    /** The on-screen walking stick: −1…1 to the right and ahead, and whether it's pushed far enough to run. */
+    readonly stick = { x: 0, y: 0, run: false };
     /** While set, the next key press goes here instead of to the game (key rebinding). */
     private capture: ((code: string) => void) | null = null;
 
@@ -123,6 +125,10 @@ export class InputManager {
         else this.virtualDown.delete(action);
     }
 
+    setStick(x: number, y: number, run: boolean): void {
+        this.stick.x = x; this.stick.y = y; this.stick.run = run;
+    }
+
     /** True once per key press or on-screen tap (edge-triggered). */
     consumePressed(action: Action): boolean {
         const codes = this.bindings[action];
@@ -140,6 +146,7 @@ export class InputManager {
         this.pressed.clear();
         this.virtualDown.clear();
         this.virtualPressed.clear();
+        this.setStick(0, 0, false);
     }
 
     /**
