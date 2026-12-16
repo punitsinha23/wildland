@@ -246,6 +246,16 @@ export class ZombieManager {
         return best ? { x: best.x, z: best.z, distance } : null;
     }
 
+    /** Living zombies within `radius` of a RENDER-space point, for the map: dx, dz, hunting (1/0) each, flat in `out`. */
+    blips(x: number, z: number, radius: number, out: number[]): void {
+        out.length = 0;
+        for (const o of this.pool) {
+            if (!o.alive || o.state === 'dying') continue;
+            const dx = o.x - x, dz = o.z - z;
+            if (Math.abs(dx) < radius && Math.abs(dz) < radius) out.push(dx, dz, o.state === 'chase' || o.state === 'attack' || o.state === 'fuse' ? 1 : 0);
+        }
+    }
+
     /** How many of each kind are alive (debug readout). */
     get census(): Record<ZombieType, number> {
         const c = { runner: 0, walker: 0, crawler: 0, boss: 0, soldier: 0 };

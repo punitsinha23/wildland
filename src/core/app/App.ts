@@ -19,6 +19,7 @@ import type { VegetationAsset } from '@/world/VegetationAssets';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import type { ZombieType } from '@/gameplay/zombies/ZombieManager';
 import type { Props } from '@/gameplay/Props';
+import type { Group } from 'three';
 import { applyBrightness, loadSettings, saveSettings, type PlayerSettings } from '@/config/Settings';
 import { MainMenu } from '@/ui/MainMenu';
 import { LoadingScreen } from '@/ui/LoadingScreen';
@@ -41,6 +42,7 @@ export interface Assets {
     vegetationAssets?: VegetationAsset[];
     zombieAssets?: Partial<Record<ZombieType, ZombieAsset>>;
     props?: Props;
+    environmentModels?: Record<string, Group>;
     weaponId?: WeaponId;
 }
 

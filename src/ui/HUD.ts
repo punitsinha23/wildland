@@ -2,6 +2,8 @@ import { h } from '@/ui/dom';
 import { fullscreenButton } from '@/ui/Screen';
 import { icon, type IconName } from '@/ui/Icons';
 import { formatDistance } from '@/gameplay/RunStats';
+import { Minimap, type MinimapView } from '@/ui/Minimap';
+import { gunArt, type GunArtId } from '@/ui/GunArt';
 
 export interface HudState {
     speedKmh: number;
@@ -23,8 +25,8 @@ export interface HudState {
     /** Metres driven, and nights survived. */
     distance: number;
     nights: number;
-    /** The current goal (shown at night), or null. */
-    goal: string | null;
+    /** The objective card, or null. */
+    goal: { title: string; text: string } | null;
     /** Carried items and the keys that use them. */
     fuelCans: number;
     repairKits: number;
@@ -34,18 +36,21 @@ export interface HudState {
     touch: boolean;
     /** Compass bearing of the view in degrees: 0 = north (−Z), 90 = east (+X). */
     bearing: number;
+    /** Where the player is (WORLD) and what's around them, for the minimap. */
+    map: Pick<MinimapView, 'x' | 'z' | 'renderX' | 'renderZ' | 'zombies' | 'buildings'>;
     /** Rival survivors to show on the compass; `hostile` = after you right now. */
     rivals: { id: number; bearing: number; distance: number; hostile: boolean; friend?: string }[];
     /** Something to steer towards (nearest fuel when low), shown on the compass; null hides it. */
     target: { bearing: number; distance: number; icon: IconName } | null;
-    /** Weapons: shown once you have them. `ammo` null = no gun yet. */
+    /** Anything to shoot with? null: no gun yet. (For the crosshair.) */
     ammo: number | null;
-    rifleAmmo: number;
-    rifleName: string;
-    equippedAmmo: number | null;
-    equippedName: string | null;
-    equippedIcon: IconName | null;
-    activeWeapon: 'rifle' | 'equipped' | 'none';
+    /** The gun in use (null hides the panel). `reserve`: rounds besides the loaded ones; null: none to show, Infinity: endless. */
+    gun: { art: GunArtId; name: string; loaded: number; reserve: number | null } | null;
+    /** On foot with the guns put away. */
+    holstered: boolean;
+    holsterKey: string;
+    /** The gun you can switch to. */
+    otherGun: { name: string; rounds: number } | null;
     switchKey: string;
     grenades: number;
     fireKey: string;
@@ -64,8 +69,24 @@ export interface HudState {
 /** `use`: tapping the prompt uses that item (touch screens, where there's no key to press). */
 export interface HudPrompt { icon: IconName; before: string; key?: string; after?: string; use?: 'fuel' | 'repair' }
 
-const PX_PER_DEG = 2;
-const COMPASS_WIDTH = 320; // matches .compass width in ui.css (the strip is centred by measuring it)
+const PX_PER_DEG = 2.6;
+
+/** One bar of the vitals: its icon, "80 / 100" and the bar itself. */
+class Meter {
+    private fill = h('div', { class: 'fill' });
+    private value = h('span', { class: 'value' });
+    readonly el: HTMLDivElement;
+
+    constructor(kind: string, symbol: IconName, title: string) {
+        this.el = h('div', { class: `meter ${kind}`, title }, icon(symbol), this.value, h('div', { class: 'track' }, this.fill));
+    }
+
+    /** `percent` 0..100. */
+    set(percent: number): void {
+        this.fill.style.width = `${percent}%`;
+        this.value.textContent = `${percent} / 100`;
+    }
+}
 
 /**
  * Heads-up display. Text is only rewritten when a value changes, at most 10× a second;
@@ -76,17 +97,10 @@ export class HUD {
     private speed = h('span', { class: 'speed' }, '0');
     private gear = h('div', { class: 'gear' }, 'N');
     private boostFill = h('div');
-    private fuelMeter = h('div', { class: 'meter fuel' });
-    private fuelFill = h('div', { class: 'fill' });
-    private healthMeter = h('div', { class: 'meter health' });
-    private playerMeter = h('div', { class: 'meter player-health' });
-    private staminaMeter = h('div', { class: 'meter stamina', title: 'Stamina' });
-    private staminaFill = h('div', { class: 'fill' });
-    private readonly healthIcon = icon('health');
-    private healthFill = h('div', { class: 'fill' });
-    private playerFill = h('div', { class: 'fill' });
-    private fuelItems = h('span', { class: 'items' });
-    private repairItems = h('span', { class: 'items', title: 'First-aid kits' });
+    private playerMeter = new Meter('player-health', 'plus', 'Your health');
+    private staminaMeter = new Meter('stamina', 'stamina', 'Stamina');
+    private fuelMeter = new Meter('fuel', 'fuel', 'Fuel');
+    private healthMeter = new Meter('health', 'shield', 'Vehicle health');
     private coinCount = h('span', {}, '0');
     private killCount = h('span', {}, '0');
     private coins = h('div', { class: 'coins', title: 'Coins' }, icon('coin'), this.coinCount);
@@ -95,7 +109,7 @@ export class HUD {
     private nightCount = h('span', {}, '0');
     private distance = h('div', { class: 'distance', title: 'Distance driven' }, icon('road'), this.distanceCount);
     private nights = h('div', { class: 'nights', title: 'Nights survived' }, icon('moon'), this.nightCount);
-    private goal = h('div', { class: 'goal' });
+    private goal = h('div', { class: 'goal plate' });
     /** Called when a prompt with `use` is tapped. */
     onUse?: (item: 'fuel' | 'repair') => void;
     /** Called when the on-screen pause button is clicked. */
@@ -105,6 +119,8 @@ export class HUD {
         // Blur at once so Space / Enter while driving can't "click" it again.
         onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.onPause?.(); },
     }, icon('pause'));
+    /** The round map in the corner (N or a tap: bigger / smaller / off). */
+    readonly minimap = new Minimap();
     private compass = h('div', { class: 'compass' });
     private strip = h('div', { class: 'strip' });
     private toastEl = h('div', { class: 'toast' });
@@ -115,11 +131,15 @@ export class HUD {
     private rivalMarkers = new Map<number, { el: HTMLElement; label: HTMLElement }>();
     private markerLabel = h('div', { class: 'marker-label' });
     private hurt = h('div', { class: 'hurt' });
-    private rifleAmmo = h('div', { class: 'weapon' });
-    private equippedAmmo = h('div', { class: 'weapon' });
-    private weaponSwitch = h('span', { class: 'weapon-switch' });
-    private ammoIndicators = h('div', { class: 'ammo-indicators' });
-    private grenades = h('div', { class: 'weapon' });
+    private gun = h('div', { class: 'gun plate' });
+    private medkitSlot = h('div', { class: 'slot plate medkit', title: 'First-aid kits' });
+    private grenadeSlot = h('div', { class: 'slot plate grenade', title: 'Grenades' });
+    private canSlot = h('div', { class: 'slot plate can', title: 'Fuel cans' });
+    private compassHalf = 160;
+    /** What the survivor says. */
+    private subtitle = h('div', { class: 'subtitle', role: 'status' });
+    private subtitleTimer = 0;
+    private wound = h('div', { class: 'wound' });
     private reticle = h('div', { class: 'reticle' });
     private crosshair = h('div', { class: 'crosshair' }, h('i'), h('i'), h('i'), h('i'));
     private crossGap = -1;
@@ -142,7 +162,7 @@ export class HUD {
         h('div', { class: 'refuel-label' }, icon('fuel'), 'Refuelling — the truck can\'t move'),
         h('div', { class: 'refuel-track' }, this.refuelFill));
     /** One-time tips for new players: one card at a time, queued. Tap / click to dismiss. */
-    private tipEl = h('div', { class: 'tip', role: 'status' });
+    private tipEl = h('div', { class: 'tip plate', role: 'status' });
     private tipQueue: { title: string; text: string }[] = [];
     private tipTimer = 0;
     private last: Record<string, string | number> = {};
@@ -151,45 +171,45 @@ export class HUD {
     private helpTimer = 0;
 
     constructor() {
-        this.fuelMeter.append(icon('fuel'), h('div', { class: 'track' }, this.fuelFill), this.fuelItems);
-        this.healthMeter.append(this.healthIcon, h('div', { class: 'track' }, this.healthFill));
-        this.playerMeter.append(icon('heart'), h('div', { class: 'track' }, this.playerFill), this.repairItems);
-        this.staminaMeter.append(icon('stamina'), h('div', { class: 'track' }, this.staminaFill));
-        this.staminaMeter.hidden = true;
-        this.playerMeter.title = 'Your health';
-        this.fuelMeter.title = 'Fuel';
-        this.healthMeter.title = 'Vehicle health';
+        this.staminaMeter.el.hidden = true;
         this.compass.append(this.strip);
         this.refuelBar.hidden = true;
         this.spectateEl.hidden = true;
         this.tipEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.tipTimer = Math.min(this.tipTimer, 0.01); });
         this.buildCompass();
-        this.ammoIndicators.append(this.equippedAmmo, this.rifleAmmo, this.weaponSwitch);
+        new ResizeObserver(() => { this.compassHalf = this.compass.clientWidth / 2; }).observe(this.compass); // narrower on phones
 
         this.el = h('div', { class: 'hud' },
+            this.wound,
             this.hurt,
             this.hitArrow,
             this.compass,
+            h('div', { class: 'compass-needle' }),
             this.marker,
             this.markerLabel,
-            h('div', { class: 'tally' }, this.distance, this.nights, this.kills, this.coins, fullscreenButton('pause-btn'), this.pauseBtn),
-            this.goal,
+            h('div', { class: 'tally' }, h('div', { class: 'counts plate' }, this.distance, this.nights, this.kills, this.coins), fullscreenButton('pause-btn'), this.pauseBtn),
+            h('div', { class: 'hud-left' },
+                h('div', { class: 'vitals plate' }, this.playerMeter.el, this.staminaMeter.el, this.fuelMeter.el, this.healthMeter.el),
+                this.goal,
+                this.tipEl),
             this.feedEl,
             this.spectateEl,
             this.toastEl,
-            this.tipEl,
             this.bannerEl,
             this.prompts,
             this.refuelBar,
-            h('div', { class: 'vitals' }, this.fuelMeter, this.healthMeter, this.playerMeter, this.staminaMeter,
-                h('div', { class: 'weapons' }, this.ammoIndicators, this.grenades)),
             this.reticle,
             this.crosshair,
-            h('div', { class: 'speedo' },
-                h('div', {}, this.speed, h('span', { class: 'unit' }, 'km/h')),
-                this.gear,
-                h('div', { class: 'boost', title: 'Boost' }, this.boostFill)),
+            h('div', { class: 'corner' },
+                h('div', { class: 'slots' }, this.medkitSlot, this.grenadeSlot, this.canSlot),
+                h('div', { class: 'corner-row' },
+                    h('div', { class: 'speedo plate' },
+                        h('div', {}, this.speed, h('span', { class: 'unit' }, 'km/h')),
+                        h('div', { class: 'gear-row' }, this.gear, h('div', { class: 'boost', title: 'Boost' }, this.boostFill))),
+                    this.gun)),
+            this.subtitle,
             this.help,
+            this.minimap.el,
         );
         this.el.hidden = true;
         document.body.append(this.el);
@@ -199,16 +219,17 @@ export class HUD {
 
     /** Per frame. */
     update(s: HudState, dt: number): void {
+        this.minimap.update({ ...s.map, bearing: s.bearing, rivals: s.rivals, target: s.target });
         // Compass: centre the current bearing (the strip covers −180°…540°, so no wrap is visible).
         const b = ((s.bearing % 360) + 360) % 360;
-        this.strip.style.transform = `translateX(${COMPASS_WIDTH / 2 - (b + 180) * PX_PER_DEG}px)`;
+        this.strip.style.transform = `translateX(${-(b + 180) * PX_PER_DEG}px)`;
 
         // Target marker: offset from the centre by the angle between view and target.
         if (s.target) {
             const off = ((s.target.bearing - b + 540) % 360) - 180; // −180..180
-            const px = Math.max(-COMPASS_WIDTH / 2 + 10, Math.min(COMPASS_WIDTH / 2 - 10, off * PX_PER_DEG));
+            const limit = this.compassHalf - 10, px = Math.max(-limit, Math.min(limit, off * PX_PER_DEG));
             this.marker.style.transform = `translateX(${px}px)`;
-            this.marker.classList.toggle('edge', Math.abs(off * PX_PER_DEG) > COMPASS_WIDTH / 2 - 10);
+            this.marker.classList.toggle('edge', Math.abs(off * PX_PER_DEG) > limit);
             if (this.marker.dataset.icon !== s.target.icon) { this.marker.replaceChildren(icon(s.target.icon)); this.marker.dataset.icon = s.target.icon; }
         }
         this.marker.hidden = this.markerLabel.hidden = !s.target;
@@ -244,6 +265,10 @@ export class HUD {
             this.toastTimer -= dt;
             if (this.toastTimer <= 0) this.toastEl.classList.remove('show');
         }
+        if (this.subtitleTimer > 0) {
+            this.subtitleTimer -= dt;
+            if (this.subtitleTimer <= 0) this.subtitle.classList.remove('show');
+        }
         if (this.helpTimer > 0) {
             this.helpTimer -= dt;
             if (this.helpTimer <= 0) this.help.style.opacity = '0';
@@ -262,52 +287,37 @@ export class HUD {
         this.set('speed', Math.round(s.speedKmh), (v) => { this.speed.textContent = String(v); });
         this.set('gear', s.gear, (v) => { this.gear.textContent = String(v); });
         this.set('boost', Math.round(s.boost * 50), (v) => { this.boostFill.style.width = `${(v as number) * 2}%`; });
-        this.set('fuel', Math.round(s.fuel * 200), (v) => {
-            this.fuelFill.style.width = `${(v as number) / 2}%`;
-            this.fuelMeter.classList.toggle('low', s.fuel < 0.2);
+        this.set('fuel', s.stamina === null ? Math.ceil(s.fuel * 100) : -1, (v) => {
+            this.fuelMeter.el.hidden = v === -1; // on foot: only what's about you
+            if (v !== -1) this.fuelMeter.set(v as number);
+            this.fuelMeter.el.classList.toggle('low', s.fuel < 0.2);
         });
-        this.set('health', Math.round(s.health * 200), (v) => {
-            this.healthFill.style.width = `${(v as number) / 2}%`;
-            this.healthMeter.classList.toggle('low', s.health < 0.25);
+        this.set('health', s.stamina === null ? Math.ceil(s.health * 100) : -1, (v) => {
+            this.healthMeter.el.hidden = v === -1;
+            if (v !== -1) this.healthMeter.set(v as number);
+            this.healthMeter.el.classList.toggle('low', s.health < 0.25);
         });
-        this.set('playerHealth', Math.round(s.playerHealth * 200), (v) => {
-            this.playerFill.style.width = `${(v as number) / 2}%`;
-            this.playerMeter.classList.toggle('low', s.playerHealth < 0.25);
+        this.set('playerHealth', Math.ceil(s.playerHealth * 100), (v) => {
+            this.playerMeter.set(v as number);
+            this.playerMeter.el.classList.toggle('low', s.playerHealth < 0.25);
+            this.wound.style.opacity = String(Math.max(0, Math.min(1, (0.5 - s.playerHealth) * 2.2)));
         });
         this.set('stamina', s.stamina === null ? -1 : Math.round(s.stamina * 100), (v) => {
-            this.staminaMeter.hidden = v === -1;
-            this.staminaFill.style.width = `${Math.max(0, v as number)}%`;
+            this.staminaMeter.el.hidden = v === -1;
+            if (v !== -1) this.staminaMeter.set(v as number);
         });
-        this.set('winded', s.winded ? 1 : 0, (v) => { this.staminaMeter.classList.toggle('low', v === 1); });
-        this.set('fuelItems', `${s.fuelCans}|${s.fuelKey}|${s.touch}`, () => this.items(this.fuelItems, 'fuel', s.fuelCans, s.fuelKey, s.touch));
-        this.set('repairItems', `${s.repairKits}|${s.repairKey}|${s.touch}`, () => this.items(this.repairItems, 'repair', s.repairKits, s.repairKey, s.touch));
+        this.set('winded', s.winded ? 1 : 0, (v) => { this.staminaMeter.el.classList.toggle('low', v === 1); });
+        this.set('medkits', `${s.repairKits}|${s.repairKey}`, () => this.slot(this.medkitSlot, 'medkit', s.repairKits, s.repairKey));
+        this.set('grenades', `${s.grenades}|${s.grenadeKey}`, () => this.slot(this.grenadeSlot, 'grenade', s.grenades, s.grenadeKey));
+        this.set('cans', `${s.fuelCans}|${s.fuelKey}`, () => this.slot(this.canSlot, 'fuel', s.fuelCans, s.fuelKey));
         this.set('coins', s.coins, (v) => { this.coinCount.textContent = String(v); });
-        this.set('ammo', `${s.rifleAmmo}|${s.equippedAmmo}|${s.rifleName}|${s.equippedName}|${s.activeWeapon}|${s.switchKey}|${s.fireKey}|${s.touch}`, () => {
-            this.rifleAmmo.hidden = s.ammo === null;
-            this.rifleAmmo.classList.toggle('empty', s.rifleAmmo === 0);
-            this.rifleAmmo.classList.toggle('active', s.activeWeapon === 'rifle');
-            this.rifleAmmo.replaceChildren(icon('ammo'), h('span', { class: 'weapon-label' }, s.rifleName),
-                h('b', {}, String(s.rifleAmmo)), ...(s.activeWeapon === 'rifle' && !s.touch ? [h('kbd', {}, s.fireKey)] : []));
-            this.equippedAmmo.hidden = s.equippedAmmo === null;
-            this.equippedAmmo.classList.toggle('empty', s.equippedAmmo === 0);
-            this.equippedAmmo.classList.toggle('active', s.activeWeapon === 'equipped');
-            this.equippedAmmo.replaceChildren(
-                ...(s.equippedIcon && s.equippedName ? [icon(s.equippedIcon), h('span', { class: 'weapon-label' }, s.equippedName),
-                    h('b', {}, String(s.equippedAmmo ?? 0)), ...(s.activeWeapon === 'equipped' && !s.touch ? [h('kbd', {}, s.fireKey)] : [])] : []),
-            );
-            this.weaponSwitch.hidden = !s.equippedName || s.touch;
-            this.weaponSwitch.textContent = `Switch ${s.switchKey}`;
-        });
-        this.set('grenades', `${s.grenades}|${s.grenadeKey}`, () => {
-            this.grenades.hidden = s.grenades <= 0;
-            this.grenades.replaceChildren(icon('grenade'), String(s.grenades), h('kbd', {}, s.grenadeKey));
-        });
+        this.set('gun', s.gun ? `${s.gun.art}|${s.gun.loaded}|${s.gun.reserve}|${s.otherGun?.name}|${s.otherGun?.rounds}|${s.switchKey}` : s.holstered ? `away|${s.holsterKey}` : '', () => this.drawGun(s));
         this.set('kills', s.kills, (v) => { this.killCount.textContent = String(v); });
         this.set('distance', formatDistance(s.distance), (v) => { this.distanceCount.textContent = String(v); });
         this.set('nights', s.nights, (v) => { this.nightCount.textContent = String(v); });
-        this.set('goal', s.goal ?? '', (v) => {
-            this.goal.hidden = !v;
-            this.goal.replaceChildren(h('span', { class: 'goal-label' }, 'Goal'), String(v));
+        this.set('goal', s.goal ? `${s.goal.title}|${s.goal.text}` : '', () => {
+            this.goal.hidden = !s.goal;
+            if (s.goal) this.goal.replaceChildren(icon('objective'), h('div', {}, h('b', {}, s.goal.title), h('span', { class: 'goal-text' }, s.goal.text)));
         });
         this.set('refuel', s.refuel === null ? -1 : Math.round(s.refuel * 50), (v) => {
             this.refuelBar.hidden = v === -1;
@@ -338,7 +348,7 @@ export class HUD {
         }
         this.el.classList.toggle('has-rivals', rivals.length > 0);
         if (!rivals.length) return;
-        const limit = this.compass.clientWidth / 2 - 10; // narrower on phones
+        const limit = this.compassHalf - 10;
         for (const r of rivals) {
             let m = this.rivalMarkers.get(r.id);
             if (!m) {
@@ -358,20 +368,33 @@ export class HUD {
         }
     }
 
-    /** "×2 [1]" next to a meter. On touch the badge itself is a button; hidden at 0. */
-    private items(el: HTMLElement, type: 'fuel' | 'repair', count: number, key: string, touch: boolean): void {
-        el.hidden = count <= 0;
-        el.classList.toggle('tappable', touch);
-        if (!touch) {
-            el.replaceChildren(`×${count}`, h('kbd', {}, key));
-            return;
+    /** An item slot: picture, how many, and the key that uses one. Dimmed when there are none. */
+    private slot(el: HTMLElement, symbol: IconName, count: number, key: string): void {
+        el.classList.toggle('empty', count <= 0);
+        el.replaceChildren(icon(symbol), h('kbd', {}, key), h('b', {}, String(count)));
+    }
+
+    /** The gun panel: silhouette, rounds loaded / in reserve, and the gun you can switch to. */
+    private drawGun(s: HudState): void {
+        this.gun.hidden = !s.gun && !s.holstered;
+        this.gun.classList.toggle('empty', s.gun?.loaded === 0);
+        if (s.gun) {
+            const rounds = (n: number) => (n === Infinity ? '∞' : String(n));
+            this.gun.replaceChildren(gunArt(s.gun.art),
+                h('div', { class: 'gun-count' }, icon('ammo'), h('b', {}, String(s.gun.loaded)), s.gun.reserve === null ? '' : `/ ${rounds(s.gun.reserve)}`),
+                h('div', { class: 'gun-foot' }, h('span', {}, s.gun.name),
+                    s.otherGun && h('span', {}, h('kbd', {}, s.switchKey), `${s.otherGun.name} ${rounds(s.otherGun.rounds)}`)));
+        } else if (s.holstered) {
+            this.gun.replaceChildren(h('div', { class: 'gun-count' }, icon('hand'), 'Guns away'),
+                h('div', { class: 'gun-foot' }, h('span', {}), h('span', {}, h('kbd', {}, s.holsterKey), 'Take out')));
         }
-        const use = h('button', {
-            class: 'item-use', 'aria-label': `Use one ${type === 'fuel' ? 'fuel can' : 'first-aid kit'}`,
-            title: `Use one ${type === 'fuel' ? 'fuel can' : 'first-aid kit'}`,
-        }, `×${count}`);
-        use.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.onUse?.(type); });
-        el.replaceChildren(use);
+    }
+
+    /** A line of speech along the bottom of the screen. */
+    say(text: string, seconds = 4, who = 'Survivor'): void {
+        this.subtitle.replaceChildren(h('b', {}, `${who}:`), text);
+        this.subtitle.classList.add('show');
+        this.subtitleTimer = seconds;
     }
 
     /** Red flash at the screen edges; `amount` is the health lost (0..1). */
@@ -458,7 +481,7 @@ export class HUD {
             const deg = ((d % 360) + 360) % 360;
             const name = names[deg];
             const label = h('span', { class: name ? (name.length === 1 ? 'cardinal' : '') + (deg === 0 ? ' north' : '') : '' },
-                name ?? (deg % 45 === 0 ? '' : '·'));
+                name ?? '');
             label.style.left = `${(d + 180) * PX_PER_DEG}px`;
             this.strip.append(label);
         }

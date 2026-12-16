@@ -121,6 +121,10 @@ const PATHS = {
     // Walker: upright and stiff, both arms straight out, dragging a foot.
     // Crawler: flat on the ground, pulling itself forward, with a spark (it explodes).
     warning: `<path d="M12 3.2L22 20H2z" fill="currentColor"/><path d="M12 9.5v5" stroke="${SHADE}" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.2" fill="${SHADE}"/>`,
+    // First-aid case with a cross; the HUD's red cross and objective sign.
+    medkit: `<path d="M8.500 6V4.800A1.800 1.800 0 0 1 10.300 3h3.400a1.800 1.800 0 0 1 1.800 1.800V6H20a1.800 1.800 0 0 1 1.800 1.800v10.900a1.800 1.800 0 0 1-1.800 1.800H4a1.800 1.800 0 0 1-1.800-1.800V7.800A1.800 1.800 0 0 1 4 6zm1.700 0h3.600V4.800h-3.600z" fill="currentColor" fill-rule="evenodd"/>
+             <path d="M10.600 8.800h2.800v3h3v2.800h-3v3h-2.800v-3h-3v-2.800h3z" fill="#efe9dc"/>`,
+    objective: `<path d="M12 1.500L22.500 12 12 22.500 1.500 12z" fill="currentColor"/><path d="M12 6.500v7" stroke="#120d06" stroke-width="2.400" stroke-linecap="round"/><circle cx="12" cy="17" r="1.400" fill="#120d06"/>`,
     plus: `<path d="M10 3.5h4v6.5h6.5v4H14v6.5h-4V14H3.5v-4H10z" fill="currentColor"/>`,
     // Two people: one in front, one behind.
     people: `<circle cx="15.5" cy="7.5" r="3.2" fill="currentColor" opacity="0.7"/><path d="M10.5 19.5c.3-4 2.3-6.5 5-6.5s4.7 2.5 5 6.5z" fill="currentColor" opacity="0.7"/>

@@ -25,6 +25,7 @@ export const DefaultBindings = {
     useFuel: ['Digit1'],
     useRepair: ['Digit2'],
     mute: ['KeyM'],
+    map: ['KeyN'],
     pause: ['Escape', 'KeyP'],
     debug: ['F3', 'Backquote'],
 };
@@ -49,6 +50,7 @@ export const RebindableActions: { action: Action; label: string }[] = [
     { action: 'useFuel', label: 'Use fuel can' },
     { action: 'useRepair', label: 'Use first-aid kit' },
     { action: 'mute', label: 'Mute sound' },
+    { action: 'map', label: 'Map: bigger / smaller / off' },
 ];
 
 /** Defaults with the player's overrides on top. */

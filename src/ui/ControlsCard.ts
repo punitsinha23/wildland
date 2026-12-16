@@ -41,6 +41,7 @@ export function controlsCard(b: Bindings): HTMLElement {
             h('tr', {}, h('td', {}, 'On foot'), h('td', { class: 'hint' }, `mouse looks, ${keyLabel(b.fire[0])} shoots, ${keyLabel(b.boost[0])} runs, ${keyLabel(b.handbrake[0])} jumps, ${keyLabel(b.reset[0])} reloads`)),
             row('Guns away (run faster)', b.holster),
             row('Mute', b.mute),
+            row('Map size', b.map),
             row('Pause', b.pause),
         ),
     );

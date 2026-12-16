@@ -1,0 +1,214 @@
+/*
+ * The in-game HUD: worn black panels, condensed type, the same on foot and at the wheel.
+ * Loaded after ui.css (which keeps the toasts, prompts, banners and menus) and theme.css.
+ *
+ *   top left      vitals, the objective card, tips        (.hud-left)
+ *   top centre    compass
+ *   top right     distance, nights, kills, coins, buttons (.tally)
+ *   bottom left   map
+ *   bottom right  item slots over speedo + gun            (.corner)
+ */
+.hud {
+    --hud-font: 'Oswald', 'Arial Narrow', system-ui, sans-serif;
+    --hud-red: #cf2020;
+    --hud-amber: #f0a21c;
+    --hud-edge: 22px;
+    /* A black plate with chipped, uneven edges: a small picture, stretched by its middle (border-image), so it costs nothing per frame. */
+    --hud-plate: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='160'%3E%3Cfilter id='r' color-interpolation-filters='sRGB' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.09 .13' numOctaves='3' seed='7'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='7' xChannelSelector='R' yChannelSelector='G'/%3E%3C/filter%3E%3Cg filter='url(%23r)'%3E%3Crect x='5' y='5' width='310' height='150' fill='%23090807' fill-opacity='.74'/%3E%3Crect x='6' y='6' width='308' height='148' fill='none' stroke='%23d8cfbd' stroke-opacity='.3' stroke-width='1.2' stroke-dasharray='70 9 26 14 110 6 8 12'/%3E%3C/g%3E%3C/svg%3E");
+    font-family: var(--hud-font);
+}
+.hud .plate { border: 8px solid transparent; border-image: var(--hud-plate) 14 fill / 9px / 2px stretch; }
+.hud kbd { font: 500 11px/1 var(--hud-font); padding: 2px 5px; border-radius: 2px; }
+.hud .toast, .hud .prompt, .hud .help, .hud .banner-title, .hud .banner-sub, .hud .feed-line, .hud .refuel-label { font-family: var(--hud-font); font-weight: 500; }
+.hud .toast, .hud .prompt, .hud .feed-line { border-radius: 2px; background: rgba(9, 8, 7, 0.74); }
+.hud .prompt:not(.car) { background: rgba(60, 4, 2, 0.72); }
+
+/* ---------- top left ---------- */
+.hud-left { position: absolute; left: var(--hud-edge); top: 18px; width: 316px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.hud .vitals { display: flex; flex-direction: column; gap: 7px; padding: 2px 6px 3px; }
+.hud .meter { display: grid; grid-template-columns: 22px 72px 150px; align-items: center; gap: 8px; }
+.hud .meter[hidden] { display: none; }
+.hud .meter > .icon { width: 20px; height: 20px; }
+.hud .meter .value { font: 400 16px/1 var(--hud-font); text-align: right; white-space: nowrap; }
+.hud .meter .track { height: 11px; background: rgba(0, 0, 0, 0.65); box-shadow: 0 0 0 1px rgba(236, 226, 204, 0.16);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 45%, 100% 100%, 1px 100%); }
+.hud .meter .fill { height: 100%; transition: width 0.25s;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 55%, calc(100% - 1px) 100%, 0 100%); }
+.hud .player-health > .icon { color: var(--hud-red); }
+.hud .player-health .fill { background: linear-gradient(#dc2b2b, #a81414); }
+.hud .stamina > .icon { color: #ffc02e; }
+.hud .stamina .fill { background: linear-gradient(#f7ad2c, #d08412); }
+.hud .fuel > .icon { color: #e8b93a; }
+.hud .fuel .fill { background: linear-gradient(#e0b23c, #ab7f1b); }
+.hud .health > .icon { color: #a9bccb; }
+.hud .health .fill { background: linear-gradient(#86a9c4, #5b7f9b); }
+.hud .meter.low .value { color: #ff6a58; }
+.hud .meter.low .fill { animation: blink 0.8s steps(2) infinite; }
+
+.hud .goal { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 10px; padding: 1px 12px 3px 4px; }
+.hud .goal[hidden] { display: none; }
+.hud .goal .icon { width: 34px; height: 34px; color: var(--hud-amber); }
+.hud .goal b { display: block; font: 500 20px/1.15 var(--hud-font); letter-spacing: 0.02em; text-transform: uppercase; color: var(--hud-amber); }
+.hud .goal span.goal-text { display: block; font: 400 14px/1.25 var(--hud-font); color: var(--ui-text); }
+
+.hud .tip { max-width: 300px; display: flex; gap: 9px; align-items: flex-start; padding: 2px 6px 4px; pointer-events: auto; cursor: pointer;
+    opacity: 0; transform: translateX(-12px); transition: opacity 0.35s, transform 0.35s; visibility: hidden; }
+.hud .tip.show { opacity: 1; transform: none; visibility: visible; }
+.hud .tip > .icon { width: 20px; height: 20px; color: #ffd27a; margin-top: 1px; }
+.hud .tip b { display: block; font: 500 15px/1.3 var(--hud-font); margin-bottom: 2px; }
+.hud .tip span { display: block; font: 13px/1.4 var(--ui-font); color: #d8d0bf; }
+.hud .tip .tip-close { flex: none; margin: -4px -4px 0 4px; padding: 0 6px; font: 600 20px/1 var(--ui-font); opacity: 0.8; }
+
+/* ---------- compass ---------- */
+.hud .compass { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); width: min(480px, 34vw); height: 34px; overflow: hidden;
+    background: linear-gradient(90deg, transparent, rgba(9, 8, 7, 0.74) 25%, rgba(9, 8, 7, 0.74) 75%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
+.hud .compass .strip { position: absolute; top: 0; left: 50%; height: 100%; white-space: nowrap; will-change: transform; }
+.hud .compass .strip span { position: absolute; top: 0; height: 100%; width: 40px; margin-left: -20px; text-align: center; font: 400 18px/34px var(--hud-font); color: var(--ui-text); }
+/* A tick at the top and bottom edge of every mark. */
+.hud .compass .strip span::before, .hud .compass .strip span::after { content: ''; position: absolute; left: 50%; width: 1px; height: 4px; background: rgba(236, 226, 204, 0.6); }
+.hud .compass .strip span::before { top: 0; }
+.hud .compass .strip span::after { bottom: 0; }
+.hud .compass-needle { position: absolute; left: 50%; top: 13px; transform: translateX(-50%); border: 6px solid transparent; border-top: 9px solid var(--hud-red); border-bottom: 0; }
+.hud .marker-label { position: absolute; left: 50%; top: 55px; transform: translateX(-50%); font: 500 13px var(--hud-font); color: #ffc890; }
+.hud .marker-label .icon { width: 14px; height: 14px; margin-right: 4px; color: #ffb050; }
+.hud .marker { top: 24px; }
+.hud .rival-marker { top: 24px; }
+.hud .marker[hidden], .hud .marker-label[hidden] { display: none; }
+.hud.has-rivals .marker-label { top: 68px; }
+.hud .toast { top: 80px; }
+.hud.has-rivals .toast { top: 92px; }
+
+/* ---------- top right ---------- */
+.hud .tally { position: absolute; right: var(--hud-edge); top: 18px; display: flex; align-items: center; gap: 8px; }
+.hud .counts { display: flex; align-items: center; gap: 18px; padding: 0 8px; min-height: 20px; }
+.hud .counts > div { display: flex; align-items: center; gap: 7px; font: 400 17px/1.2 var(--hud-font); white-space: nowrap; }
+.hud .counts .icon { width: 19px; height: 19px; color: #e8e0d0; }
+.hud .counts .coins .icon { color: #cf9230; }
+.hud .pause-btn { pointer-events: auto; cursor: pointer; width: 36px; height: 36px; border-radius: 2px; border: 1px solid rgba(236, 226, 204, 0.2);
+    background: rgba(9, 8, 7, 0.74); color: var(--ui-text); display: grid; place-items: center; font-size: 16px; padding: 0; }
+.hud .pause-btn:hover { background: rgba(60, 10, 8, 0.85); }
+
+/* ---------- bottom left: the map; bottom middle: what the survivor says ---------- */
+.hud .minimap { position: absolute; left: var(--hud-edge); bottom: var(--hud-edge); width: var(--map-size, 186px); height: var(--map-size, 186px); pointer-events: auto; cursor: pointer; }
+.hud .minimap[hidden] { display: none; }
+.hud .minimap-canvas { display: block; width: 100%; height: 100%; }
+.hud .minimap::after { content: ''; position: absolute; inset: -5px; pointer-events: none; border-image: var(--hud-plate) 14 / 9px stretch; border: 9px solid transparent;
+    border-image: var(--hud-plate) 14 / 9px stretch; }
+.hud .subtitle { position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%); max-width: min(520px, 60vw); padding: 5px 14px; text-align: center;
+    font: 400 17px/1.35 var(--hud-font); background: linear-gradient(90deg, transparent, rgba(9, 8, 7, 0.7) 12%, rgba(9, 8, 7, 0.7) 88%, transparent);
+    opacity: 0; transition: opacity 0.35s; }
+.hud .subtitle.show { opacity: 1; }
+.hud .subtitle b { font-weight: 500; color: var(--hud-amber); margin-right: 8px; }
+
+/* ---------- bottom right: items, speed, gun ---------- */
+.hud .corner { position: absolute; right: var(--hud-edge); bottom: var(--hud-edge); display: flex; flex-direction: column; align-items: flex-end; gap: 14px; }
+.hud .corner-row { display: flex; align-items: stretch; gap: 8px; }
+.hud .slots { display: flex; flex-direction: column; }
+.hud .slot { position: relative; width: 50px; height: 40px; display: grid; place-items: center; }
+.hud .slot + .slot { margin-top: -5px; }
+.hud .slot .icon { width: 31px; height: 31px; margin-left: -10px; }
+.hud .slot b { position: absolute; right: 1px; bottom: -2px; font: 400 17px/1 var(--hud-font); }
+.hud .slot kbd { position: absolute; right: -1px; top: -2px; font-size: 10px; padding: 1px 4px; opacity: 0.85; }
+.hud .slot.medkit .icon { color: #c22a22; }
+.hud .slot.grenade .icon { color: #8d9560; }
+.hud .slot.can .icon { color: #c99a35; }
+.hud .slot.empty > * { opacity: 0.35; }
+
+.hud .gun { width: 186px; padding: 3px 6px; display: flex; flex-direction: column; justify-content: flex-end; }
+.hud .gun[hidden] { display: none; }
+.hud .gun-art { display: block; width: 128px; height: 41px; margin: 0 2px 2px auto; color: #c9c5bb; filter: drop-shadow(0 1px 2px #000); }
+.hud .gun-art svg { width: 100%; height: 100%; display: block; }
+.hud .gun-count { display: flex; align-items: baseline; justify-content: flex-end; gap: 7px; font: 400 21px/1 var(--hud-font); color: #cfc7b6; }
+.hud .gun-count .icon { align-self: center; width: 25px; height: 25px; margin-right: auto; color: #d9d2c2; }
+.hud .gun-count b { font: 500 33px/1 var(--hud-font); color: #f4eddd; }
+.hud .gun.empty .gun-count b { color: #ff5a45; }
+.hud .gun-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font: 400 12px/1.3 var(--hud-font); color: var(--ui-dim); white-space: nowrap; }
+.hud .gun-foot span:empty { display: none; }
+.hud .gun-foot kbd { margin-right: 5px; }
+
+.hud .speedo { display: flex; flex-direction: column; justify-content: flex-end; min-width: 112px; padding: 3px 6px; text-align: right; }
+.hud .speed { font: 500 46px/1 var(--hud-font); color: #f4eddd; }
+.hud .unit { font: 400 13px var(--hud-font); color: var(--ui-dim); margin-left: 5px; }
+.hud .gear-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.hud .gear { font: 500 16px/1 var(--hud-font); color: var(--hud-amber); min-width: 14px; text-align: center; }
+.hud .boost { flex: 1; height: 6px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.hud .boost > div { height: 100%; width: 100%; background: #7ca5c2; }
+.hud.on-foot .speedo { display: none; }
+
+/* ---------- aiming, wounds ---------- */
+/* Four lines round the centre; on foot they spread apart (--gap) as the gun's aim gets wider. */
+.hud .crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --gap: 0px; --len: 12px; opacity: 0.9; }
+.hud .crosshair[hidden] { display: none; }
+.hud .crosshair i { position: absolute; background: #fff; box-shadow: 0 0 2px rgba(0, 0, 0, 0.7); transition: transform 0.05s linear; }
+.hud .crosshair i:nth-child(1), .hud .crosshair i:nth-child(2) { width: 2px; height: var(--len); left: -1px; }
+.hud .crosshair i:nth-child(3), .hud .crosshair i:nth-child(4) { height: 2px; width: var(--len); top: -1px; }
+.hud .crosshair i:nth-child(1) { bottom: 0; transform: translateY(calc(-1 * var(--gap))); }
+.hud .crosshair i:nth-child(2) { top: 0; transform: translateY(var(--gap)); }
+.hud .crosshair i:nth-child(3) { right: 0; transform: translateX(calc(-1 * var(--gap))); }
+.hud .crosshair i:nth-child(4) { left: 0; transform: translateX(var(--gap)); }
+/* Below half health blood creeps in from the corners and stays until you're patched up. */
+.hud .wound { position: absolute; inset: 0; opacity: 0; transition: opacity 0.6s;
+    background: radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(110, 6, 4, 0.5) 88%, rgba(70, 2, 2, 0.85) 108%); }
+
+.hud.is-spectating .hud-left, .hud.is-spectating .corner, .hud.is-spectating .minimap, .hud.is-spectating .subtitle, .hud.is-spectating .wound { display: none; }
+
+/* ---------- smaller windows ---------- */
+@media (max-width: 1180px) { body:not(.touch) .hud .nights, body:not(.touch) .hud .distance { display: none; } }
+@media (max-width: 900px) {
+    .hud .compass { width: 26vw; }
+    body:not(.touch) .hud .meter { grid-template-columns: 20px 62px 80px; }
+    .hud-left { width: 230px; }
+}
+@media (max-height: 620px) { body:not(.touch) .hud .gun-foot { display: none; } }
+
+/* ---------- touch: the bottom corners belong to the thumbs ---------- */
+.touch .hud { --hud-edge: 14px; }
+.touch .hud .help, .touch .hud kbd, .touch .hud .slots { display: none; } /* items have their own touch buttons */
+.touch .hud-left { left: max(14px, env(safe-area-inset-left)); top: 8px; gap: 5px; width: auto; max-width: 32vw; }
+.touch .hud .plate { border-width: 5px; border-image: var(--hud-plate) 14 fill / 7px / 1px stretch; }
+.touch .hud .vitals { gap: 4px; padding: 0 3px; }
+.touch .hud .meter { grid-template-columns: 15px 50px clamp(50px, 11vw, 100px); gap: 5px; }
+.touch .hud .meter > .icon { width: 14px; height: 14px; }
+.touch .hud .meter .value { font-size: 12px; }
+.touch .hud .meter .track { height: 8px; }
+.touch .hud .goal { grid-template-columns: 20px 1fr; gap: 6px; padding: 0 5px 1px 2px; }
+.touch .hud .goal .icon { width: 20px; height: 20px; }
+.touch .hud .goal b { font-size: 13px; }
+.touch .hud .goal span.goal-text { font-size: 11px; }
+/* Short screens: a tip takes the objective's place, clear of the item buttons below. */
+.touch .hud-left:has(.tip.show) .goal { display: none; }
+.touch .hud .tip { max-width: 230px; gap: 6px; padding: 0 3px 2px; }
+.touch .hud .tip > .icon { width: 15px; height: 15px; }
+.touch .hud .tip b { font-size: 12px; margin-bottom: 0; }
+.touch .hud .tip span { font-size: 10.5px; line-height: 1.3; }
+.touch .hud .compass { width: 24vw; max-width: 240px; top: 8px; height: 26px; }
+.touch .hud .compass .strip span { font-size: 14px; line-height: 26px; }
+.touch .hud .compass-needle { top: 5px; border-width: 5px; border-top-width: 7px; border-bottom-width: 0; }
+.touch .hud .marker { top: 10px; }
+.touch .hud .marker-label { top: 36px; font-size: 12px; }
+.touch .hud .rival-marker { top: 9px; gap: 4px; }
+.touch .hud.has-rivals .marker-label { top: 52px; }
+.touch .hud .tally { right: max(14px, env(safe-area-inset-right)); top: 8px; gap: 6px; }
+.touch .hud .counts { gap: 10px; padding: 0 4px; }
+.touch .hud .counts > div { font-size: 13px; gap: 4px; }
+.touch .hud .counts .icon { width: 14px; height: 14px; }
+.touch .hud .pause-btn { width: 40px; height: 40px; }
+.touch .hud .minimap { left: auto; bottom: auto; right: max(16px, env(safe-area-inset-right)); top: 58px;
+    width: min(calc(var(--map-size) * 0.6), 30vh); height: min(calc(var(--map-size) * 0.6), 30vh); }
+.touch .hud .kill-feed { right: calc(max(16px, env(safe-area-inset-right)) + min(calc(var(--map-size, 186px) * 0.6), 30vh) + 12px); top: 58px; }
+/* Speed and ammo side by side in the bottom middle. */
+.touch .hud .corner { right: auto; left: 50%; transform: translateX(-50%); bottom: max(8px, env(safe-area-inset-bottom)); }
+.touch .hud .corner-row { align-items: center; gap: 6px; }
+.touch .hud .speedo { min-width: 0; padding: 0 4px; }
+.touch .hud .speed { font-size: 26px; }
+.touch .hud .unit { font-size: 10px; }
+.touch .hud .gear-row { display: none; }
+.touch .hud .gun { width: auto; padding: 0 4px; }
+.touch .hud .gun-art, .touch .hud .gun-foot { display: none; }
+.touch .hud .gun-count { font-size: 15px; gap: 5px; }
+.touch .hud .gun-count b { font-size: 26px; }
+.touch .hud .gun-count .icon { width: 16px; height: 16px; }
+.touch .hud .subtitle { bottom: 70px; font-size: 14px; max-width: 46vw; }
+@media (max-width: 860px) { .touch .hud .counts .distance, .touch .hud .counts .nights { display: none; } }
+@media (max-width: 700px) { .touch .hud .counts .coins { display: none; } }
