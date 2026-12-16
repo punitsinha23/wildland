@@ -4,8 +4,12 @@ export class Time {
     private accumulator = 0;
     private last = performance.now() / 1000;
     alpha = 0
-    /** Real seconds since the previous frame (clamped). */
+    /** How fast game time runs (1 = normal): slow motion. */
+    scale = 1;
+    /** Game seconds since the previous frame (real ones × `scale`, clamped). */
     frameDt = 0;
+    /** Real seconds since the previous frame (clamped). */
+    realDt = 0;
     /** Real seconds since start (clamped per frame). */
     elapsedReal = 0;
 
@@ -14,8 +18,10 @@ export class Time {
         let frame = now - this.last;
         this.last = now;
         frame = Math.min(frame, 0.25);
-        this.frameDt = frame;
+        this.realDt = frame;
         this.elapsedReal += frame;
+        frame *= this.scale;
+        this.frameDt = frame;
 
         this.accumulator += frame;
         let step = 0;

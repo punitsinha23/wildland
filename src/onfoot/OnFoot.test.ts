@@ -74,22 +74,28 @@ describe('stamina', () => {
     const go = (s: Stamina, seconds: number, running: boolean, sprint = 0) => { for (let i = 0; i < seconds / DT; i++) s.update(DT, running, sprint, !running); };
 
     it('breathing starts only after running for a while, and goes on for a bit after stopping', () => {
-        const s = new Stamina();
-        go(s, 5, true);
+        const s = new Stamina(), bar = OnFootConfig.stamina.runSeconds;
+        go(s, bar * 0.23, true);
         expect(s.breathing).toBe(0);
-        go(s, 9, true);
+        go(s, bar * 0.41, true);
         expect(s.breathing).toBeGreaterThan(0.2);
         go(s, 1, false);
         expect(s.breathing).toBeGreaterThan(0.2);
         go(s, 10, false);
         expect(s.breathing).toBe(0);
         // A short dash leaves no trace; a decent run does, once you stop.
-        s.reset(); go(s, 3, true); go(s, 0.2, false);
+        s.reset(); go(s, bar * 0.14, true); go(s, 0.2, false);
         expect(s.breathing).toBe(0);
-        s.reset(); go(s, 9, true);
+        s.reset(); go(s, bar * 0.41, true);
         expect(s.breathing).toBe(0);
         go(s, 0.2, false);
         expect(s.breathing).toBeGreaterThan(0);
+    });
+
+    it('a full bar lasts at least a minute and a half of flat-out sprinting', () => {
+        const s = new Stamina();
+        go(s, 89, true, 1);
+        expect(s.canRun).toBe(true);
     });
 
     it('runs dry, then needs a rest before running again; sprinting burns it faster', () => {

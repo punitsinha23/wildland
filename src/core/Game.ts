@@ -72,6 +72,7 @@ import { Firearms } from '@/onfoot/Firearms';
 import { Hands } from '@/onfoot/Hands';
 import { LookControls } from '@/onfoot/LookControls';
 import { Stamina } from '@/onfoot/Stamina';
+import { NearDeath } from '@/onfoot/NearDeath';
 import { Walker } from '@/onfoot/Walker';
 import type { MatchInfo } from '@/net/Protocol';
 
@@ -300,6 +301,13 @@ export class Game {
     /** The player's own health, as opposed to the truck's (stats.health), and seconds since it was last hurt. */
     private footHealth = 1;
     private stamina = new Stamina();
+    /** Slow motion when you're nearly dead. */
+    private nearDeath = new NearDeath();
+    /** Harm to you not yet shown (it comes in tiny amounts every frame), when the last bite was, how many have hold of you, and seconds to the next heartbeat. */
+    private bite = 0;
+    private bittenAt = 0;
+    private clawing = 0;
+    private heartTimer = 0;
     private unhurtTime = 0;
     /** Carried in the hand at night. On only while the car's headlights are off, so there's never more than one spotlight. */
     private torch = new THREE.SpotLight(0xfff1d6, 0, 70, 0.42, 0.7, 1.3);
@@ -762,6 +770,7 @@ export class Game {
         z.add(zt.woman, 'chaseSpeedNight', 0.3, 5, 0.1).name('woman: night speed (m/s)');
         z.add(zt.woman, 'noticeNight', 5, 200, 1).name('woman: night notice (m)');
         z.add(zt.man, 'chaseSpeedNight', 0.3, 5, 0.1).name('man: night speed (m/s)');
+        z.add(zc.runners, 'night', 0, 1, 0.05).name('share that run at night');
         z.add(zt.crawler, 'chaseSpeedNight', 0.3, 5, 0.1).name('crawler: speed (m/s)');
         z.add(zc.mixNight, 'crawler', 0, 1, 0.01).name('night share: crawlers');
         z.add(zc, 'maxCrawlers', 0, 10, 1).name('max crawlers');
@@ -812,7 +821,11 @@ export class Game {
             if (e.type === 'fuel') this.hud.toast(e.auto ? `Fuel low — refilled from a spare can (+${litres(e.amount)} L)` : `Used a fuel can: +${litres(e.amount)} L`, 2.4, 'fuel');
             else this.hud.toast(`First-aid kit: +${Math.round(e.amount * 100)}% health for you`, 2.4, 'heart');
         });
-        this.events.on('damage', (e) => this.hud.flashDamage(e.amount));
+        this.events.on('damage', (e) => {
+            this.hud.flashDamage(e.amount);
+            if (e.player) this.feelWound(e.amount);
+            else this.followCam.jolt(0, Math.min(0.5, 0.12 + e.amount * 3)); // the car took it: you're thrown about a little
+        });
         this.events.on('zombieKilled', () => this.audio?.squish());
         this.events.on('coins', () => this.audio?.coin());
         this.events.on('fuelEmpty', () => {
@@ -886,6 +899,7 @@ export class Game {
         Object.assign(this.stats, newRunStats());
         this.stopWalking();
         this.footHealth = 1;
+        this.calmDown();
         this.stamina.reset();
         this.strandedTold = false;
         this.found.reset(saved?.cars);
@@ -1332,14 +1346,16 @@ export class Game {
         if (walker) {
             // A person, not a truck: claws hurt far more.
             const hurt = r.attackers * OnFootConfig.clawPerSecond * dt;
+            this.clawing = r.attackers;
             r.damage = r.slowdown = 0;
             r.contacts.length = 0;
             this.hurtPlayer(hurt);
         } else if (this.broken) {
             // The car has nothing left to lose: they're reaching in through the windows.
             this.hurtPlayer(r.attackers * OnFootConfig.clawPerSecond * OnFootConfig.deadCarShelter * dt);
+            this.clawing = r.attackers * 0.6;
             r.damage = 0;
-        }
+        } else this.clawing = r.attackers * 0.25; // at the doors, not at you
         this.horde = dt > 0 ? r.contacts : [];
         // A crowd hanging on: tell the player what's happening (and what to do), now and then.
         this.hordeWarned -= dt;
@@ -1963,6 +1979,7 @@ export class Game {
 
         // How a run ends.
         if (this.footHealth <= 0) {
+            this.audio?.agony();
             this.wreck('You did not survive');
             return;
         }
@@ -2034,6 +2051,9 @@ export class Game {
         }
         if (playing) this.handleKeys();
 
+        // Nearly dead: time slows down (not with friends about: their world is this one too).
+        if (playing) this.feelHealth(this.time.realDt);
+        this.time.scale = playing && !this.net ? this.nearDeath.scale : 1;
         const steps = this.time.tick();
         if (playing) {
             for (let i = 0; i < steps; i++) this.fixedUpdate(this.time.fixedDt);
@@ -2044,7 +2064,8 @@ export class Game {
         const dt = playing || this._state === 'menu' ? this.time.frameDt : 0;
         // Game rules (zombies, timers, distance) run on simulated time, so they stay in step with
         // physics even when a slow frame hits the 5-substep cap. At normal frame rates it's the same.
-        const simDt = playing ? steps * this.time.fixedDt : 0;
+        // In slow motion whole steps come only every few frames: there the frame's own time keeps things gliding.
+        const simDt = !playing ? 0 : this.time.scale < 1 ? this.time.frameDt : steps * this.time.fixedDt;
 
         // Stream terrain around the car (out of a battle: around the car we're watching);
         // far from the origin, shift everything back to it.
@@ -2288,7 +2309,7 @@ export class Game {
                     id: o.id, hostile: o.engaged,
                     bearing: compassBearing(o.x - carWX, o.z - carWZ), distance: Math.hypot(o.x - carWX, o.z - carWZ),
                 })).filter((o) => o.distance < RivalConfig.senses.compassRange),
-            }, this.time.frameDt);
+            }, this.time.realDt);
         }
 
         if (this.debug.isVisible) {
@@ -2306,6 +2327,7 @@ export class Game {
             );
         }
 
+        this.post.fading = this._state === 'menu' ? 0 : this.nearDeath.level;
         this.post.setTimeOfDay(light, this.dayNight.state.golden, gloom);
         this.vegetation?.setDaylight(light * (1 - gloom));
         this.birds.update(dt, this.camera.position, this.dayNight.state.daylight);
@@ -2542,7 +2564,6 @@ export class Game {
     private stopWalking(): void {
         if (!this.walker) return;
         this.audio?.setBreathing(0);
-        this.audio?.setRunningFootsteps(0);
         this.walker.dispose();
         this.walker = null;
         this.vehicle.setParked(false);
@@ -2555,17 +2576,17 @@ export class Game {
     private walkStep(w: Walker, dt: number): void {
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
         const wasGrounded = w.grounded;
-        w.fixedUpdate({ forward: on('forward') - on('back'), right: on('right') - on('left'), run: i.isDown('boost') && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered }, dt);
+        w.fixedUpdate({ forward: on('forward') - on('back'), right: on('right') - on('left'), run: i.isDown('boost') && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, quick: this.nearDeath.quick }, dt);
         // In the air counts too, so hopping along doesn't rest you.
-        const fast = w.speed > OnFootConfig.walkSpeed * 1.35, running = w.grounded && fast;
+        const fast = w.speed > OnFootConfig.walkSpeed * 1.35 * this.nearDeath.quick;
         this.stamina.update(dt, fast, w.sprint, w.speed < 0.5);
-        this.audio?.setRunningFootsteps(running ? w.speed : 0);
-        if (w.grounded && w.speed > 0.7 && !running) {
+        // The same steps walking and running, only closer together the faster you go (longer strides, too).
+        if (w.grounded && w.speed > 0.7) {
             this.footstepClock -= dt;
             if (this.footstepClock <= 0) {
                 const p = w.position, ground = this.world.surfaceAt(p.x, p.z, p.y);
                 this.audio?.footstep(ground === 'grass' || ground === 'mud');
-                this.footstepClock = 0.48;
+                this.footstepClock = Math.min(0.55, 0.48 * (OnFootConfig.walkSpeed / (w.speed / this.nearDeath.quick)) ** 0.65);
             }
         } else this.footstepClock = 0;
         this.rivals.fixedUpdate(dt);
@@ -2576,15 +2597,61 @@ export class Game {
         this.rivals.postPhysics();
     }
 
+    /** Every frame while playing (real seconds): the near-death moment, your heart, and how hard they're pulling at you. */
+    private feelHealth(dt: number): void {
+        const health = this.footHealth, near = this.nearDeath;
+        near.update(dt, health);
+        this.audio?.setNearDeath(near.level, near.scale);
+        this.followCam.setHeld(this.clawing / 3);
+        // Your heart: faster and louder the less is left.
+        this.heartTimer -= dt;
+        const fear = Math.max(near.level * 0.8, 1 - health / OnFootConfig.heartbeatBelow);
+        if (fear > 0 && health > 0 && this.heartTimer <= 0) {
+            this.heartTimer = 1.05 - 0.45 * fear;
+            this.audio?.heartbeat(0.35 + 0.65 * fear);
+            this.hud.beat(0.25 + 0.6 * fear);
+        }
+    }
+
+    /** You've been hurt (`amount` 0…1): the head knocked aside, the sound of it; and perhaps the moment time slows down. */
+    private feelWound(amount: number): void {
+        if (!this.net && this.nearDeath.hurt(this.footHealth)) {
+            this.stamina.secondWind(OnFootConfig.nearDeath.wind);
+            this.audio?.agony();
+            this.audio?.ringing(OnFootConfig.nearDeath.seconds + 1);
+        }
+        // Several at once would be one long blur: a bite at a time.
+        const now = this.time.elapsedReal;
+        if (now - this.bittenAt < 0.32) return;
+        this.bittenAt = now;
+        const strength = Math.min(1, 0.4 + amount * 4);
+        // Which side it came from: the nearest one after you.
+        const from = this.zombies?.nearestThreat(this.me.x, this.me.z, 6);
+        this.camera.getWorldDirection(this.bearingDir);
+        const side = from ? Math.max(-1, Math.min(1, (this.bearingDir.x * (from.z - this.me.z) - this.bearingDir.z * (from.x - this.me.x)) / Math.max(0.3, from.distance))) : Math.random() * 2 - 1;
+        this.followCam.jolt(side, strength);
+        this.followCam.shake(0.05 + 0.1 * strength);
+        this.audio?.bitten(strength);
+    }
+
+    /** A new run: no slow motion, a steady view. */
+    private calmDown(): void {
+        this.nearDeath.reset();
+        this.audio?.setNearDeath(0, 1);
+        this.bite = this.clawing = this.heartTimer = 0;
+        this.followCam.steady();
+    }
+
     /** Hurt the player on foot (0..1), flashing the screen in visible steps. */
     private hurtPlayer(amount: number): void {
         if (amount <= 0 || this.cheats.invincible || this._state !== 'playing') return;
+        amount *= this.nearDeath.harm;
         this.footHealth = Math.max(0, this.footHealth - amount);
         this.unhurtTime = 0;
-        this.clawDamage += amount;
-        if (this.clawDamage < 0.04 && this.footHealth > 0) return;
-        this.events.emit('damage', { amount: this.clawDamage, health: this.footHealth });
-        this.clawDamage = 0;
+        this.bite += amount;
+        if (this.bite < 0.04 && this.footHealth > 0) return;
+        this.events.emit('damage', { amount: this.bite, health: this.footHealth, player: true });
+        this.bite = 0;
     }
 
     /** The HUD's gun panel on foot: rounds in the magazine and in reserve (the pistol never runs out). */

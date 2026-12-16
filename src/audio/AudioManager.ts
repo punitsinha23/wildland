@@ -87,12 +87,12 @@ const CUTS = {
     rifle: { url: 'audio/freesound_community-m4-assault-rifle-long-burst-102682.mp3', at: [2.205], length: 0.34, level: 0.75 },
     step: { url: 'audio/freesound_community-walking-96582.mp3', at: [0.29, 2.53, 3.4, 3.96, 4.68], length: 0.26, level: 0.32 },
     leaves: { url: 'audio/musicholder-walking-on-leaves-260279.mp3', at: [0.15, 7.12, 7.88, 14.59, 15.59, 21.37], length: 0.34, level: 0.28 },
+    /** Your own voice: short grunts for a bite, long cries when it's nearly over. */
+    pain: { url: 'audio/pain.mp3', at: [6.95, 8.37, 29.85, 40.41], length: 0.72, level: 0.8 },
+    agony: { url: 'audio/pain.mp3', at: [35.97, 47.39, 3.97], length: 1.5, level: 0.95 },
     landing: { url: 'audio/u_qqkrn9bn55-jumplanding-398256.mp3', at: [0.33], length: 0.3, level: 0.5 },
 } satisfies Record<string, Cut>;
 type CutName = keyof typeof CUTS;
-const RUNNING_URL = 'audio/freesound_community-running-sounds-6003.mp3';
-/** The part of the running recording with steps in it (it ends in 5 s of silence), and the speed (m/s) its pace suits. */
-const RUNNING_LOOP = { start: 0.44, end: 30.3, speed: 7 };
 const BREATH_URL = 'audio/hasin2004-breathing-fast-247449.mp3';
 /** The breathing was recorded very quietly: this brings it up under the footsteps. */
 const BREATH_GAIN = 4;
@@ -135,6 +135,11 @@ export class AudioManager {
     private engineBus: GainNode;
     private fxBus: GainNode;
     private gameGate: GainNode;
+    /** Dulls everything in the game while you're close to death. */
+    private muffle: BiquadFilterNode;
+    /** Slow motion: recordings play this much slower (1 = as recorded). */
+    private slowed = 1;
+    private lastPain = 0;
     /** Music volume setting; both tracks go through it. */
     private musicGain: GainNode;
     private tracks: Record<'menu' | NightTrack, MusicTrack>;
@@ -188,8 +193,6 @@ export class AudioManager {
     private crashSample?: AudioBuffer;
     private gunSample?: AudioBuffer;
     private cuts: Partial<Record<CutName, { sample: AudioBuffer; gains: number[] }>> = {};
-    private runSample?: AudioBuffer;
-    private runningSteps?: { src: AudioBufferSourceNode; gain: GainNode };
     private breathSample?: AudioBuffer;
     private breathSource?: AudioBufferSourceNode;
     private breathGain: GainNode;
@@ -208,7 +211,10 @@ export class AudioManager {
         this.master.connect(this.ctx.destination);
         this.gameGate = this.ctx.createGain();
         this.gameGate.gain.value = 0; // opened by setGameSounds(true) when driving starts
-        this.gameGate.connect(this.master);
+        this.muffle = this.ctx.createBiquadFilter();
+        this.muffle.type = 'lowpass';
+        this.muffle.frequency.value = 20000;
+        this.gameGate.connect(this.muffle).connect(this.master);
         this.engineBus = this.ctx.createGain();
         this.engineBus.connect(this.gameGate);
         this.fxBus = this.ctx.createGain();
@@ -373,10 +379,9 @@ export class AudioManager {
         });
         const kinds = Object.keys(VOICES) as VoiceKind[];
         const cutNames = Object.keys(CUTS) as CutName[];
-        const [death, flesh, crash, gun, thunder, click, splash, ...optionalSamples] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, CLICK_URL, SPLASH_URL, ...kinds.map((k) => VOICES[k].url), RUNNING_URL, BREATH_URL, ...cutNames.map((k) => CUTS[k].url)].map(optional));
+        const [death, flesh, crash, gun, thunder, click, splash, ...optionalSamples] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, CLICK_URL, SPLASH_URL, ...kinds.map((k) => VOICES[k].url), BREATH_URL, ...cutNames.map((k) => CUTS[k].url)].map(optional));
         const voices = optionalSamples.slice(0, kinds.length);
-        const [running, breath, ...cuts] = optionalSamples.slice(kinds.length);
-        this.runSample = running;
+        const [breath, ...cuts] = optionalSamples.slice(kinds.length);
         this.breathSample = breath;
         cutNames.forEach((k, i) => {
             const sample = cuts[i], c = CUTS[k];
@@ -563,50 +568,26 @@ export class AudioManager {
     }
 
     /** Play one of a recording's cuts at random, re-pitched within lo…hi. False if it didn't load. */
-    private playCut(name: CutName, lo: number, hi: number): boolean {
+    private playCut(name: CutName, lo: number, hi: number, out: AudioNode = this.fxBus): boolean {
         const c = this.cuts[name], def = CUTS[name];
         if (!c) return false;
         const i = Math.floor(Math.random() * def.at.length), t = this.ctx.currentTime;
         const src = this.ctx.createBufferSource();
         src.buffer = c.sample;
-        src.playbackRate.value = lo + Math.random() * (hi - lo);
+        src.playbackRate.value = (lo + Math.random() * (hi - lo)) * (out === this.fxBus ? this.slowed : 1);
         const len = def.length / src.playbackRate.value;
         const g = this.ctx.createGain();
         g.gain.setValueAtTime(c.gains[i], t);
         g.gain.setValueAtTime(c.gains[i], t + len * 0.6);
         g.gain.linearRampToValueAtTime(0, t + len); // no click at the cut
-        src.connect(g).connect(this.fxBus);
+        src.connect(g).connect(out);
         src.start(t, def.at[i], def.length);
         return true;
     }
 
-    /** One walking step, on soft ground (grass and leaves) or hard. */
+    /** One step, walking or running, on soft ground (grass and leaves) or hard. */
     footstep(soft: boolean): void {
         if (this.ctx.state === 'running') this.playCut(soft ? 'leaves' : 'step', 0.92, 1.08);
-    }
-
-    /** Running steps, looped at a pace that suits the speed (m/s); 0 = not running. */
-    setRunningFootsteps(speed: number): void {
-        const t = this.ctx.currentTime;
-        if (speed > 0 && this.runSample && this.ctx.state === 'running') {
-            if (!this.runningSteps) {
-                const src = this.ctx.createBufferSource(), gain = this.ctx.createGain();
-                src.buffer = this.runSample;
-                src.loop = true;
-                src.loopStart = RUNNING_LOOP.start;
-                src.loopEnd = RUNNING_LOOP.end;
-                gain.gain.value = 0.9;
-                src.connect(gain).connect(this.fxBus);
-                src.start(t, RUNNING_LOOP.start);
-                this.runningSteps = { src, gain };
-            }
-            this.runningSteps.src.playbackRate.setTargetAtTime(Math.min(1.25, Math.max(0.85, speed / RUNNING_LOOP.speed)), t, 0.15);
-        } else if (speed <= 0 && this.runningSteps) {
-            const { src, gain } = this.runningSteps;
-            this.runningSteps = undefined;
-            gain.gain.setTargetAtTime(0, t, 0.03);
-            src.stop(t + 0.15);
-        }
     }
 
     /** Bring fast breathing in as the player runs; fade it away when they slow down. */
@@ -630,6 +611,82 @@ export class AudioManager {
             this.breathSource = undefined;
             src.stop(t + 0.8);
         }
+    }
+
+    /** Teeth or nails in you: a wet thud, flesh tearing and (not every time) a grunt. `strength` 0…1. */
+    bitten(strength: number): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime;
+        if (this.fleshSample) {
+            const src = ctx.createBufferSource(), g = ctx.createGain();
+            src.buffer = this.fleshSample;
+            src.playbackRate.value = 0.7 + Math.random() * 0.2; // deeper than theirs: it's in your own head
+            g.gain.value = 0.5 + 0.5 * strength;
+            src.connect(g).connect(this.uiGain);
+            src.start(t);
+        }
+        const tear = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), tg = ctx.createGain();
+        tear.buffer = this.noise;
+        bp.type = 'bandpass';
+        bp.Q.value = 2.2;
+        bp.frequency.setValueAtTime(2300 + Math.random() * 700, t);
+        bp.frequency.exponentialRampToValueAtTime(420, t + 0.22);
+        tg.gain.setValueAtTime(0.0001, t);
+        tg.gain.exponentialRampToValueAtTime(0.35 + 0.3 * strength, t + 0.02);
+        tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+        tear.connect(bp).connect(tg).connect(this.uiGain);
+        tear.start(t, Math.random());
+        tear.stop(t + 0.3);
+        if (t - this.lastPain > 1 + Math.random() * 0.8) { this.lastPain = t; this.playCut('pain', 0.94, 1.06, this.uiGain); }
+    }
+
+    /** You're dying, or very nearly: a long cry. */
+    agony(): void {
+        if (this.ctx.state !== 'running') return;
+        this.lastPain = this.ctx.currentTime + 1;
+        this.playCut('agony', 0.94, 1.03, this.uiGain);
+    }
+
+    /** One heartbeat: two soft low thumps. `strength` 0…1. */
+    heartbeat(strength: number): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx;
+        for (const [after, level] of [[0, 1], [0.19, 0.7]]) {
+            const t = ctx.currentTime + after, o = ctx.createOscillator(), g = ctx.createGain();
+            o.frequency.setValueAtTime(78, t);
+            o.frequency.exponentialRampToValueAtTime(38, t + 0.13);
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.exponentialRampToValueAtTime(0.9 * strength * level, t + 0.015);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+            o.connect(g).connect(this.uiGain);
+            o.start(t);
+            o.stop(t + 0.22);
+        }
+    }
+
+    /** Your ears ring: a thin high whistle that dies away over `seconds`. */
+    ringing(seconds: number): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime, g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.05, t + 0.08);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+        g.connect(this.uiGain);
+        for (const f of [3900, 3917]) { // a hair apart, so it wavers
+            const o = ctx.createOscillator();
+            o.frequency.value = f;
+            o.connect(g);
+            o.start(t);
+            o.stop(t + seconds);
+        }
+    }
+
+    /** Close to death, 0…1: the world sounds far away, and (`scale` < 1: slow motion) slow and deep. */
+    setNearDeath(level: number, scale: number): void {
+        const slowed = 1 - (1 - scale) * 0.65;
+        if (Math.abs(slowed - this.slowed) < 0.005 && !(level === 0 && this.slowed !== 1)) return;
+        this.slowed = level === 0 ? 1 : slowed;
+        this.muffle.frequency.setTargetAtTime(20000 * (650 / 20000) ** level, this.ctx.currentTime, 0.06);
     }
 
     /** Feet hitting the ground after a jump or a drop. */
@@ -947,7 +1004,7 @@ export class AudioManager {
         if (voice.parts === 'window') { from = r() * (WALKER_LENGTH - WALKER_WINDOW); to = from + WALKER_WINDOW; }
         else [from, to] = voice.parts[Math.floor(r() * voice.parts.length)];
         const [lo, hi] = voice.pitch;
-        const rate = (lo + r() * (hi - lo)) * (kind === 'snarl' ? 1.2 : 1); // snarls: faster, higher
+        const rate = (lo + r() * (hi - lo)) * (kind === 'snarl' ? 1.2 : 1) * this.slowed; // snarls: faster, higher
         const length = (to - from) / rate;
         const src = ctx.createBufferSource();
         src.buffer = this.voiceSamples[own]!;

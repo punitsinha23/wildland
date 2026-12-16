@@ -7,11 +7,11 @@ interface Kind { name: string; image: string; danger: string; level: 'high' | 'l
 const KINDS: Kind[] = [
     {
         name: 'Women', image: 'images/zombie-woman.webp', danger: 'Dangerous', level: 'high',
-        text: 'They shamble after you with their arms out. By day they give up if you get away. At night one brings the whole pack, and they never stop.',
+        text: 'Most shamble after you with their arms out, but some run: walking won\'t get you away. By day they give up if you get away. At night one brings the whole pack, and they never stop.',
     },
     {
         name: 'Men', image: 'images/zombie-man.webp', danger: 'Dangerous', level: 'high',
-        text: 'A little slower, and just as stubborn. Stop, and they gather round, grab hold of your truck and can roll it.',
+        text: 'A little slower, and just as stubborn. Running down a whole pack of them costs you speed and dents the car. Stop, and they gather round, grab hold of your truck and can roll it.',
     },
     {
         name: 'Crawlers', image: 'images/zombie-crawler.webp', danger: 'Explosive', level: 'boom',

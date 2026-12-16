@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { OnFootConfig as C, type GunRecoil } from '@/config/OnFootConfig';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 
-export interface WalkInput { forward: number; right: number; run: boolean; jump: boolean; /** No gun in the hands: running builds up to a sprint. */ free?: boolean }
+export interface WalkInput { forward: number; right: number; run: boolean; jump: boolean; /** No gun in the hands: running builds up to a sprint. */ free?: boolean; /** Times the usual speed (1 if left out). */ quick?: number }
 
 /** What the walker needs to know about the ground (RENDER space). */
 export interface WalkGround {
@@ -114,7 +114,7 @@ export class Walker {
         // Empty-handed and running ahead: faster and faster. Anything that stops you (a wall too) ends it.
         const sprinting = !!input.free && input.run && input.forward > 0 && this.moved > C.walkSpeed;
         this._sprint = THREE.MathUtils.clamp(this._sprint + (sprinting ? dt / C.sprintBuild : -dt / C.sprintFade), 0, 1);
-        const speed = (input.run ? C.runSpeed + (C.sprintSpeed - C.runSpeed) * this._sprint : C.walkSpeed) / len;
+        const speed = (input.run ? C.runSpeed + (C.sprintSpeed - C.runSpeed) * this._sprint : C.walkSpeed) / len * (input.quick ?? 1);
         const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
         const wantX = (s * input.forward - c * input.right) * speed, wantZ = (c * input.forward + s * input.right) * speed;
         const k = 1 - Math.exp(-(this.grounded ? C.acceleration : C.acceleration * 0.25) * dt);

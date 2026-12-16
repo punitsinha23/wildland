@@ -27,6 +27,12 @@ export class Stamina {
         this.sinceRun = Infinity;
     }
 
+    /** Close to death: up to at least `level` again, whatever was left. */
+    secondWind(level: number): void {
+        this.level = Math.max(this.level, level);
+        this.winded = false;
+    }
+
     /** `running`: really moving at a run; `sprint`: how far the sprint has built up (0…1); `still`: standing, or sat in a car. */
     update(dt: number, running: boolean, sprint: number, still: boolean): void {
         if (running) {
