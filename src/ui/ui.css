@@ -145,47 +145,6 @@ kbd {
 /* ---------- HUD ---------- */
 .hud { position: fixed; inset: 0; z-index: 8; pointer-events: none; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7); }
 .hud[hidden] { display: none; }
-.hud .speedo { position: absolute; right: 26px; bottom: 22px; text-align: right; }
-.hud .speed { font: 800 58px/1 var(--ui-font); }
-.hud .unit { font-size: 14px; color: var(--ui-dim); margin-left: 4px; }
-.hud .gear { display: inline-block; margin-top: 6px; font: 700 18px/1 var(--ui-mono); padding: 5px 10px; border-radius: 6px; background: rgba(0, 0, 0, 0.4); }
-.hud .boost { margin-top: 8px; width: 150px; height: 5px; background: rgba(255, 255, 255, 0.15); border-radius: 3px; margin-left: auto; overflow: hidden; }
-.hud .boost > div { height: 100%; background: #5ab4f0; width: 100%; }
-.hud .vitals { position: absolute; left: 24px; top: 20px; display: flex; flex-direction: column; gap: 10px; }
-.hud .meter { display: grid; grid-template-columns: 22px 170px auto; align-items: center; gap: 8px; font-size: 16px; }
-.hud .meter .items { font: 700 14px var(--ui-font); white-space: nowrap; }
-.hud .meter .items[hidden] { display: none; }
-.hud .meter .items kbd { margin-left: 6px; font-size: 11px; padding: 2px 5px; }
-.hud .meter .track { height: 10px; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; overflow: hidden; }
-.hud .meter .fill { height: 100%; transition: width 0.25s; }
-.hud .meter.fuel .fill { background: var(--ui-warn); }
-.hud .meter.health .fill { background: var(--ui-good); }
-.hud .meter.player-health .fill { background: #e88aa0; }
-.hud .meter.player-health > .icon { color: #f08ba1; }
-.hud .meter[hidden] { display: none; }
-.hud .meter.stamina .fill { background: #6fc3e8; }
-.hud .meter.stamina > .icon { color: #7fd0f2; }
-.hud .meter.low .fill { background: var(--ui-bad); animation: blink 0.8s steps(2) infinite; }
-.hud .tally { position: absolute; right: 26px; top: 20px; display: flex; gap: 10px; }
-.hud .tally { align-items: center; }
-.hud .distance, .hud .nights { font: 700 18px var(--ui-font); background: rgba(0, 0, 0, 0.35); border-radius: 20px; padding: 6px 12px; white-space: nowrap; }
-.hud .distance .icon { color: #c9c3b4; margin-right: 6px; }
-.hud .nights .icon { color: #b9c8ff; margin-right: 6px; }
-.hud .pause-btn { pointer-events: auto; cursor: pointer; width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.25);
-    background: rgba(0, 0, 0, 0.45); color: #fff; display: grid; place-items: center; font-size: 18px; padding: 0; }
-.hud .pause-btn:hover { background: rgba(0, 0, 0, 0.7); }
-.hud .goal { position: absolute; right: 26px; top: 70px; max-width: 340px; text-align: right; font: 600 15px var(--ui-font); background: rgba(10, 14, 40, 0.55);
-    border: 1px solid rgba(150, 170, 255, 0.35); border-radius: 10px; padding: 8px 12px; }
-.hud .goal[hidden] { display: none; }
-.hud .goal-label { display: block; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #b9c8ff; margin-bottom: 2px; }
-.hud .coins, .hud .kills { font: 700 22px var(--ui-font); background: rgba(0, 0, 0, 0.35); border-radius: 20px; padding: 6px 14px; }
-.hud .compass { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); width: 320px; height: 30px; overflow: hidden; border-radius: 6px; background: rgba(0, 0, 0, 0.3);
-    mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent); }
-.hud .compass .strip { position: absolute; top: 0; left: 0; height: 100%; white-space: nowrap; will-change: transform; }
-.hud .compass .strip span { position: absolute; top: 6px; width: 40px; margin-left: -20px; text-align: center; font: 600 13px var(--ui-font); color: var(--ui-dim); }
-.hud .compass .strip span.cardinal { color: var(--ui-text); font-weight: 800; }
-.hud .compass .strip span.north { color: var(--ui-accent-hi); }
-.hud .compass::after { content: ''; position: absolute; left: 50%; bottom: 0; width: 2px; height: 8px; background: var(--ui-accent); transform: translateX(-1px); }
 .hud .toast { position: absolute; left: 50%; top: 72px; transform: translateX(-50%); font: 600 17px var(--ui-font); background: rgba(0, 0, 0, 0.5); padding: 8px 16px; border-radius: 8px; opacity: 0; transition: opacity 0.3s; }
 .hud .toast.show { opacity: 1; }
 .hud .kill-feed { position: absolute; right: 26px; top: 64px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; pointer-events: none; }
@@ -196,8 +155,7 @@ kbd {
     font: 600 15px var(--ui-font); background: rgba(0, 0, 0, 0.55); padding: 6px 8px; border-radius: 10px; white-space: nowrap; }
 .hud .spectate[hidden] { display: none; }
 .hud .spectate .btn { min-width: 44px; min-height: 36px; }
-/* Out of a battle there's nothing to drive: no speedo, meters or weapons in the way. */
-.hud.is-spectating .speedo, .hud.is-spectating .vitals, .hud.is-spectating .reticle, .hud.is-spectating .crosshair { display: none; }
+.hud.is-spectating .reticle, .hud.is-spectating .crosshair { display: none; }
 .touch .hud .kill-feed { right: max(14px, env(safe-area-inset-right)); top: 48px; }
 .hud .help { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); font-size: 13px; color: var(--ui-dim); transition: opacity 1s; }
 
@@ -209,34 +167,13 @@ kbd {
     color: #f2e6d0; font: 700 11px var(--ui-font); text-shadow: 0 1px 3px #000; pointer-events: none; }
 .hud .rival-marker .icon { width: 22px; height: 22px; filter: drop-shadow(0 0 3px #000); }
 .hud .rival-marker.hostile { color: #ff5a45; z-index: 1; }
-.hud.has-rivals .marker-label { top: 62px; }
 .hud.has-rivals .toast { top: 84px; }
 .hud .marker[hidden], .hud .marker-label[hidden] { display: none; }
-.hud .marker-label { position: absolute; left: 50%; top: 48px; transform: translateX(-50%); font: 600 13px var(--ui-font); color: #ffc890; }
-.hud .weapons { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-left: 30px; }
-.hud .ammo-indicators { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.hud .weapon { display: flex; align-items: center; gap: 5px; font: 700 13px var(--ui-font); background: rgba(0, 0, 0, 0.38); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; padding: 4px 8px; white-space: nowrap; }
-.hud .weapon[hidden] { display: none; }
-.hud .weapon.empty { color: var(--ui-bad); }
-.hud .weapon.active { border-color: var(--ui-accent-hi); background: rgba(68, 48, 26, 0.8); box-shadow: 0 0 10px rgba(255, 194, 102, 0.22); }
-.hud .weapon-label { font: 600 11px var(--ui-font); color: var(--ui-dim); }
-.hud .weapon-switch { color: var(--ui-dim); font: 600 11px var(--ui-font); white-space: nowrap; }
-.hud .weapon-switch[hidden] { display: none; }
-.hud .weapon kbd { margin-left: 6px; font-size: 11px; padding: 2px 5px; }
 /* Target reticle: positioned at the target with a transform; the box is centred on its origin. */
 .hud .reticle { position: absolute; left: -16px; top: -16px; width: 28px; height: 28px; border: 2px solid rgba(255, 80, 60, 0.9); border-radius: 50%;
     box-shadow: 0 0 6px rgba(255, 60, 40, 0.8); will-change: transform; }
 .hud .reticle::after { content: ''; position: absolute; left: 12px; top: 12px; width: 4px; height: 4px; background: rgba(255, 80, 60, 0.9); border-radius: 50%; }
-.hud .reticle[hidden], .hud .crosshair[hidden] { display: none; }
-/* Four short lines round the centre; on foot they spread apart (--gap) as the gun's aim gets wider. */
-.hud .crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --gap: 0px; --len: 9px; opacity: 0.8; }
-.hud .crosshair i { position: absolute; background: #fff; box-shadow: 0 0 2px rgba(0, 0, 0, 0.6); transition: transform 0.05s linear; }
-.hud .crosshair i:nth-child(1), .hud .crosshair i:nth-child(2) { width: 2px; height: var(--len); left: -1px; }
-.hud .crosshair i:nth-child(3), .hud .crosshair i:nth-child(4) { height: 2px; width: var(--len); top: -1px; }
-.hud .crosshair i:nth-child(1) { bottom: 0; transform: translateY(calc(-1 * var(--gap))); }
-.hud .crosshair i:nth-child(2) { top: 0; transform: translateY(var(--gap)); }
-.hud .crosshair i:nth-child(3) { right: 0; transform: translateX(calc(-1 * var(--gap))); }
-.hud .crosshair i:nth-child(4) { left: 0; transform: translateX(var(--gap)); }
+.hud .reticle[hidden] { display: none; }
 /* Low fuel / health: "Press [1] to …", above the vitals, pulsing until dealt with. */
 .hud .prompts { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .hud .prompts[hidden] { display: none; }
@@ -244,8 +181,6 @@ kbd {
 .hud .prompt .icon { margin-right: 8px; }
 /* Beside the car: an offer, not an alarm. */
 .hud .prompt.car { background: rgba(0, 0, 0, 0.55); border-color: rgba(255, 255, 255, 0.35); animation: none; }
-/* On foot: no speedo, gears or boost. */
-.hud.on-foot .speedo { display: none; }
 .hud .prompt.fuel .icon { color: #f0c040; }
 .hud .prompt.health .icon { color: #8fd16a; }
 .hud .prompt kbd { margin: 0 6px; font-size: 14px; padding: 2px 7px; }
@@ -259,12 +194,7 @@ kbd {
 @keyframes blink { 50% { opacity: 0.35; } }
 
 @media (max-width: 640px) {
-    .hud .speed { font-size: 42px; }
-    .hud .compass { width: 200px; }
-    .hud .meter { grid-template-columns: 22px 110px auto; }
     .hud .help { display: none; }
-    .hud .distance, .hud .nights { display: none; }
-    .hud .goal { top: 64px; right: 16px; max-width: 220px; }
     .panel { padding: 22px 18px; }
 }
 .controls { text-align: left; }
@@ -281,17 +211,8 @@ kbd {
 .icon svg { width: 100%; height: 100%; display: block; }
 .btn .icon { margin-right: 0.45em; }
 .btn.small .icon { margin-right: 0; }
-.hud .meter > .icon { width: 22px; height: 22px; }
-.hud .meter.fuel > .icon { color: #f0c040; }
-.hud .meter.health > .icon { color: #8fd16a; }
-.hud .coins .icon { color: #ffc83d; margin-right: 6px; }
-.hud .kills .icon { color: #e8e4da; margin-right: 6px; }
-.hud .weapon .icon { margin-right: 6px; width: 19px; height: 19px; }
-.hud .weapon:first-child .icon { color: #f0d090; }
-.hud .weapon:last-child .icon { color: #a9c46e; }
 .hud .toast .icon { margin-right: 8px; color: #ffd27a; }
 .hud .marker .icon { color: #ffb050; width: 20px; height: 20px; }
-.hud .marker-label .icon { width: 14px; height: 14px; margin-right: 4px; color: #ffb050; }
 
 /* ---------- "How to survive" guide ---------- */
 .guide .guide-panel { width: min(880px, calc(100vw - 32px)); max-width: none; }
@@ -398,51 +319,17 @@ kbd {
     border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(0, 0, 0, 0.45); color: #fff; display: grid; place-items: center;
     padding: 0; cursor: pointer; }
 .menu-fullscreen:hover { background: rgba(0, 0, 0, 0.7); }
-/* Phones: the distance chip makes way for the full-screen button (distance is on the game-over screen). */
-@media (max-width: 860px) { body.touch .hud .distance { display: none; } }
 
-/* Compact HUD around the controls: speed at the bottom centre, no keyboard hints. */
-.touch .hud .speedo { right: auto; left: 50%; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%); text-align: center; }
-.touch .hud .speed { font-size: 34px; }
-.touch .hud .gear { margin-top: 2px; font-size: 13px; padding: 3px 7px; }
-.touch .hud .boost { display: none; }
-.touch .hud .help, .touch .hud kbd, .touch .hud .weapon kbd { display: none; }
-.touch .hud .vitals { left: max(14px, env(safe-area-inset-left)); top: 10px; gap: 6px; }
-.touch .hud .meter { grid-template-columns: 18px 110px auto; font-size: 13px; }
-.touch .hud .meter > .icon { width: 18px; height: 18px; }
-/* Carried items are buttons on touch: use one at any time, not only when a prompt appears. */
-.touch .hud .meter .items.tappable { pointer-events: auto; }
-.hud .meter .item-use { pointer-events: auto; cursor: pointer; font: 700 13px var(--ui-font); color: var(--ui-text);
-    background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 6px; padding: 3px 7px; }
-.hud .meter .item-use:active { background: rgba(255, 255, 255, 0.25); }
-.touch .hud .weapons { margin-left: 0; }
-.touch .hud .ammo-indicators { position: fixed; left: 50%; bottom: calc(max(10px, env(safe-area-inset-bottom, 0px)) + 72px);
-    transform: translateX(-50%); align-items: center; width: max-content; max-width: calc(100vw - 24px); }
-.touch .hud .ammo-indicators .weapon { max-width: calc(100vw - 24px); }
-.touch .hud .compass { width: 200px; top: 8px; height: 26px; }
+/* Compact HUD around the controls (the rest is in hud.css). */
 .touch .hud .marker { top: 10px; }
-.touch .hud .marker-label { top: 38px; }
 .touch .hud .rival-marker { top: 9px; gap: 4px; }
-.touch .hud.has-rivals .marker-label { top: 52px; }
 .touch .hud.has-rivals .toast { top: 72px; }
 .touch .hud .toast { top: 60px; font-size: 14px; max-width: 60vw; white-space: normal; text-align: center; }
-.touch .hud .tally { right: max(14px, env(safe-area-inset-right)); top: 8px; gap: 6px; }
-.touch .hud .coins, .touch .hud .kills, .touch .hud .distance, .touch .hud .nights { font-size: 14px; padding: 4px 9px; }
-.touch .hud .distance, .touch .hud .nights { display: block; }
-.touch .hud .pause-btn { width: 40px; height: 40px; }
-.touch .hud .goal { top: 50px; right: max(14px, env(safe-area-inset-right)); font-size: 12px; max-width: 200px; padding: 5px 9px; }
 .touch .touch .hud .prompts { bottom: auto; top: 42%; }
 .hud .prompt.tappable { pointer-events: auto; cursor: pointer; border-width: 2px; }
 .touch .hud .prompt { font-size: 14px; padding: 6px 12px; }
-/* On foot both guns' counters sit at the bottom: keep the prompt clear of them. */
-.touch .hud.on-foot .ammo-indicators { bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
 .touch .flip-prompt { bottom: auto !important; top: 62%; }
 .touch .flip-prompt kbd { display: none; }
-@media (max-width: 760px) {
-    .touch .hud .coins { display: none; }
-    .touch .hud .meter { grid-template-columns: 18px 80px auto; }
-    .touch .hud .compass { width: 140px; }
-}
 
 /* ---------- garage (M8) ---------- */
 .garage .garage-panel { width: min(1280px, calc(100vw - 32px)); max-width: none; height: min(920px, calc(100vh - 32px)); height: min(920px, calc(100dvh - 32px)); max-height: none; display: flex; flex-direction: column; overflow: hidden;
@@ -539,23 +426,6 @@ kbd {
 .stat.record { border: 1px solid rgba(255, 200, 61, 0.6); background: rgba(255, 200, 61, 0.1); }
 .stat em { display: block; font: 700 10px var(--ui-font); font-style: normal; text-transform: uppercase; letter-spacing: 0.06em; color: #ffc83d; margin-top: 3px; }
 @media (max-width: 640px) { .garage-records { grid-template-columns: repeat(3, 1fr); } }
-
-/* ---------- one-time tips (onboarding) ---------- */
-.hud .tip { position: absolute; left: max(24px, env(safe-area-inset-left)); top: 150px; max-width: 330px; display: flex; gap: 10px; align-items: flex-start;
-    background: rgba(12, 16, 13, 0.78); border: 1px solid rgba(255, 210, 122, 0.45); border-left: 4px solid #ffd27a; border-radius: 10px;
-    padding: 10px 14px; pointer-events: auto; cursor: pointer; opacity: 0; transform: translateX(-12px); transition: opacity 0.35s, transform 0.35s;
-    text-shadow: none; visibility: hidden; }
-.hud .tip.show { opacity: 1; transform: none; visibility: visible; }
-.hud .tip > .icon { width: 22px; height: 22px; color: #ffd27a; margin-top: 1px; }
-.hud .tip b { display: block; font: 700 15px var(--ui-font); margin-bottom: 3px; }
-.hud .tip span { display: block; font: 13.5px/1.4 var(--ui-font); color: #d8dccf; }
-.hud .tip .tip-close { flex: none; margin: -4px -6px 0 4px; padding: 0 6px; font: 700 20px/1 var(--ui-font); color: #d8dccf; opacity: 0.8; }
-/* Phones: a small card on the left, under the fuel/health meters, out of the middle of the screen. Tap to dismiss. */
-.touch .hud .tip { left: max(14px, env(safe-area-inset-left)); top: 88px; max-width: min(240px, 32vw); gap: 6px; padding: 5px 8px; border-left-width: 3px; }
-.touch .hud .tip > .icon { width: 16px; height: 16px; }
-.touch .hud .tip b { font-size: 11.5px; margin-bottom: 1px; }
-.touch .hud .tip span { font-size: 10.5px; line-height: 1.3; }
-.touch .hud .tip .tip-close { font-size: 18px; padding: 0 4px; }
 
 /* ---------- saved game ---------- */
 .continue-btn { display: flex; align-items: center; justify-content: center; gap: 2px; margin-bottom: 8px; }

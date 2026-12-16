@@ -18,7 +18,8 @@ import { loadVehicleModel, type LoadedVehicleModel } from '@/vehicle/VehicleMode
 import { WorldConfig } from '@/config/WorldConfig';
 import type { AudioManager } from '@/audio/AudioManager';
 import { FlipPrompt } from '@/ui/FlipPrompt';
-import { HUD, type HudPrompt } from '@/ui/HUD';
+import { HUD, type HudPrompt, type HudState } from '@/ui/HUD';
+import { LINE_COOLDOWN, SurvivorLines, type SurvivorMoment } from '@/config/SurvivorLines';
 import { TouchControls } from '@/ui/TouchControls';
 import { DayNight } from '@/environment/DayNight';
 import { Vegetation } from '@/world/Vegetation';
@@ -28,6 +29,7 @@ import { Dust } from '@/vehicle/Dust';
 import { PostProcessing } from '@/render/PostProcessing';
 import { Birds } from '@/environment/Birds';
 import type { VegetationAsset } from '@/world/VegetationAssets';
+import { WorldProps } from '@/world/WorldProps';
 import { CameraModeNames, CameraModes, lowerQuality, saveSettings, type CameraMode, type PlayerSettings } from '@/config/Settings';
 import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
@@ -106,6 +108,7 @@ export interface GameOptions {
     audio?: AudioManager;
     vehicleModel?: THREE.Group;
     vegetationAssets?: VegetationAsset[];
+    environmentModels?: Record<string, THREE.Group>;
     zombieAssets?: Partial<Record<ZombieType, ZombieAsset>>;
     props?: Props;
     /** Which vehicle `vehicleModel` is (for saves). */
@@ -157,6 +160,7 @@ export class Game {
     private settings: PlayerSettings;
     private dayNight: DayNight;
     private vegetation?: Vegetation;
+    private worldProps?: WorldProps;
     /** Tree trunks near the truck, so zombies walk around them instead of through them. */
     private treeField?: TreeField;
     private grass?: Grass;
@@ -219,6 +223,11 @@ export class Game {
     private lastDaylight = 1;
     /** Kills when the current night began; -1 while it's day. For the night goal and the dawn summary. */
     private killsAtDusk = -1;
+    /** When (run seconds) the survivor last spoke about each moment. */
+    private spoke: Partial<Record<SurvivorMoment, number>> = {};
+    private wasHurt = false;
+    /** Zombies around you for the map (see ZombieManager.blips); reused. */
+    private blips: number[] = [];
     private tireMark = 0;
     /** Developer cheats (debug panel). */
     private cheats = { infiniteFuel: false, invincible: false };
@@ -324,6 +333,8 @@ export class Game {
 
         // The world: start on a gentle trail near the world origin, ground built right away.
         this.world = new World(this.scene, this.physics, { ...WorldConfig, seed: o.seed });
+        this.hud.minimap.setTerrain(this.world.generator);
+        if (o.environmentModels) this.worldProps = new WorldProps(this.scene, this.physics, this.world.generator, this.world.origin, o.environmentModels);
         this.tunnels = new TunnelEntrances(this.scene, this.world.generator, this.world.origin);
         this.mountainTunnels = new MountainTunnels(this.scene, this.physics, this.world.generator, this.world.origin,
             this.world.chunks.terrainMaterial);
@@ -1529,6 +1540,7 @@ export class Game {
                     const wx = origin.toWorldX(h.x), wz = origin.toWorldZ(h.z);
                     if (Math.hypot(wx - x, wz - z) < radius + 10) out.push({ ...h, x: wx, z: wz });
                 }
+                this.worldProps?.near(x, z, radius, out); // wrecks and roadblocks are solid
                 for (const { spot, car, config } of this.found.shown.values()) {
                     if (Math.hypot(spot.x - x, spot.z - z) < radius + 5) out.push({ ...carBox(car, config), x: spot.x, z: spot.z });
                 }
@@ -1762,11 +1774,20 @@ export class Game {
         this.hud.banner(`Night ${this.stats.nights + 1}`, 'Goal: kill as many as you can — and survive until dawn.', 6, 'moon');
     }
 
-    /** The goal line on the HUD: only at night. */
-    private currentGoal(): string | null {
-        if (this.killsAtDusk < 0) return null;
+    /** The objective card: the night's goal, or getting ready for it. */
+    private currentGoal(): { title: string; text: string } | null {
+        if (this.killsAtDusk < 0) return this.net ? null : { title: 'Prepare for night', text: 'Find fuel, ammo and first aid.' };
         const tonight = this.stats.kills - this.killsAtDusk;
-        return `Survive night ${this.stats.nights + 1} · ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight`;
+        return { title: `Survive night ${this.stats.nights + 1}`, text: `Hold out until dawn. ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight.` };
+    }
+
+    /** The survivor says something about this moment, unless they just did. */
+    private speak(moment: SurvivorMoment): void {
+        const now = this.time.elapsedReal, last = this.spoke[moment];
+        if (last !== undefined && now - last < LINE_COOLDOWN) return;
+        this.spoke[moment] = now;
+        const lines = SurvivorLines[moment];
+        this.hud.say(lines[Math.floor(Math.random() * lines.length)]);
     }
 
     /** Low fuel / health (below usePromptBelow): use a carried can / kit now, or go find one. */
@@ -2089,6 +2110,7 @@ export class Game {
             this.walker?.shift(shift.dx, shift.dz);
             this.followCam.shift(shift.dx, shift.dz);
             this.vegetation?.shift(shift.dx, shift.dz);
+            this.worldProps?.shift(shift.dx, shift.dz);
             this.treeField?.shift(shift.dx, shift.dz);
             this.grass?.shift(shift.dx, shift.dz);
             this.water?.shift(shift.dx, shift.dz);
@@ -2108,6 +2130,7 @@ export class Game {
         }
 
         const p = focus;
+        this.worldProps?.update(focus.x, focus.z);
         this.tunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z));
         this.mountainTunnels.update(this.world.origin.toWorldX(p.x), this.world.origin.toWorldZ(p.z), this.camera.position, this.time.elapsedReal);
         // Tunnels are dark whatever the hour: light, sound and colour follow this, the clock doesn't.
@@ -2161,6 +2184,7 @@ export class Game {
             for (const o of this.houses?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.town?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.colonies?.obstacles ?? []) this.obstacles.push(o);
+            for (const o of this.worldProps?.obstacles ?? []) this.obstacles.push(o);
             if (this.walker) this.obstacles.push(this.parkedCar()); // they walk round it
             this.found.obstacles(this.obstacles);
             this.zombies.obstacles = this.obstacles;
@@ -2188,12 +2212,14 @@ export class Game {
         if (playing && this.lastDaylight >= 0.45 && light < 0.45) {
             this.killsAtDusk = this.stats.kills;
             this.nightBanner();
+            this.speak('night');
         }
         if (playing && this.lastDaylight <= 0.55 && light > 0.55 && this.killsAtDusk >= 0) {
             this.stats.nights++;
             const tonight = this.stats.kills - this.killsAtDusk;
             this.killsAtDusk = -1;
             this.hud.banner(`Night ${this.stats.nights} survived`, `Dawn — ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight. Stock up before dark.`, 5, 'moon');
+            this.speak('dawn');
         }
         this.lastDaylight = light;
         // Weather: showers come and go while playing; rain tints the light, closes the fog in,
@@ -2265,6 +2291,10 @@ export class Game {
         this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
         if (this.hud.el.hidden === false) {
             this.camera.getWorldDirection(this.bearingDir);
+            this.zombies?.blips(p.x, p.z, 700, this.blips);
+            const hurt = this.footHealth < 0.3;
+            if (playing && hurt && !this.wasHurt) this.speak('hurt');
+            this.wasHurt = hurt;
             this.hud.update({
                 speedKmh: Math.abs(v.speed) * 3.6,
                 gear,
@@ -2279,15 +2309,9 @@ export class Game {
                 distance: this.stats.distance,
                 nights: this.stats.nights,
                 goal: this.currentGoal(),
-                ...(guns ? this.footAmmo() : {
-                    ammo: this.weapons.hasGun ? this.weapons.ammo : null,
-                    rifleAmmo: this.weapons.rifleAmmoCount,
-                    rifleName: 'Rifle',
-                    equippedAmmo: this.weapons.hasEquippedWeapon ? this.weapons.equippedAmmoCount : null,
-                    equippedName: this.weapons.hasEquippedWeapon ? this.weapons.equippedWeapon.name : null,
-                    equippedIcon: this.weapons.hasEquippedWeapon ? this.weapons.equippedWeapon.icon : null,
-                }),
-                activeWeapon: guns ? guns.holstered ? 'none' : (guns.gun.id === 'm4' ? 'rifle' : 'equipped') : this.weapons.hasEquippedWeapon && this.weapons.activeWeaponId === this.weapons.weaponId ? 'equipped' : 'rifle',
+                ...(guns ? this.footGuns(guns) : this.carGuns()),
+                holstered: !!guns?.holstered,
+                holsterKey: keyLabel(this.input.bindings.holster[0]),
                 switchKey: keyLabel(this.input.bindings.switchWeapon[0]),
                 grenades: this.weapons.grenades,
                 fireKey: keyLabel(this.input.bindings.fire[0]),
@@ -2303,6 +2327,10 @@ export class Game {
                 repairKey: keyLabel(this.input.bindings.useRepair[0]),
                 touch: !!this.touch,
                 bearing: compassBearing(this.bearingDir.x, this.bearingDir.z),
+                map: {
+                    x: carWX, z: carWZ, renderX: p.x, renderZ: p.z, zombies: this.blips,
+                    buildings: [this.houses?.obstacles ?? [], this.town?.obstacles ?? [], this.colonies?.obstacles ?? []],
+                },
                 target: this.guide ? {
                     icon: this.guide.icon,
                     bearing: compassBearing(this.guide.x - carWX, this.guide.z - carWZ),
@@ -2387,6 +2415,10 @@ export class Game {
             this.settings.cameraMode = next;
             saveSettings(this.settings);
             this.hud.toast(`Camera: ${CameraModeNames[next]}`);
+        }
+        if (this.input.consumePressed('map')) {
+            const size = this.hud.minimap.cycle();
+            this.hud.toast(size === 'off' ? 'Map off' : `Map: ${size}`, 1.2);
         }
         if (this.input.consumePressed('mute') && this.audio) {
             this.settings.muted = this.audio.toggleMute();
@@ -2535,6 +2567,7 @@ export class Game {
             ground: (gx, gy, gz) => this.world.groundAt(gx, gy, gz),
             water: (gx, gz) => this.world.generator.waterLevel(this.world.origin.toWorldX(gx), this.world.origin.toWorldZ(gz)),
         }, x, feet + 0.05, z, yaw);
+        if (this._state === 'playing') this.speak('outside');
         this.followCam.enabled = false;
         if (this.firearms.holstered) this.hands.bare();
         else this.hands.equip(this.firearms.gun.id);
@@ -2610,10 +2643,26 @@ export class Game {
         this.clawDamage = 0;
     }
 
-    /** The HUD's two ammo counters on foot: M4 (magazine / spare) and pistol (magazine). */
-    private footAmmo(): { ammo: number; rifleAmmo: number; rifleName: string; equippedAmmo: number; equippedName: string; equippedIcon: 'ammo' } {
-        const reserve = this.weapons.rifleAmmoCount, mag = this.firearms.loaded('m4', reserve);
-        return { ammo: 1, rifleAmmo: reserve - mag, rifleName: `M4  ${mag} /`, equippedAmmo: this.firearms.loaded('pistol', reserve), equippedName: 'Pistol', equippedIcon: 'ammo' };
+    /** The HUD's gun panel on foot: rounds in the magazine and in reserve (the pistol never runs out). */
+    private footGuns(guns: Firearms): Pick<HudState, 'ammo' | 'gun' | 'otherGun'> {
+        const all = this.weapons.rifleAmmoCount, id = guns.gun.id;
+        if (guns.holstered) return { ammo: 1, gun: null, otherGun: null };
+        const loaded = guns.loaded(id, all);
+        return id === 'm4'
+            ? { ammo: 1, gun: { art: 'm4', name: 'M4', loaded, reserve: all - loaded }, otherGun: { name: 'Pistol', rounds: Infinity } }
+            : { ammo: 1, gun: { art: 'pistol', name: 'Pistol', loaded, reserve: Infinity }, otherGun: { name: 'M4', rounds: all } };
+    }
+
+    /** The same at the wheel: the mounted gun or the rifle, whichever fires. They have no magazines. */
+    private carGuns(): Pick<HudState, 'ammo' | 'gun' | 'otherGun'> {
+        const w = this.weapons;
+        if (!w.hasGun && !w.hasEquippedWeapon) return { ammo: null, gun: null, otherGun: null };
+        const rifle = { art: 'rifle' as const, name: 'Rifle', loaded: w.rifleAmmoCount, reserve: null };
+        const mounted = w.hasEquippedWeapon ? { art: w.equippedWeapon.id, name: w.equippedWeapon.name, loaded: w.equippedAmmoCount, reserve: null } : null;
+        const ammo = w.hasGun ? w.ammo : null;
+        if (!mounted) return { ammo, gun: rifle, otherGun: null };
+        const [gun, other] = w.activeWeaponId === w.weaponId ? [mounted, rifle] : [rifle, mounted];
+        return { ammo, gun, otherGun: { name: other.name, rounds: other.loaded } };
     }
 
     /** On foot: shoot straight where you look, reload, switch guns, throw grenades. */

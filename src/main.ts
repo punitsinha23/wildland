@@ -6,6 +6,7 @@ import "@fontsource/oswald/latin-500.css";
 import "@fontsource/oswald/latin-600.css";
 import "@fontsource/permanent-marker/latin-400.css";
 import "@/ui/theme.css";
+import "@/ui/hud.css";
 import { App, type Assets } from "@/core/app/App";
 import { installErrorLogging } from "@/core/ErrorLog";
 import { activateVehicle, vehicleConfig, vehicleDef } from "@/config/Vehicles";
@@ -18,6 +19,7 @@ import { ZOMBIE_TYPES } from "@/gameplay/zombies/ZombieManager";
 import { loadProps } from "@/gameplay/Props";
 import { GameplayConfig } from "@/config/GameplayConfig";
 import { TESTING } from "@/config/Testing";
+import { loadWorldPropModels } from "@/world/WorldPropAssets";
 
 /**
  * Show the main menu right away and load everything heavy behind it, so by the time
@@ -60,8 +62,12 @@ function boot() {
             console.warn("Houses, rifle and grenade models failed to load, continuing without them:", err);
             return undefined;
         }),
-    ]).then(([, vehicleModel, , vegetationAssets, zombieAssets, props]) => ({
-        vehicleModel, vehicleId: def.id, weaponId: loadProgress().equippedWeapon, vegetationAssets, zombieAssets, props,
+        loadWorldPropModels().catch((err) => {
+            console.warn("Roadside and town props failed to load, continuing without them:", err);
+            return undefined;
+        }),
+    ]).then(([, vehicleModel, , vegetationAssets, zombieAssets, props, environmentModels]) => ({
+        vehicleModel, vehicleId: def.id, weaponId: loadProgress().equippedWeapon, vegetationAssets, zombieAssets, props, environmentModels,
     }));
 
     const app = new App(assets, audio);
