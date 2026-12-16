@@ -92,11 +92,11 @@ export class Walker {
      * A shot's recoil: the view climbs and drifts sideways, a share of the climb comes back once
      * you stop, and a quick jolt and tilt spring back by themselves. `rand` are two 0..1 numbers.
      */
-    kick(r: GunRecoil, rand1: number, rand2: number): void {
+    kick(r: GunRecoil, rand1: number, rand2: number, strength = 1): void {
         const before = this.pitch;
-        this.look((rand1 * 2 - 1) * r.side, r.climb);
+        this.look((rand1 * 2 - 1) * r.side * strength, r.climb * strength);
         this.climbDebt += (this.pitch - before) * r.recover; // not past straight up
-        this.punch = Math.min(0.12, this.punch + r.punch);
+        this.punch = Math.min(0.12, this.punch + r.punch * strength);
         this.roll = THREE.MathUtils.clamp(this.roll + (rand2 * 2 - 1) * r.roll, -0.05, 0.05);
         this.sinceShot = 0;
     }
@@ -151,8 +151,8 @@ export class Walker {
         this.moved = Math.hypot(this.curr.x - this.prev.x, this.curr.z - this.prev.z) / this.physics.world.timestep;
     }
 
-    /** Per frame: put the camera at the eyes. */
-    render(alpha: number, dt: number, camera: THREE.PerspectiveCamera): void {
+    /** Per frame: put the camera at the eyes. `zoom`: 2 = twice as close. */
+    render(alpha: number, dt: number, camera: THREE.PerspectiveCamera, zoom = 1): void {
         this.position.lerpVectors(this.prev, this.curr, alpha);
         this.punch *= Math.exp(-14 * dt);
         this.roll *= Math.exp(-10 * dt);
@@ -169,7 +169,8 @@ export class Walker {
         // Keep a subtle walking gait without adding running shake to the view.
         camera.position.y += C.eyeHeight - CENTRE + Math.sin(this.bob * 2.6) * 0.018 * pace;
         camera.quaternion.setFromEuler(_euler.set(THREE.MathUtils.clamp(this.pitch + this.punch, -1.5, 1.5), this.yaw + Math.PI, this.roll, 'YXZ'));
-        const fov = C.fov + C.sprintFov * this._sprint;
+        const wide = THREE.MathUtils.degToRad(C.fov + C.sprintFov * this._sprint);
+        const fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(wide / 2) / zoom));
         if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
         camera.updateMatrixWorld();
     }

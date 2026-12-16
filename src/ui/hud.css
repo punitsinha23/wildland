@@ -149,6 +149,24 @@
 .hud .crosshair i:nth-child(2) { top: 0; transform: translateY(var(--gap)); }
 .hud .crosshair i:nth-child(3) { right: 0; transform: translateX(calc(-1 * var(--gap))); }
 .hud .crosshair i:nth-child(4) { left: 0; transform: translateX(var(--gap)); }
+/* Looking through the 2× scope: a round glass, the rest of the view nearly dark. */
+.hud .scope { --r: 41vmin; position: absolute; inset: 0; opacity: 0; visibility: hidden; pointer-events: none;
+    background: radial-gradient(circle at 50% 50%, transparent calc(var(--r) - 12px), rgba(4, 5, 6, 0.75) calc(var(--r) - 3px), #050607 var(--r), #101214 calc(var(--r) + 5px), #050607 calc(var(--r) + 12px), rgba(4, 5, 6, 0.93) calc(var(--r) + 13px)); }
+.hud .scope-glass { position: absolute; left: 50%; top: 50%; width: calc(var(--r) * 2); height: calc(var(--r) * 2); transform: translate(-50%, -50%); border-radius: 50%;
+    background:
+        radial-gradient(circle, #ff3020 1.5px, rgba(255, 48, 32, 0.35) 2.5px, transparent 4.5px),
+        linear-gradient(rgba(6, 8, 9, 0.85), rgba(6, 8, 9, 0.85)) 50% 0 / 1.5px 44% no-repeat, linear-gradient(rgba(6, 8, 9, 0.85), rgba(6, 8, 9, 0.85)) 50% 100% / 1.5px 44% no-repeat,
+        linear-gradient(rgba(6, 8, 9, 0.85), rgba(6, 8, 9, 0.85)) 0 50% / 44% 1.5px no-repeat, linear-gradient(rgba(6, 8, 9, 0.85), rgba(6, 8, 9, 0.85)) 100% 50% / 44% 1.5px no-repeat,
+        linear-gradient(#0a0c0d, #0a0c0d) 50% 100% / 4px 24% no-repeat, linear-gradient(#0a0c0d, #0a0c0d) 0 50% / 24% 4px no-repeat, linear-gradient(#0a0c0d, #0a0c0d) 100% 50% / 24% 4px no-repeat;
+    box-shadow: inset 0 0 5vmin rgba(0, 0, 0, 0.55); }
+
+/* ---------- badges ---------- */
+.hud .headshot { position: absolute; left: calc(50% - 70px); bottom: calc(50% + 70px); width: 140px; height: auto; opacity: 0; pointer-events: none; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.6)); }
+.hud .award { --wide: 300px; position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 8px; opacity: 0; pointer-events: none;
+    font: 500 18px/1.3 var(--hud-font); color: #ffd27a; text-align: center; white-space: nowrap; }
+/* Wide ones wider, tall ones narrower, so they look about the same size. */
+.hud .award img { width: calc(var(--wide) * clamp(0.65, var(--shape) * 0.66, 1.35)); height: auto; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.65)); }
+
 /* Below half health blood creeps in from the corners and stays until you're patched up. */
 .hud .wound { position: absolute; inset: 0; opacity: 0; transition: opacity 0.6s;
     background: radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(110, 6, 4, 0.5) 88%, rgba(70, 2, 2, 0.85) 108%); }
@@ -156,7 +174,7 @@
 /* The edges beating with your heart when you're badly hurt. */
 .hud .pulse { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, transparent 40%, rgba(90, 0, 0, 0.55) 82%, rgba(40, 0, 0, 0.9) 110%); }
 
-.hud.is-spectating .hud-left, .hud.is-spectating .corner, .hud.is-spectating .minimap, .hud.is-spectating .subtitle, .hud.is-spectating .wound, .hud.is-spectating .pulse { display: none; }
+.hud.is-spectating .hud-left, .hud.is-spectating .corner, .hud.is-spectating .minimap, .hud.is-spectating .subtitle, .hud.is-spectating .wound, .hud.is-spectating .scope, .hud.is-spectating .pulse { display: none; }
 
 /* ---------- smaller windows ---------- */
 @media (max-width: 1180px) { body:not(.touch) .hud .nights, body:not(.touch) .hud .distance { display: none; } }
@@ -233,5 +251,8 @@
 .touch .hud .refuel-label { font-size: 12px; }
 .touch .hud .subtitle { padding: 3px 10px; font-size: 13px; line-height: 1.3; }
 .touch .hud .subtitle:not(.show) { display: none; }
+/* Small, up and to the right of the aim: clear of the target, the messages, the map and the thumbs. */
+.touch .hud .headshot { left: calc(50% + 7vmin); bottom: calc(50% + 2vmin); width: clamp(58px, 20vmin, 110px); }
+.touch .hud .award { --wide: clamp(110px, 38vmin, 240px); top: 31%; gap: 4px; font-size: 13px; }
 @media (max-width: 860px) { .touch .hud .counts .distance, .touch .hud .counts .nights { display: none; } }
 @media (max-width: 700px) { .touch .hud .counts .coins { display: none; } }

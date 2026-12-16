@@ -84,10 +84,47 @@ export class Hands {
             })) as Record<Clip, THREE.AnimationAction>;
             actions.draw.timeScale = gun.drawSpeed;
             actions.reload.timeScale = actions.reload.getClip().duration / gun.reloadSeconds;
+            // The scope rides on the gun: put it on in the ready pose (every clip ends there).
+            const ready = actions.draw;
+            ready.play();
+            mixer.setTime(ready.getClip().duration / gun.drawSpeed);
+            root.updateMatrixWorld(true);
+            const mount = gltf.scene.getObjectByName(gun.scope.on);
+            if (mount) { const s = this.scope(gun); root.add(s); s.updateMatrixWorld(true); mount.attach(s); }
+            ready.stop();
             this.holder.add(root);
             this.rigs.set(gun.id, { gun, root, mixer, actions, current: null });
             if (this.shown === gun.id) this.equip(gun.id); // asked for while it was loading
         })]);
+    }
+
+    /** A small 2× scope: a tube with a wider front, two turrets and a foot on the rail. */
+    private scope(gun: FootGun): THREE.Group {
+        const k = gun.scope.size / gun.scale, g = new THREE.Group();
+        const metal = this.upFront(new THREE.MeshStandardMaterial({ color: 0x3c3e42, roughness: 0.5, metalness: 0.35 }));
+        const glass = this.upFront(new THREE.MeshStandardMaterial({ color: 0x14283a, emissive: 0x0a1c2c, roughness: 0.08, metalness: 0.9 }));
+        const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+            const m = new THREE.Mesh(geo, mat);
+            m.position.set(x * k, y * k, z * k);
+            m.scale.setScalar(k);
+            m.frustumCulled = false;
+            g.add(m);
+        };
+        // Along +Z, the way the gun points; sizes in metres.
+        const tube = (front: number, back: number, long: number) => new THREE.CylinderGeometry(front, back, long, 24).rotateX(Math.PI / 2);
+        add(tube(0.0125, 0.0125, 0.1), metal, 0, 0, 0);
+        add(tube(0.0185, 0.0125, 0.02), metal, 0, 0, 0.058);
+        add(tube(0.0185, 0.0185, 0.03), metal, 0, 0, 0.082);
+        add(tube(0.0125, 0.016, 0.014), metal, 0, 0, -0.056);
+        add(tube(0.016, 0.016, 0.022), metal, 0, 0, -0.073);
+        add(new THREE.CircleGeometry(0.0145, 24).rotateY(Math.PI), glass, 0, 0, -0.0845);
+        add(new THREE.CircleGeometry(0.017, 24), glass, 0, 0, 0.0975);
+        add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.012, 16), metal, 0, 0.017, 0.005);
+        add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.012, 16).rotateZ(Math.PI / 2), metal, -0.017, 0, 0.005);
+        for (const z of [-0.028, 0.034]) add(new THREE.BoxGeometry(0.012, 0.022, 0.012), metal, 0, -0.018, z);
+        add(new THREE.BoxGeometry(0.019, 0.006, 0.09), metal, 0, -0.027, 0.003);
+        g.position.set(...gun.scope.at);
+        return g;
     }
 
     private async loadArms(loader: GLTFLoader): Promise<void> {
@@ -177,8 +214,8 @@ export class Hands {
         return this.camera.localToWorld(out);
     }
 
-    /** Per frame. `stride` is the step cycle (radians), `pace` 0 standing … 1 walking, more when running; `sprint` 0 … 1. */
-    update(dt: number, stride: number, pace: number, yaw: number, time: number, sprint = 0): void {
+    /** Per frame. `stride` is the step cycle (radians), `pace` 0 standing … 1 walking, more when running; `sprint` 0 … 1; `aim`: how far the scope is up to the eye, 0 … 1. */
+    update(dt: number, stride: number, pace: number, yaw: number, time: number, sprint = 0, aim = 0): void {
         if (!this.shown) return;
         this.lens.aspect = this.camera.aspect;
         this.lens.updateProjectionMatrix();
@@ -196,15 +233,23 @@ export class Hands {
             this.swingArms(dt, stride, pace, sprint);
             return;
         }
-        const p = Math.min(1.7, pace);
+        // Through the scope you see only what's in it (the HUD draws the glass).
+        const g = this.gun ?? FootGuns.m4, rig = this.rigs.get(g.id);
+        if (rig) rig.root.visible = aim < 0.7;
+        if (aim >= 0.7) this.flash.visible = false;
+        const p = Math.min(1.7, pace) * (1 - 0.8 * aim);
         // Recoil: the gun slams back and its muzzle jumps up, then settles (fast, so bursts stay readable).
         this.kick *= Math.exp(-16 * dt);
-        const r = (this.gun ?? FootGuns.m4).recoil, k = this.kick;
+        const r = g.recoil, k = this.kick;
         this.holder.position.set(
             Math.sin(stride) * 0.011 * p + this.kickSide * 0.006 * k,
             -Math.abs(Math.cos(stride)) * 0.012 * p + Math.sin(time * 1.6) * 0.0025 + 0.008 * k,
             Math.max(0, p - 1) * 0.05 + r.back * k,
         );
+        // Raising it: the scope comes to the middle of the view.
+        this.holder.position.x += (g.scope.at[0] - g.eye[0]) * g.scale * aim;
+        this.holder.position.y -= (g.scope.at[1] - g.eye[1]) * g.scale * aim;
+        this.holder.position.z += 0.05 * aim;
         this.holder.rotation.set(-Math.max(0, p - 1) * 0.12 + r.tilt * k, this.lag + this.kickSide * 0.02 * k, this.kickSide * 0.03 * k);
     }
 

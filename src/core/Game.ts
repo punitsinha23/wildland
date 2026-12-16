@@ -7,6 +7,7 @@ import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { World } from '@/world/World';
 import { TunnelEntrances } from '@/world/TunnelEntrances';
 import { MountainTunnels } from '@/world/MountainTunnels';
+import { Badges } from '@/config/Badges';
 import { isTouchDevice, keyLabel, type ControlState, type InputManager } from '@/input/InputManager';
 import { VehicleController } from '@/vehicle/VehicleController';
 import { Vehicle } from '@/vehicle/Vehicle';
@@ -158,6 +159,11 @@ export class Game {
     private perf = { last: performance.now(), frames: 0, time: 0, grace: 5 };
     /** On-screen buttons, on phones and tablets only. */
     private touch: TouchControls | null = null;
+    /** Looking through the 2× scope (on foot), and how far it's up to the eye, 0 … 1. */
+    private scoping = false;
+    private scope = 0;
+    /** Seconds its button has been held. */
+    private scopeHeld = 0;
     private settings: PlayerSettings;
     private dayNight: DayNight;
     private vegetation?: Vegetation;
@@ -823,7 +829,11 @@ export class Game {
             if (e.player) this.feelWound(e.amount);
             else this.followCam.jolt(0, Math.min(0.5, 0.12 + e.amount * 3)); // the car took it: you're thrown about a little
         });
-        this.events.on('zombieKilled', () => this.audio?.squish());
+        this.events.on('zombieKilled', (e) => {
+            this.audio?.squish();
+            const badge = Badges.find((b) => b.kills === e.total);
+            if (badge) this.hud.award(badge);
+        });
         this.events.on('coins', () => this.audio?.coin());
         this.events.on('fuelEmpty', () => {
             this.hud.toast(this.net || this.stats.inventory.fuel > 0 ? 'Out of fuel!' : 'Out of fuel! Find a can on foot, or another car', 3.5, 'fuel');
@@ -1384,6 +1394,12 @@ export class Game {
             this.blood.wound(w.x, w.y, w.z, w.dx, w.dz);
             this.audio?.hitZombie(w.x, w.y, w.z, 0.4);
         }
+        for (const h of r.headshots) {
+            this.blood.head(h.x, h.y, h.z, h.dx, h.dz);
+            this.audio?.hitZombie(h.x, h.y, h.z, 1);
+            this.hud.headshot();
+        }
+        for (const s of r.spurts) this.blood.spurt(s.x, s.y, s.z, s.force, this.time.frameDt);
         for (const l of r.landings) this.blood.pool(l.x, l.z);
         for (const m of r.smears) this.blood.smear(m.x, m.z, m.yaw, 1.4, 0.7);
         if (r.kills.length && r.hits.length && !this.walker) this.bloodyTires = BLOODY_TIRE_METRES;
@@ -2131,10 +2147,13 @@ export class Game {
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else if (watched?.car) this.followCam.update(this.time.frameDt, watched.car.root.position, watched.car.root.quaternion, watched.state.speed);
         else if (this.walker) {
-            this.walker.render(this.time.alpha, dt, this.camera);
+            this.scope += Math.max(-1, Math.min(1, (this.scoping ? 1 : 0) - this.scope)) * Math.min(1, this.time.realDt / OnFootConfig.scope.seconds * 2);
+            if (Math.abs(this.scope - (this.scoping ? 1 : 0)) < 0.01) this.scope = this.scoping ? 1 : 0;
+            this.hud.setScope(this.scope);
+            this.walker.render(this.time.alpha, dt, this.camera, 1 + (OnFootConfig.scope.zoom - 1) * this.scope);
             this.audio?.setBreathing(this.stamina.breathing);
             this.followCam.applyShake(dt);
-            this.hands.update(dt, this.walker.stride, this.walker.grounded ? this.walker.speed / OnFootConfig.walkSpeed : 0, this.walker.yaw, this.time.elapsedReal, this.walker.sprint);
+            this.hands.update(dt, this.walker.stride, this.walker.grounded ? this.walker.speed / OnFootConfig.walkSpeed : 0, this.walker.yaw, this.time.elapsedReal, this.walker.sprint, this.scope);
         } else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
         this.treeField?.update(carWX, carWZ, this.world.chunks.density);
@@ -2159,7 +2178,7 @@ export class Game {
         // the host keeps running the horde, a guest keeps drawing it.
         if (!playing && this.zombies) this.updateZombies(this.net && this._state !== 'menu' && this._state !== 'loading' ? this.time.frameDt : 0);
         if (playing && !this.walker) this.tireTracks(simDt);
-        this.blood.update(simDt);
+        this.blood.update(simDt, this.camera);
         this.explosions.update(simDt);
         this.vegetation?.update(dt, carWX, carWZ);
         this.grass?.update(dt, carWX, carWZ);
@@ -2181,7 +2200,10 @@ export class Game {
             this.stats.nights++;
             const tonight = this.stats.kills - this.killsAtDusk;
             this.killsAtDusk = -1;
-            this.hud.banner(`Night ${this.stats.nights} survived`, `Dawn — ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight. Stock up before dark.`, 5, 'moon');
+            const dawn = `Dawn — ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight. Stock up before dark.`;
+            const badge = Badges.find((b) => b.nights === this.stats.nights);
+            if (badge) this.hud.award(badge, dawn);
+            else this.hud.banner(`Night ${this.stats.nights} survived`, dawn, 5, 'moon');
             this.speak('dawn');
         }
         this.lastDaylight = light;
@@ -2251,6 +2273,7 @@ export class Game {
         );
         this.touch?.setOnFoot(guns !== null, !this.net && (guns ? this.reachableCar() !== null : Math.abs(v.speed) < OnFootConfig.maxExitSpeed));
         this.hud.el.classList.toggle('on-foot', guns !== null);
+        this.touch?.setScope(guns !== null && !guns.holstered, this.scoping);
         this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
         if (this.hud.el.hidden === false) {
             this.camera.getWorldDirection(this.bearingDir);
@@ -2280,8 +2303,8 @@ export class Game {
                 fireKey: keyLabel(this.input.bindings.fire[0]),
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
                 reticle: playing ? this.reticle : null,
-                manualAim: guns ? !guns.holstered : (this.settings.aimMode === 'manual' && !this.touch),
-                spread: guns && this.walker ? this.spreadPixels(guns.spread(this.footMotion(this.walker))) : null,
+                manualAim: guns ? !guns.holstered && this.scope < 0.6 : (this.settings.aimMode === 'manual' && !this.touch),
+                spread: guns && this.walker ? this.spreadPixels(guns.spread(this.footMotion(this.walker), this.scope)) : null,
                 prompts: this.refuel ? [] : this.lowPrompts(),
                 refuel: this.refuel ? 1 - this.refuel.left / GameplayConfig.pickups.refuelSeconds : null,
                 fuelCans: this.stats.inventory.fuel,
@@ -2453,6 +2476,13 @@ export class Game {
         for (const p of this.found.shown.values()) if (isDead(p.spot)) puff(p.car, p.config.layout.hitBox.front, 0);
     }
 
+    /** Away from the scope, at once. */
+    private lowerScope(): void {
+        this.scoping = false;
+        this.scope = 0;
+        this.hud.setScope(0);
+    }
+
     /** Guns away (run faster), or out again. */
     private toggleHolster(): void {
         const guns = this.firearms;
@@ -2560,6 +2590,7 @@ export class Game {
     /** Take the walker out of the world and give the car back its weight (getting in, or a new run). */
     private stopWalking(): void {
         if (!this.walker) return;
+        this.lowerScope();
         this.audio?.setBreathing(0);
         this.walker.dispose();
         this.walker = null;
@@ -2572,7 +2603,8 @@ export class Game {
     /** Turn your head on foot by a mouse or finger movement (px). */
     private lookBy(dx: number, dy: number): void {
         const k = 0.0022 * this.settings.mouseSensitivity * (this.touch ? 2 : 1);
-        this.walker?.look(-dx * k, -dy * k * (this.settings.invertCameraY ? -1 : 1));
+        const near = 1 + (OnFootConfig.scope.slow - 1) * this.scope; // finer aim through the scope
+        this.walker?.look(-dx * k / near, -dy * k / near * (this.settings.invertCameraY ? -1 : 1));
     }
 
     /** One physics step on foot: the car stands still, everything else goes on. */
@@ -2580,7 +2612,7 @@ export class Game {
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
         const wasGrounded = w.grounded;
         const { stick } = i;
-        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: (i.isDown('boost') || stick.run) && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, quick: this.nearDeath.quick }, dt);
+        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: !this.scoping && (i.isDown('boost') || stick.run) && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) }, dt);
         // In the air counts too, so hopping along doesn't rest you.
         const fast = w.speed > OnFootConfig.walkSpeed * 1.35 * this.nearDeath.quick;
         this.stamina.update(dt, fast, w.sprint, w.speed < 0.5);
@@ -2640,6 +2672,7 @@ export class Game {
 
     /** A new run: no slow motion, a steady view. */
     private calmDown(): void {
+        this.lowerScope();
         this.nearDeath.reset();
         this.audio?.setNearDeath(0, 1);
         this.bite = this.clawing = this.heartTimer = 0;
@@ -2689,6 +2722,16 @@ export class Game {
         if (guns.holstered && (fire || this.input.consumePressed('switchWeapon'))) this.toggleHolster();
         const swap = () => { if (!guns.switchGun(this.weapons.rifleAmmoCount)) return false; this.hands.equip(guns.gun.id); return true; };
         if (this.input.consumePressed('switchWeapon') && !swap()) this.hud.toast('No rounds for the M4', 1.4, 'ammo');
+        // The scope: a tap raises it and the next one lowers it, so the hand is free to aim (most touchpads
+        // don't move the pointer while a key or button is held). Held for longer, it comes down on letting go.
+        const tapped = this.input.consumePressed('aim');
+        if (tapped) { this.scoping = !this.scoping; this.scopeHeld = 0; }
+        if (this.input.isDown('aim')) this.scopeHeld += this.time.realDt;
+        else {
+            if (this.scopeHeld > OnFootConfig.scope.hold) this.scoping = false;
+            this.scopeHeld = 0;
+        }
+        if (guns.holstered || guns.reloading) this.scoping = false;
         const event = guns.update(dt, this.input.isDown('fire'), this.weapons.rifleAmmoCount);
         if (event === 'reload') this.hands.reload();
         else if (event === 'empty') { if (swap()) this.hud.toast('M4 empty — pistol out', 1.6, 'ammo'); }
@@ -2717,19 +2760,21 @@ export class Game {
         if (!gun.unlimited) this.weapons.spendRifle();
         const eye = _from.copy(this.camera.position), dir = this.camera.getWorldDirection(new THREE.Vector3());
         // Not every bullet goes dead centre: a cone that grows with a burst, walking, running or jumping.
-        spreadDir(dir, this.firearms.spread(this.footMotion(w)));
+        spreadDir(dir, this.firearms.spread(this.footMotion(w), this.scope));
         const wall = this.physics.castRay(eye, dir, gun.range, w.body);
         let reach = wall?.distance ?? gun.range;
         let target = this.zombies?.rayTarget(eye, dir, reach) ?? null;
         if (!target && this.touch && this.zombies) {
             // Thumbs aim roughly: take the zombie nearest the crosshair, if nothing solid is in the way.
             const near = this.zombies.findTarget(eye.x, eye.z, dir.x, dir.z, OnFootConfig.touchAimAssist, gun.range);
-            const at = near >= 0 ? this.zombies.targetPoint(near, _to) : null;
-            if (at) {
-                const to = at.clone().sub(eye), distance = to.length();
+            const chest = near >= 0 ? this.zombies.targetPoint(near, _to) : null;
+            if (chest) {
+                // Its head, if that's the nearer to where you're aiming.
+                const up = this.zombies.headPoint(near, new THREE.Vector3())!, off = (p: THREE.Vector3) => p.clone().sub(eye).angleTo(dir);
+                const head = off(up) < off(chest), to = (head ? up : chest.clone()).sub(eye), distance = to.length();
                 to.divideScalar(distance);
                 if (to.angleTo(dir) < OnFootConfig.touchAimAssist * 2 && !this.physics.castRay(eye, to, distance, w.body)) {
-                    target = { handle: near, distance };
+                    target = { handle: near, distance, head };
                     dir.copy(to);
                 }
             }
@@ -2738,7 +2783,7 @@ export class Game {
         if (target && this.zombies && this.zctx) {
             reach = target.distance;
             const r = emptyReport();
-            for (let n = 0; n < gun.damage; n++) this.zombies.shoot(target.handle, eye.x, eye.z, this.zctx, r);
+            for (let n = 0; n < gun.damage; n++) this.zombies.shoot(target.handle, eye.x, eye.z, this.zctx, r, target.head);
             this.handleZombieReport(r);
         } else if (wall) {
             const hit = wall.collider.parent()?.handle;
@@ -2746,7 +2791,7 @@ export class Game {
             if (rival) this.rivals.hurt(rival, gun.damage, true);
         }
         this.weapons.addTracer(this.hands.muzzle(_to), eye.addScaledVector(dir, reach));
-        w.kick(gun.recoil, Math.random(), Math.random());
+        w.kick(gun.recoil, Math.random(), Math.random(), 1 - (1 - OnFootConfig.scope.recoil) * this.scope);
     }
 
     /** A spread angle as pixels from the screen's centre. */

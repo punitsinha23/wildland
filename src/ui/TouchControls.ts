@@ -14,7 +14,7 @@ interface Btn { el: HTMLButtonElement; action: Action; zone: Zone }
  *   in the car   left thumb: up / down arrows (gas, brake-reverse), boost and handbrake beside them
  *                right thumb: left / right arrows to steer, shoot and grenade just above
  *   on foot      left thumb: a stick to walk and run (ui/Joystick.ts)
- *                right thumb: shoot (dragging it aims, too), grenade, jump; drag anywhere else to look
+ *                right thumb: shoot (dragging it aims, too), grenade, scope, jump; drag anywhere else to look
  *   both         a column beside the right thumb: car, switch weapon, camera or guns away;
  *                refuel and first aid, with counts, beside the left thumb
  *
@@ -38,6 +38,7 @@ export class TouchControls {
     private stick: Joystick;
     private driving: Btn[];
     private jump: Btn;
+    private scope: Btn;
     private onFoot: boolean | null = null;
     /** The finger on the shoot button, where it was last: on foot, dragging it aims. */
     private aim: { id: number; x: number; y: number } | null = null;
@@ -68,6 +69,7 @@ export class TouchControls {
         const right = this.button('right', 'steer', 'tc-right', chevron(0), 'Steer right');
         this.driving = [gas, brake, boost, handbrake, left, right];
         this.jump = this.button('handbrake', 'actions', 'tc-jump', chevron(-90), 'Jump');
+        this.scope = this.button('aim', 'actions', 'tc-scope', icon('scope'), 'Scope: look closer, and back');
         this.camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
         this.useCar = this.button('enterExit', 'actions', 'tc-car', icon('car'), 'Get out of the car / get in');
         this.holster = this.button('holster', 'actions', 'tc-holster', icon('hand'), 'Put the guns away / take one out');
@@ -83,12 +85,13 @@ export class TouchControls {
             this.stick.el,
             this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
-            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.switchWeapon.el, this.grenade.el, this.jump.el, this.fire.el),
+            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
         );
         this.el.hidden = true;
         this.setWeapons(0, 0, null, 0);
         this.setOnFoot(false, false);
+        this.setScope(false, false);
         document.body.append(this.el);
     }
 
@@ -120,6 +123,12 @@ export class TouchControls {
         this.show(this.fire, ammo > 0);
         this.show(this.switchWeapon, equippedAmmo !== null && rifleAmmo > 0 && equippedAmmo > 0);
         this.show(this.grenade, grenades > 0);
+    }
+
+    /** The scope button (on foot, with a gun out): lit while you're looking through it. */
+    setScope(can: boolean, on: boolean): void {
+        this.show(this.scope, can);
+        this.scope.el.classList.toggle('on', on);
     }
 
     /**

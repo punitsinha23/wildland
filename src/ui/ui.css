@@ -278,6 +278,9 @@ kbd {
 .tc-grenade { right: calc(var(--edge-r) + var(--u) * 1.15 + var(--gap)); bottom: calc(var(--edge-b) + var(--u) * 1.15 + var(--gap)); }
 .tc-jump { right: calc(var(--edge-r) + var(--u) * 1.55 + var(--gap)); bottom: var(--edge-b); }
 .on-foot .tc-fire { bottom: var(--edge-b); width: calc(var(--u) * 1.5); height: calc(var(--u) * 1.5); }
+/* The scope: over jump, in reach of the thumb that aims. */
+.tc-scope { right: calc(var(--edge-r) + var(--u) * 0.98 + var(--gap)); bottom: calc(var(--edge-b) + var(--u) * 1.5 + var(--gap)); width: calc(var(--u) * 0.88); height: calc(var(--u) * 0.88); }
+.tc-scope.on { border-color: var(--ui-accent-hi); color: #fff; background: linear-gradient(180deg, rgba(240, 138, 69, 0.6), rgba(226, 112, 45, 0.6)); }
 .on-foot .tc-grenade { right: var(--edge-r); bottom: calc(var(--edge-b) + var(--u) * 1.5 + var(--gap)); }
 
 .tc-btn { pointer-events: auto; touch-action: none; -webkit-touch-callout: none; padding: 0; margin: 0; cursor: pointer;
@@ -659,3 +662,8 @@ kbd {
     .hud .feed-line { font-size: 11px; padding: 2px 7px; }
     .hud .spectate { bottom: 12px; }
 }
+
+/* ---------- your best: badges ---------- */
+.best-badges { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 16px; margin: 14px 0 4px; }
+.best-badges img { height: clamp(44px, 11vh, 84px); width: auto; max-width: 180px; object-fit: contain; }
+.best-badges img.locked { filter: grayscale(1) brightness(0.45); opacity: 0.5; }

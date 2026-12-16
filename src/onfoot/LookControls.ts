@@ -1,6 +1,6 @@
 /**
  * Looking around on foot. On a computer the mouse is captured (pointer lock): moving it looks, the
- * Cursor input only looks around. Shooting is handled by the keyboard or touch controls.
+ * buttons shoot and raise the scope (see InputManager).
  */
 export class LookControls {
     private enabled = false;

@@ -18,7 +18,8 @@ export const DefaultBindings = {
     reset: ['KeyR'],
     camera: ['KeyC'],
     enterExit: ['KeyE'],
-    fire: ['KeyF'],
+    fire: ['KeyF', 'Mouse0'],
+    aim: ['Mouse2', 'KeyZ'],
     switchWeapon: ['KeyQ'],
     holster: ['KeyH'],
     grenade: ['KeyG'],
@@ -44,6 +45,7 @@ export const RebindableActions: { action: Action; label: string }[] = [
     { action: 'camera', label: 'Change camera' },
     { action: 'enterExit', label: 'Get out / get in' },
     { action: 'fire', label: 'Shoot (hold)' },
+    { action: 'aim', label: 'Scope, 2× (tap or hold, on foot)' },
     { action: 'switchWeapon', label: 'Switch weapon' },
     { action: 'holster', label: 'Guns away / out (on foot)' },
     { action: 'grenade', label: 'Throw grenade' },
@@ -70,7 +72,7 @@ export function keyLabel(code: string | undefined): string {
     const named: Record<string, string> = {
         ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'Space', Escape: 'Esc',
         ShiftLeft: 'L Shift', ShiftRight: 'R Shift', ControlLeft: 'L Ctrl', ControlRight: 'R Ctrl',
-        AltLeft: 'L Alt', AltRight: 'R Alt', Backquote: '`', Enter: 'Enter', Tab: 'Tab',
+        AltLeft: 'L Alt', AltRight: 'R Alt', Backquote: '`', Enter: 'Enter', Tab: 'Tab', Mouse0: 'Left mouse', Mouse2: 'Right mouse',
     };
     return named[code] ?? code.replace(/^Numpad/, 'Num ');
 }
@@ -111,6 +113,13 @@ export class InputManager {
             this.down.add(e.code);
         });
         addEventListener('keyup', (e) => this.down.delete(e.code));
+        // The mouse buttons count as keys, too. The left one only while the game has the mouse (on foot):
+        // otherwise it's a click in a menu, or drags the camera round the car.
+        addEventListener('mousedown', (e) => {
+            if (e.button !== 2 && !(e.button === 0 && document.pointerLockElement)) return;
+            this.pressed.add(`Mouse${e.button}`); this.down.add(`Mouse${e.button}`);
+        });
+        addEventListener('mouseup', (e) => this.down.delete(`Mouse${e.button}`));
         addEventListener('blur', () => this.clear());
     }
 

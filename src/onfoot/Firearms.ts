@@ -1,4 +1,4 @@
-import { FootGuns, type FootGun, type FootGunId } from '@/config/OnFootConfig';
+import { FootGuns, OnFootConfig, type FootGun, type FootGunId } from '@/config/OnFootConfig';
 
 /** What the trigger did this frame. */
 export type GunEvent = 'fire' | 'reload' | 'empty' | null;
@@ -25,11 +25,11 @@ export class Firearms {
 
     /**
      * Half-angle (radians) of the cone the next bullet goes in. `motion`: 0 standing, 1 walking,
-     * more running; in the air counts as running hard.
+     * more running; in the air counts as running hard. `aim`: 0 from the hip … 1 through the scope.
      */
-    spread(motion: number): number {
+    spread(motion: number, aim = 0): number {
         const s = this.gun.recoil.spread;
-        return s.base + this.bloom + s.moving * Math.min(2, Math.max(0, motion));
+        return (s.base + this.bloom + s.moving * Math.min(2, Math.max(0, motion))) * (1 - (1 - OnFootConfig.scope.spread) * aim);
     }
 
     /** Full magazines; the M4 in hand if there's anything to put in it. */
