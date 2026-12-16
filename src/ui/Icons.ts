@@ -115,6 +115,7 @@ const PATHS = {
     garage: `<path d="M2.5 10.5L12 4l9.5 6.5V21h-3.2v-8.5H5.7V21H2.5z" fill="currentColor"/>
              <path d="M7.5 14.5h9M7.5 17.5h9" stroke="currentColor" stroke-width="1.7"/>`,
     // Camera / view mode.
+    scope: `<circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1.500v6M12 16.500v6M1.500 12h6M16.500 12h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="1.5"/>`,
     camera: `<path d="M3.5 7.5h4l1.6-2.2h5.8L16.5 7.5h4A1.5 1.5 0 0 1 22 9v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18V9a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/>
              <circle cx="12" cy="13.2" r="4" fill="${SHADE}"/><circle cx="12" cy="13.2" r="2.3" fill="currentColor"/>`,
     // Zombie silhouettes for the guide. Runner: mid-sprint, arms reaching forward.

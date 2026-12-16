@@ -40,7 +40,7 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     },
     getOut: {
         title: 'You can get out',
-        text: (c) => `Stop and ${c.touch ? 'tap the car button' : `press ${c.key('enterExit')}`} to go on foot. The M4 uses your rifle ammo; the pistol never runs out. ${c.touch ? 'Tap the hand button' : `Press ${c.key('holster')}`} to put the guns away and run faster.`,
+        text: (c) => `Stop and ${c.touch ? 'tap the car button' : `press ${c.key('enterExit')}`} to go on foot. ${c.touch ? '' : 'Left click shoots, right click opens the scope. '}The M4 uses your rifle ammo; the pistol never runs out. ${c.touch ? 'Tap the hand button' : `Press ${c.key('holster')}`} to put the guns away and run faster.`,
     },
     deadCar: {
         title: 'Find another car',

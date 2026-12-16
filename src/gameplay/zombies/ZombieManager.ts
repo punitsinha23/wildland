@@ -55,6 +55,8 @@ interface Zombie {
     /** Bullets it can still take; and seconds left reeling from the last one. */
     hp: number;
     stagger: number;
+    /** Its head's been shot off; and seconds its neck still pumps blood. */
+    headless: boolean;
     /** Bumped each time the slot is reused, so a stale network message can't hit the next zombie in it. */
     gen: number;
     /** Multiplayer guest: where the host says it is (RENDER space), and its heading. */
@@ -96,6 +98,10 @@ export interface ZombieReport {
     hits: { x: number; y: number; z: number; vx: number; vz: number }[];
     /** Bullets that hit without killing (RENDER space, shot direction): a small spurt of blood. */
     wounds: { x: number; y: number; z: number; dx: number; dz: number }[];
+    /** Heads shot off (RENDER space, where the head was, and the shot's direction). */
+    headshots: { x: number; y: number; z: number; dx: number; dz: number }[];
+    /** Necks pumping blood (RENDER space); `force` 1 at first … 0. */
+    spurts: { x: number; y: number; z: number; force: number }[];
     /** Where thrown bodies landed (RENDER space): blood pools. */
     landings: { x: number; z: number }[];
     /** Blood smeared by sliding bodies (RENDER space, yaw = direction of the slide). */
@@ -145,6 +151,10 @@ const FADE_TIME = 0.25;
 const MAX_PLAYBACK = 2;
 const UP = new THREE.Vector3(0, 1, 0);
 const CHAIN_DELAY = 0.15; // s between a blast and the crawlers it sets off
+const HEAD_RADIUS = 0.16; // m, for a bullet
+const SPURT_TIME = 1.8; // s a neck pumps blood
+/** Seconds after which a body without a head lies on the ground. */
+const NECK_DOWN = 1.2;
 const BODY_GRAVITY = 15; // m/s², for thrown bodies
 
 /**
@@ -182,6 +192,7 @@ export class ZombieManager {
     private types = GameplayConfig.zombieTypes;
     /** Smears left by sliding bodies this frame (handed out in the report). */
     private smears: ZombieReport['smears'] = [];
+    private spurts: ZombieReport['spurts'] = [];
     /** Crawlers caught in a blast go off a moment later (chain reaction). */
     private chained: { z: Zombie; t: number }[] = [];
     /** Debug / tuning: false stops spawning (existing ones stay). */
@@ -373,6 +384,7 @@ export class ZombieManager {
     /** Per frame while playing. `dt` 0 freezes them (paused). */
     update(dt: number, ctx: ZombieContext): ZombieReport {
         const report = emptyReport(this.smears);
+        report.spurts = this.spurts = [];
         this.smears.length = 0;
         this.frame++;
         this.clock += dt;
@@ -414,7 +426,11 @@ export class ZombieManager {
                 this.think(z, step, ctx, car, dist, report);
                 if (!z.alive) continue; // a crawler that just went off
                 this.voice(z, step, dist, report);
-                if (z.justLanded) { z.justLanded = false; report.landings.push({ x: z.x, z: z.z }); }
+                if (z.justLanded) {
+                    z.justLanded = false;
+                    const at = z.headless ? this.headOf(z, _head, true) : z; // it runs out of the neck
+                    report.landings.push({ x: at.x, z: at.z });
+                }
                 if (z.state === 'dying') continue;
                 this.hitTest(z, step, ctx, ci, report);
                 // Another car right here too (players driving together): it can hit this one as well.
@@ -468,15 +484,25 @@ export class ZombieManager {
 
     /**
      * The first living zombie a straight shot from `from` along `dir` (unit length) meets within
-     * `range`, RENDER space: each is an upright post as wide and tall as its body.
+     * `range`, RENDER space: each is an upright post as wide and tall as its body, with a head
+     * (`head`: that's what it hits) that moves as it's animated.
      */
-    rayTarget(from: THREE.Vector3, dir: THREE.Vector3, range: number): { handle: number; distance: number } | null {
+    rayTarget(from: THREE.Vector3, dir: THREE.Vector3, range: number): { handle: number; distance: number; head: boolean } | null {
         const flat = dir.x * dir.x + dir.z * dir.z;
-        let best: { handle: number; distance: number } | null = null;
+        let best: { handle: number; distance: number; head: boolean } | null = null;
         this.pool.forEach((o, i) => {
             if (!o.alive || o.state === 'dying') return;
             const [r, tall] = BODY[o.type];
             const dx = o.x - from.x, dz = o.z - from.z, radius = r * o.scale;
+            if (Math.abs(dx * dir.z - dz * dir.x) < 1.6 && Math.hypot(dx, dz) < range + 2) {
+                // Leaning or lunging, the head can be well clear of the post.
+                const to = this.headOf(o, _head).sub(from), ahead = to.dot(dir), off2 = to.lengthSq() - ahead * ahead, hr = HEAD_RADIUS * o.scale;
+                if (ahead > 0 && ahead - hr < range && off2 < hr * hr) {
+                    const t = Math.max(0, ahead - Math.sqrt(hr * hr - off2));
+                    if (!best || t < best.distance) best = { handle: i, distance: t, head: true };
+                    return;
+                }
+            }
             // Where the shot enters the post, seen from above…
             const along = flat > 1e-6 ? (dx * dir.x + dz * dir.z) / flat : 0;
             const across2 = (dx - dir.x * along) ** 2 + (dz - dir.z * along) ** 2;
@@ -487,9 +513,24 @@ export class ZombieManager {
             // …and whether it passes between its feet and the top of its head on the way through.
             const y0 = from.y + dir.y * t, y1 = from.y + dir.y * Math.min(range, along + half);
             if (Math.max(y0, y1) < o.y || Math.min(y0, y1) > o.y + tall * o.scale) return;
-            best = { handle: i, distance: t };
+            best = { handle: i, distance: t, head: false };
         });
         return best;
+    }
+
+    /** Where its head (or the stump of its neck) is right now, RENDER space. */
+    private headOf(o: Zombie, out: THREE.Vector3, neck = false): THREE.Vector3 {
+        const r = this.renderers.get(o.type);
+        if (r) r.headAt(o.clip, o.time, o.gait, out, neck);
+        else out.set(0, BODY[o.type][1] - (neck ? 0.35 : 0.18), 0);
+        const s = Math.sin(o.yaw), c = Math.cos(o.yaw), { x, y, z } = out;
+        return out.set(o.x + (x * c + z * s) * o.scale, o.y + y * o.scale, o.z + (z * c - x * s) * o.scale);
+    }
+
+    /** Where a zombie's head is (RENDER space), or null if it's gone. */
+    headPoint(handle: number, out: THREE.Vector3): THREE.Vector3 | null {
+        const o = this.pool[handle];
+        return o && o.alive && o.state !== 'dying' ? this.headOf(o, out) : null;
     }
 
     /** Where a zombie is (RENDER space, chest height), or null if it's gone. */
@@ -502,13 +543,13 @@ export class ZombieManager {
     /**
      * A bullet hits zombie `handle`, fired from (fromX, fromZ). It takes a few (see
      * bulletsMin/Max): until the last one it reels back and bleeds; the last kills it (a
-     * crawler blows up). Fills `report`.
+     * crawler blows up). In the head (`head`), one is enough, and the head's gone. Fills `report`.
      */
-    shoot(handle: number, fromX: number, fromZ: number, ctx: ZombieContext, report: ZombieReport): void {
+    shoot(handle: number, fromX: number, fromZ: number, ctx: ZombieContext, report: ZombieReport, head = false): void {
         const o = this.pool[handle];
         if (!o || !o.alive || o.state === 'dying') return;
         const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1;
-        o.hp--;
+        o.hp = head ? 0 : o.hp - 1;
         if (o.hp > 0) {
             // Wounded: knocked back a step, stops for a moment, snarls — and it's coming for you now.
             o.stagger = 0.35;
@@ -519,8 +560,16 @@ export class ZombieManager {
             report.voices.push({ x: o.x, y: o.y + 1.4, z: o.z, kind: 'snarl', type: o.type });
             return;
         }
+        if (head) {
+            const at = this.headOf(o, _head);
+            report.headshots.push({ x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d });
+        }
         if (o.type === 'crawler') { this.explode(o, ctx, report); return; }
-        this.kill(o, ctx, (dx / d) * 5, (dz / d) * 5, 2, report);
+        if (!head) { this.kill(o, ctx, (dx / d) * 3.2, (dz / d) * 3.2, 1.2, report); return; }
+        // Dropped where it stands: hardly thrown, and no scream without a mouth.
+        o.headless = true;
+        this.kill(o, ctx, (dx / d) * 1.6, (dz / d) * 1.6, 0.3, report);
+        report.hits.pop(); report.voices.pop();
     }
 
     /**
@@ -1021,6 +1070,12 @@ export class ZombieManager {
      */
     private fly(z: Zombie, dt: number, ctx: ZombieContext): void {
         z.deadTime += dt;
+        // Without a head the pool forms at the neck, once the body has dropped.
+        if (z.headless && z.deadTime >= NECK_DOWN && z.deadTime - dt < NECK_DOWN) z.justLanded = true;
+        if (z.headless && z.deadTime < SPURT_TIME) {
+            const at = this.headOf(z, _head, true);
+            this.spurts.push({ x: at.x, y: at.y, z: at.z, force: 1 - z.deadTime / SPURT_TIME });
+        }
         this.keepInTunnel(z, ctx);
         const wx = ctx.toWorldX(z.x), wz = ctx.toWorldZ(z.z);
         const ground = this.height(wx, wz, z.y);
@@ -1033,7 +1088,7 @@ export class ZombieManager {
                 if (!z.landed && z.vy < -6) z.vy *= -0.2; // first hard landing: one small bounce
                 else z.vy = 0;
                 z.vx *= keep; z.vz *= keep;
-                if (!z.landed) { z.landed = true; z.justLanded = true; }
+                if (!z.landed) { z.landed = true; z.justLanded = !z.headless; }
             }
         } else {
             // Ground slope (rise per metre) and the gravity pull down it, against Coulomb friction.
@@ -1125,7 +1180,7 @@ export class ZombieManager {
             _quat.setFromAxisAngle(UP, z.yaw);
             _scale.setScalar(z.scale);
             _mat.compose(_pos, _quat, _scale);
-            r.set(n, _mat, z.tint, z.clip, z.time, z.gait, z.fromClip, z.fromTime, z.fade);
+            r.set(n, _mat, z.tint, z.clip, z.time, z.gait, z.fromClip, z.fromTime, z.fade, z.headless);
             counts.set(z.type, n + 1);
         }
         for (const [t, r] of this.renderers) r.commit(counts.get(t) ?? 0);
@@ -1133,7 +1188,7 @@ export class ZombieManager {
 }
 
 export function emptyReport(smears: ZombieReport['smears'] = []): ZombieReport {
-    return { kills: [], damage: 0, slowdown: 0, attackers: 0, hits: [], wounds: [], landings: [], smears, contacts: [], voices: [], explosions: [], others: [] };
+    return { kills: [], damage: 0, slowdown: 0, attackers: 0, hits: [], wounds: [], headshots: [], spurts: [], landings: [], smears, contacts: [], voices: [], explosions: [], others: [] };
 }
 
 function blank(): Zombie {
@@ -1141,7 +1196,7 @@ function blank(): Zombie {
         alive: false, type: 'woman', state: 'wander', x: 0, y: 0, z: 0, yaw: 0, speed: 0, speedMul: 1, scale: 1, gait: 0, tempo: 1, reluctance: 1, px: 0, pz: 0, went: 0, jam: 0,
         tint: new THREE.Color(1, 1, 1), clip: 'idle', time: 0, fromClip: 'idle', fromTime: 0, fade: 1,
         wanderYaw: 0, thinkTimer: 0, vx: 0, vy: 0, vz: 0, deadTime: 0, pending: 0,
-        voiceTimer: 0, landed: false, justLanded: false, trail: 0, chaseTime: 0, calm: 0, fuse: 0, hp: 1, stagger: 0,
+        voiceTimer: 0, landed: false, justLanded: false, trail: 0, chaseTime: 0, calm: 0, fuse: 0, hp: 1, stagger: 0, headless: false,
         gen: 0, tx: 0, ty: 0, tz: 0, tyaw: 0,
     };
 }
@@ -1202,5 +1257,6 @@ function wrap(a: number): number {
 
 const _pos = new THREE.Vector3();
 const _scale = new THREE.Vector3();
+const _head = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _mat = new THREE.Matrix4();

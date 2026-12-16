@@ -63,6 +63,28 @@ describe('zombie kinds, guns and blasts', () => {
         expect(second.explosions.length).toBe(1);
     });
 
+    it('one bullet in the head kills: the head is gone, and the blood pools at the neck', () => {
+        const { zm, pool, put, ctx } = setup();
+        const i = put('man', 0, 10, 'chase');
+        pool[i].hp = 3;
+        // A level shot at head height is a headshot, at chest height it isn't.
+        const at = zm.headPoint(i, new THREE.Vector3())!, ahead = new THREE.Vector3(0, 0, 1);
+        expect(zm.rayTarget(new THREE.Vector3(at.x, at.y, 0), ahead, 50)).toMatchObject({ handle: i, head: true });
+        expect(zm.rayTarget(new THREE.Vector3(at.x, at.y - 0.6, 0), ahead, 50)).toMatchObject({ handle: i, head: false });
+        const report = emptyReport();
+        zm.shoot(i, 0, 0, ctx(), report, true);
+        expect(report.kills.length).toBe(1);
+        expect(report.headshots.length).toBe(1);
+        expect(pool[i]).toMatchObject({ state: 'dying', headless: true });
+        let pools = 0, spurts = 0;
+        for (let t = 0; t < 3; t += 1 / 60) { const r = zm.update(1 / 60, ctx()); pools += r.landings.length; spurts += r.spurts.length; }
+        expect(pools).toBe(1);
+        expect(spurts).toBeGreaterThan(10);
+        // The next zombie to use its place has a head again.
+        (zm as unknown as { place(...a: unknown[]): void }).place(pool[i], 'man', 0, 0, 10, 'idle');
+        expect(pool[i].headless).toBe(false);
+    });
+
     it('a blast kills every zombie in range, spares those outside it, and sets crawlers off in a chain', () => {
         const { zm, pool, put, ctx } = setup();
         const r = GameplayConfig.explosions.radius;

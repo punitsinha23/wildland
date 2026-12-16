@@ -41,6 +41,8 @@ export interface FootGun {
     scale: number;
     eye: [number, number, number];
     muzzle: [number, number, number];
+    /** The little scope: which part of the model it's mounted on, where its middle is, and its size (1 = 18 cm long). */
+    scope: { on: string; at: [number, number, number]; size: number };
 }
 
 export const FootGuns: Record<FootGunId, FootGun> = {
@@ -50,6 +52,7 @@ export const FootGuns: Record<FootGunId, FootGun> = {
         recoil: { climb: 0.0075, side: 0.0035, recover: 0.6, punch: 0.01, roll: 0.012, back: 0.035, tilt: 0.05,
             spread: { base: 0.003, perShot: 0.0045, max: 0.04, moving: 0.012, settle: 6 } },
         scale: 1, eye: [0.011, 1.539, -0.101], muzzle: [-0.06, 1.475, 0.64],
+        scope: { on: 'Main_M4_D_0', at: [-0.06, 1.522, 0.24], size: 0.62 },
     },
     pistol: {
         id: 'pistol', name: 'Pistol', model: 'models/hands/pistol.glb', magazine: 9, unlimited: true,
@@ -57,6 +60,7 @@ export const FootGuns: Record<FootGunId, FootGun> = {
         recoil: { climb: 0.018, side: 0.004, recover: 0.85, punch: 0.03, roll: 0.02, back: 0.05, tilt: 0.16,
             spread: { base: 0.004, perShot: 0.012, max: 0.035, moving: 0.01, settle: 5 } },
         scale: 0.01, eye: [8, 20, -34], muzzle: [0, 11, 29],
+        scope: { on: 'base_talon_0', at: [0, 11.1, 7], size: 0.6 },
     },
 };
 
@@ -74,6 +78,8 @@ export const OnFootConfig = {
     sprintFade: 0.4,
     /** How much wider the view gets at full sprint (degrees). */
     sprintFov: 10,
+    /** Looking through the scope: how much closer things are, the seconds it takes to raise, how fast you still walk, and how much steadier the gun is. */
+    scope: { zoom: 2, hold: 0.35, slow: 1.35, seconds: 0.16, walk: 0.55, spread: 0.3, recoil: 0.6 },
     acceleration: 12,
     jumpSpeed: 4.6,
     gravity: 14,

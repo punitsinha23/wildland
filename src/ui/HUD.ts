@@ -3,6 +3,7 @@ import { fullscreenButton } from '@/ui/Screen';
 import { icon, type IconName } from '@/ui/Icons';
 import { formatDistance } from '@/gameplay/RunStats';
 import { Minimap, type MinimapView } from '@/ui/Minimap';
+import { badgeImage, type Badge } from '@/config/Badges';
 import { gunArt, type GunArtId } from '@/ui/GunArt';
 
 export interface HudState {
@@ -145,6 +146,14 @@ export class HUD {
     private reticle = h('div', { class: 'reticle' });
     private crosshair = h('div', { class: 'crosshair' }, h('i'), h('i'), h('i'), h('i'));
     private crossGap = -1;
+    /** Looking through the scope: the dark round its glass, and the cross hairs on it. */
+    private scopeEl = h('div', { class: 'scope' }, h('div', { class: 'scope-glass' }));
+    private scopeLevel = 0;
+    /** The small badge for a headshot, and the big ones for what you've managed in this run. */
+    private headshotEl = h('img', { class: 'headshot', src: badgeImage('headshot'), alt: 'Headshot', draggable: 'false' }) as HTMLImageElement;
+    private awardEl = h('div', { class: 'award', role: 'status' });
+    private awardQueue: { badge: Badge; caption: string }[] = [];
+    private awardTimer = 0;
     private prompts = h('div', { class: 'prompts' });
     private hurtLevel = 0;
     private hitArrow = h('div', { class: 'hit-arrow' });
@@ -182,6 +191,7 @@ export class HUD {
         new ResizeObserver(() => { this.compassHalf = this.compass.clientWidth / 2; }).observe(this.compass); // narrower on phones
 
         this.el = h('div', { class: 'hud' },
+            this.scopeEl,
             this.wound,
             this.pulse,
             this.hurt,
@@ -199,6 +209,8 @@ export class HUD {
             this.spectateEl,
             this.toastEl,
             this.bannerEl,
+            this.headshotEl,
+            this.awardEl,
             // On touch screens these stack up between the thumbs; elsewhere each has its own place.
             h('div', { class: 'mid' }, this.prompts, this.refuelBar, this.subtitle),
             this.reticle,
@@ -251,6 +263,9 @@ export class HUD {
             this.bannerTimer -= dt;
             if (this.bannerTimer <= 0) this.bannerEl.classList.remove('show');
         }
+        // Badges wait for a big message to go, and for each other.
+        this.awardTimer -= dt;
+        if (this.awardTimer <= 0 && this.awardQueue.length && this.bannerTimer <= 0) this.showAward(this.awardQueue.shift()!);
         // Tips: the next one comes up a moment after the last one goes (not over a big banner).
         this.tipTimer -= dt;
         if (this.tipTimer <= 0 && this.tipEl.classList.contains('show')) {
@@ -450,6 +465,46 @@ export class HUD {
         this.bannerTimer = seconds;
     }
 
+    /** The headshot badge: pops up for a moment (again for every one). */
+    headshot(): void {
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        this.headshotEl.getAnimations().forEach((a) => a.cancel());
+        this.headshotEl.animate([
+            { opacity: 0, transform: `scale(${still ? 1 : 1.9})` },
+            { opacity: 1, transform: 'scale(0.94)', offset: 0.11, easing: 'ease-out' },
+            { opacity: 1, transform: 'scale(1)', offset: 0.17 },
+            { opacity: 1, transform: 'scale(1)', offset: 0.75 },
+            { opacity: 0, transform: `scale(${still ? 1 : 0.92}) translateY(${still ? 0 : -8}px)` },
+        ], { duration: 1150 });
+    }
+
+    /** A badge earned in this run, with an optional line under it. */
+    award(badge: Badge, caption = ''): void { this.awardQueue.push({ badge, caption }); }
+
+    private showAward({ badge, caption }: { badge: Badge; caption: string }): void {
+        const img = h('img', { src: badgeImage(badge.id), alt: badge.name, draggable: 'false' }) as HTMLImageElement;
+        img.style.setProperty('--shape', String(badge.shape));
+        this.awardEl.replaceChildren(img, caption ? h('span', {}, caption) : '');
+        this.awardTimer = 4.6;
+        this.awardEl.getAnimations().forEach((a) => a.cancel());
+        this.awardEl.animate([
+            { opacity: 0, transform: 'translate(-50%, -50%) scale(1.5)' },
+            { opacity: 1, transform: 'translate(-50%, -50%) scale(0.97)', offset: 0.07, easing: 'ease-out' },
+            { opacity: 1, transform: 'translate(-50%, -50%) scale(1)', offset: 0.11 },
+            { opacity: 1, transform: 'translate(-50%, -50%) scale(1)', offset: 0.88 },
+            { opacity: 0, transform: 'translate(-50%, -58%) scale(0.97)' },
+        ], { duration: 4200 });
+    }
+
+    /** How far the scope is up to the eye, 0 … 1. */
+    setScope(level: number): void {
+        const v = Math.round(Math.max(0, level - 0.55) / 0.45 * 50) / 50;
+        if (v === this.scopeLevel) return;
+        this.scopeLevel = v;
+        this.scopeEl.style.opacity = String(v);
+        this.scopeEl.style.visibility = v > 0 ? 'visible' : 'hidden';
+    }
+
     /** Queue a one-time tip (see config/Tips.ts). */
     tip(title: string, text: string): void {
         this.tipQueue.push({ title, text });
@@ -457,6 +512,9 @@ export class HUD {
 
     /** New run: drop any tips still waiting. */
     clearTips(): void {
+        this.awardQueue = [];
+        this.awardTimer = 0;
+        for (const el of [this.awardEl, this.headshotEl]) el.getAnimations().forEach((a) => a.cancel());
         this.tipQueue = [];
         this.tipTimer = 0;
         this.tipEl.classList.remove('show');

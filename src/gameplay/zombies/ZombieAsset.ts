@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addNeck, type HeadInfo } from '@/gameplay/zombies/Neck';
 
 /** One baked animation: rows [start, start + frames) of the animation texture. */
 export interface ZombieClip {
@@ -23,6 +24,8 @@ export interface ZombieAsset {
     clips: Record<ClipName, ZombieClip[]>;
     map: THREE.Texture;
     height: number;
+    /** Where its head is, to hit it and to take it off. */
+    head: HeadInfo;
 }
 
 /** Which of a zombie's clips for a move goes with its `gait` (any whole number). */
@@ -79,6 +82,7 @@ export async function loadZombieAsset(base: string, texture: string): Promise<Zo
         ? new Uint32Array(bin, L.index.offset, L.index.length)
         : new Uint16Array(bin, L.index.offset, L.index.length);
     geometry.setIndex(new THREE.BufferAttribute(index, 1));
+    const head = addNeck(geometry);
     // A generous bound: the poses (arms out, falling over) reach beyond the bind pose.
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2);
 
@@ -90,5 +94,5 @@ export async function loadZombieAsset(base: string, texture: string): Promise<Zo
 
     const clips = {} as Record<ClipName, ZombieClip[]>;
     for (const c of meta.clips) (clips[c.name] ??= []).push(c);
-    return { geometry, animTexture, clips, map, height: meta.height };
+    return { geometry, animTexture, clips, map, height: meta.height, head };
 }
