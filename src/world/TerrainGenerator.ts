@@ -1006,13 +1006,6 @@ export class TerrainGenerator {
         return out;
     }
 
-    /** How much of each surface is at (x, z), summing to 1. */
-    surfaceWeights(x: number, z: number, out?: SurfaceWeights): SurfaceWeights {
-        const s = this.sample(x, z, newTerrainSample());
-        const n = this.normal(x, z, this._n);
-        return this.surfaceWeightsFrom(s, n.y, x, z, out);
-    }
-
     /** The main surface type at (x, z) — what the tires feel. Water covers the lake bed. Pass `y` to see tunnel floors. */
     surface(x: number, z: number, y = Infinity): SurfaceType {
         if (this.isUnderwater(x, z)) return 'water';

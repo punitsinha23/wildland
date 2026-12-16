@@ -86,8 +86,6 @@ export class Weapons {
     get equippedAmmoCount(): number { return this.equippedAmmo; }
     get equippedWeapon(): WeaponDef { return this.def; }
     get hasEquippedWeapon(): boolean { return this.def.model !== null; }
-    /** Equipped shop weapons are fired from the normal window position, never mounted on the roof. */
-    get onRoof(): boolean { return false; }
 
     /** Apply the empty reserve fallback before aim range and HUD state are read. */
     prepare(): void {

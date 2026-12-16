@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import type { ClipName, ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
+import { variant, type ClipName, type ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
+
+/** Parts of the texture less solid than this are holes. */
+const CUTOUT = 0.4;
 
 /**
  * Draws every zombie in ONE instanced draw call (plus one for the shadow map).
@@ -26,11 +29,11 @@ export class ZombieRenderer {
 
         const material = new THREE.MeshStandardMaterial({
             map: asset.map, roughness: 0.85, metalness: 0,
-            ...(asset.emissiveMap ? { emissiveMap: asset.emissiveMap, emissive: 0xffb060, emissiveIntensity: 2.5 } : {}),
+            alphaTest: CUTOUT, side: THREE.DoubleSide, // strands of hair and torn cloth are single sheets
         });
-        material.color.setScalar(1.35); // the texture is dark and muddy; lift it so they read against the dirt
+        material.color.setScalar(1.25); // lift them a little, so they read against the dirt
         skinWithTexture(material, asset.animTexture, true);
-        const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+        const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: asset.map, alphaTest: CUTOUT });
         skinWithTexture(depth, asset.animTexture, false);
 
         this.mesh = new THREE.InstancedMesh(geometry, material, max);
@@ -44,15 +47,15 @@ export class ZombieRenderer {
         scene.add(this.mesh);
     }
 
-    /** Write one instance. `time` in seconds into `clip`; optional cross-fade from another clip. */
-    set(i: number, matrix: THREE.Matrix4, tint: THREE.Color, clip: ClipName, time: number,
+    /** Write one instance. `time` in seconds into `clip`, done the way that goes with its `gait`; optional cross-fade from another clip. */
+    set(i: number, matrix: THREE.Matrix4, tint: THREE.Color, clip: ClipName, time: number, gait: number,
         fromClip?: ClipName, fromTime = 0, fade = 1): void {
         this.mesh.setMatrixAt(i, matrix);
         this.mesh.setColorAt(i, tint);
-        const a = this.frameOf(clip, time);
+        const a = this.frameOf(clip, time, gait);
         if (fromClip && fade < 1) {
             // Cross-fade: previous clip's current frame → new clip's current frame.
-            const b = this.frameOf(fromClip, fromTime);
+            const b = this.frameOf(fromClip, fromTime, gait);
             this.frames.setXYZ(i, b.row, a.row, fade);
         } else {
             this.frames.setXYZ(i, a.row, a.next, a.t);
@@ -67,13 +70,18 @@ export class ZombieRenderer {
         this.frames.needsUpdate = true;
     }
 
-    duration(clip: ClipName): number {
-        return this.asset.clips[clip].duration;
+    duration(clip: ClipName, gait: number): number {
+        return variant(this.asset, clip, gait).duration;
+    }
+
+    /** Ground a walking clip covers, played at normal speed (m/s). */
+    pace(clip: ClipName, gait: number): number | undefined {
+        return variant(this.asset, clip, gait).pace;
     }
 
     /** Texture rows around `time` in a clip, and how far between them we are. */
-    private frameOf(name: ClipName, time: number): { row: number; next: number; t: number } {
-        const c = this.asset.clips[name];
+    private frameOf(name: ClipName, time: number, gait: number): { row: number; next: number; t: number } {
+        const c = variant(this.asset, name, gait);
         let f = time * c.fps;
         if (c.loop) f = ((f % c.frames) + c.frames) % c.frames;
         else f = Math.min(Math.max(f, 0), c.frames - 1);

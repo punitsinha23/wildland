@@ -6,24 +6,16 @@ interface Kind { name: string; image: string; danger: string; level: 'high' | 'l
 
 const KINDS: Kind[] = [
     {
-        name: 'Runners', image: 'images/zombie-runner.webp', danger: 'Dangerous', level: 'high',
-        text: 'By day they give up if you get away. At night they hunt in packs and never stop. They grab a slow truck and can roll it.',
+        name: 'Women', image: 'images/zombie-woman.webp', danger: 'Dangerous', level: 'high',
+        text: 'They shamble after you with their arms out. By day they give up if you get away. At night one brings the whole pack, and they never stop.',
     },
     {
-        name: 'Walkers', image: 'images/zombie-walker.webp', danger: 'Slow', level: 'low',
-        text: 'They shuffle after you at night and never run. Only a problem if you stop and let them gather round.',
-    },
-    {
-        name: 'Soldiers', image: 'images/zombie-soldier.webp', danger: 'Armoured', level: 'high',
-        text: 'A few turn up at night. Slower than runners, but they take 5 or 6 bullets and hit harder. Run them over if you can.',
+        name: 'Men', image: 'images/zombie-man.webp', danger: 'Dangerous', level: 'high',
+        text: 'A little slower, and just as stubborn. Stop, and they gather round, grab hold of your truck and can roll it.',
     },
     {
         name: 'Crawlers', image: 'images/zombie-crawler.webp', danger: 'Explosive', level: 'boom',
         text: 'They blow up next to your truck. Shoot them first, ideally in a crowd: the blast kills every zombie near it.',
-    },
-    {
-        name: 'Brutes', image: 'images/zombie-boss.webp', danger: 'Boss', level: 'high',
-        text: 'Some nights, one or two come for you. You can\'t run them down. Shoot from a distance, and drive off when the claws go up.',
     },
 ];
 

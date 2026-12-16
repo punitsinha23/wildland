@@ -42,9 +42,9 @@ export interface NetPlayDeps {
 }
 
 /** What zombies did to one guest's truck since the last send (host side, WORLD coordinates). */
-interface HurtBatch { dmg: number; slow: number; att: number; shoves: number[]; grabs: number[] }
+interface HurtBatch { dmg: number; slow: number; att: number; grabs: number[] }
 
-const emptyFx = () => ({ hits: [] as number[], wounds: [] as number[], lands: [] as number[], booms: [] as number[], slams: [] as number[], nades: [] as number[], boss: false });
+const emptyFx = () => ({ hits: [] as number[], wounds: [] as number[], lands: [] as number[], booms: [] as number[], nades: [] as number[] });
 
 /** A friend on the compass (same shape as the HUD's rival entries, plus a colour). */
 export interface FriendMarker { id: number; bearing: number; distance: number; hostile: boolean; friend: string }
@@ -136,14 +136,13 @@ export class NetPlay {
     queueHurt(id: number, h: CarHits): void {
         const o = this.deps.origin;
         let b = this.hurts.get(id);
-        if (!b) { b = { dmg: 0, slow: 0, att: 0, shoves: [], grabs: [] }; this.hurts.set(id, b); }
+        if (!b) { b = { dmg: 0, slow: 0, att: 0, grabs: [] }; this.hurts.set(id, b); }
         b.dmg += h.damage;
         b.slow += h.slowdown;
         b.att = h.attackers;
-        for (const s of h.shoves) b.shoves.push(r2(s.vx), r2(s.vy), r2(s.vz), s.slam ? 1 : 0);
         // Who's touching it right now (latest frame wins).
         b.grabs.length = 0;
-        for (const c of h.contacts) b.grabs.push(r1(o.toWorldX(c.x)), r1(o.toWorldZ(c.z)), c.grab ? 1 : 0, r2(c.phase), c.bulk ?? 1);
+        for (const c of h.contacts) b.grabs.push(r1(o.toWorldX(c.x)), r1(o.toWorldZ(c.z)), c.grab ? 1 : 0, r2(c.phase));
     }
 
     /** Host: gore and blasts from a zombie report (RENDER space), for everyone else's screen. */
@@ -154,8 +153,6 @@ export class NetPlay {
         for (const w of r.wounds) f.wounds.push(wx(w.x), r1(w.y), wz(w.z), r2(w.dx), r2(w.dz));
         for (const l of r.landings) f.lands.push(wx(l.x), wz(l.z));
         for (const e of r.explosions) f.booms.push(wx(e.x), r1(e.y), wz(e.z));
-        for (const s of r.slams) f.slams.push(wx(s.x), r1(s.y), wz(s.z));
-        if (r.bosses > 0) f.boss = true;
     }
 
     /** Host: a grenade / rocket thrown by player `by` went off at (x, y, z) RENDER space (for the others' screens). */
@@ -233,12 +230,12 @@ export class NetPlay {
             }
             const b = this.hurts.get(r.id);
             if (b) {
-                this.session.send({ k: 'zhurt', dmg: Math.round(b.dmg * 10000) / 10000, slow: r2(b.slow), att: b.att, shoves: b.shoves, grabs: b.grabs }, r.id);
+                this.session.send({ k: 'zhurt', dmg: Math.round(b.dmg * 10000) / 10000, slow: r2(b.slow), att: b.att, grabs: b.grabs }, r.id);
                 this.hurts.delete(r.id);
             }
         }
         const f = this.fx;
-        if (f.hits.length || f.wounds.length || f.lands.length || f.booms.length || f.slams.length || f.nades.length || f.boss) {
+        if (f.hits.length || f.wounds.length || f.lands.length || f.booms.length || f.nades.length) {
             this.session.send({ k: 'zfx', ...f });
             this.fx = emptyFx();
         }

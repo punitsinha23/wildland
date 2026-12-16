@@ -64,22 +64,23 @@ export class DayNight {
         // Sun light: pale yellow by day, deep orange low down, gone at night.
         s.sunColor.setRGB(1, 0.9, 0.74, SRGB).lerp(_tmp.setRGB(1, 0.5, 0.24, SRGB), golden);
         s.sunIntensity = 2.6 * smooth(h, -0.02, 0.2);
-        // Moon: faint cold light from the opposite side at night (dark nights: the dark is the danger).
-        s.moonIntensity = 0.3 * (1 - s.daylight);
+        // Moon: cold light from the opposite side, enough to make out the road, houses and zombies without a lamp.
+        // It only comes up once the sun is gone, so the shadows don't jump as one takes over from the other.
+        s.moonIntensity = 1.1 * (1 - smooth(h, -0.1, 0));
 
-        s.hemiSky.setRGB(0.66, 0.68, 0.7, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.13, 0.16, 0.24, SRGB), 1 - s.daylight);
-        s.hemiGround.setRGB(0.3, 0.26, 0.2, SRGB).lerp(_tmp.setRGB(0.04, 0.04, 0.05, SRGB), 1 - s.daylight);
-        s.hemiIntensity = 0.2 + 0.55 * s.daylight;
+        s.hemiSky.setRGB(0.66, 0.68, 0.7, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.4, 0.48, 0.64, SRGB), 1 - s.daylight);
+        s.hemiGround.setRGB(0.3, 0.26, 0.2, SRGB).lerp(_tmp.setRGB(0.2, 0.21, 0.26, SRGB), 1 - s.daylight);
+        s.hemiIntensity = 0.6 + 0.15 * s.daylight;
 
-        // Fog ≈ horizon colour: dusty grey-brown by day, rust at sunset, near black at night.
-        s.fogColor.setRGB(0.6, 0.58, 0.54, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.02, 0.024, 0.034, SRGB), 1 - s.daylight);
+        // Fog ≈ horizon colour: dusty grey-brown by day, rust at sunset, deep blue at night.
+        s.fogColor.setRGB(0.6, 0.58, 0.54, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.065, 0.08, 0.12, SRGB), 1 - s.daylight);
 
         s.headlights = 1 - smooth(h, -0.02, 0.12);
         // A paler, washed-out blue than a clean sky; not much more haze, though: in clear weather
         // with the sun low, thick haze turns half the screen into glare.
         s.rayleigh = 1.1 + 1.8 * golden;
         s.turbidity = 6 + 4 * golden;
-        s.exposure = 1 + 0.35 * (1 - s.daylight); // let the eye adapt a little at night
+        s.exposure = 1 + 0.5 * (1 - s.daylight); // let the eye adapt a little at night
     }
 
     /** Inside a tunnel (0..1): no sun or sky light, black fog, headlights on. After `update`, which resets it. */

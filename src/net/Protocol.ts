@@ -100,24 +100,24 @@ export type GameMsg =
     | { k: 'zs'; s: number[] }
     /**
      * Host → everyone: gore and blasts since the last send, WORLD coordinates, flat:
-     * hits (x,y,z,vx,vz), wounds (x,y,z,dx,dz), lands (x,z), booms (x,y,z), slams (x,y,z).
+     * hits (x,y,z,vx,vz), wounds (x,y,z,dx,dz), lands (x,z), booms (x,y,z).
      */
-    | { k: 'zfx'; hits: number[]; wounds: number[]; lands: number[]; booms: number[]; slams: number[]; boss?: boolean;
+    | { k: 'zfx'; hits: number[]; wounds: number[]; lands: number[]; booms: number[];
         /** Grenades / rockets going off (x,y,z WORLD, thrower id): just the fireball, the thrower has seen it. */
         nades?: number[] }
     /**
-     * Host → one guest: what the zombies did to their truck since the last send. `shoves`
-     * (vx,vy,vz,slam 0/1), `grabs` the zombies touching it now (x,z WORLD, grab 0/1, phase, bulk).
+     * Host → one guest: what the zombies did to their truck since the last send. `grabs`:
+     * the zombies touching it now (x,z WORLD, grab 0/1, phase).
      */
-    | { k: 'zhurt'; dmg: number; slow: number; att: number; shoves: number[]; grabs: number[] }
-    /** Host → the killer: a zombie they killed (boss: they get its coins). */
+    | { k: 'zhurt'; dmg: number; slow: number; att: number; grabs: number[] }
+    /** Host → the killer: a zombie they killed. */
     | { k: 'kill'; type: string; x: number; y: number; z: number }
     /** Guest → host: bullets hit these zombies (slot, gen pairs), `n` each; fired from (x, z) WORLD. */
     | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number }
     /** Guest → host: their grenade / rocket went off at (x, z) WORLD with this radius. */
     | { k: 'zblast'; x: number; z: number; r: number }
     // --- pickups ---
-    /** Host → everyone: something dropped (by a zombie or the boss), with its id for everyone. */
+    /** Host → everyone: something dropped (by a zombie), with its id for everyone. */
     | { k: 'drop'; id: string; type: string; x: number; y: number; z: number; v: number; a: number }
     /** Anyone → everyone: these pickups were taken (gone for all). */
     | { k: 'taken'; ids: string[] }

@@ -82,7 +82,6 @@ export class NetSession {
     }
 
     get status(): NetStatus { return this.client.status; }
-    get inRoom(): boolean { return !!this.room; }
     get isHost(): boolean { return !!this.room && this.room.hostId === this.myId; }
     get me(): PlayerInfo | undefined { return this.room?.players.find((p) => p.id === this.myId); }
     get players(): PlayerInfo[] { return this.room?.players ?? []; }

@@ -65,7 +65,7 @@ export const BareHands = { model: 'models/hands/arms.glb', scale: 0.42 };
 
 export const OnFootConfig = {
     walkSpeed: 3.6,
-    /** A night runner does 5.6 m/s: you can outrun one, but not by much. */
+    /** Zombies shamble (under 2.5 m/s): even walking you get away, unless they're all round you. */
     runSpeed: 6.4,
     /** Guns away, running forward: you get faster and faster, up to this, over `sprintBuild` seconds. */
     sprintSpeed: 9.5,
@@ -80,7 +80,7 @@ export const OnFootConfig = {
     /** The body: a capsule this wide and tall (m), and the eyes above the feet. */
     radius: 0.32,
     height: 1.8,
-    eyeHeight: 1.66,
+    eyeHeight: 1.6,
     /** Deepest water you can wade into (m above the feet). */
     wadeDepth: 1.1,
     fov: 70,
@@ -89,9 +89,8 @@ export const OnFootConfig = {
     /** Getting out: the car must be slower than this (m/s). Getting in: this close to its side (m). */
     maxExitSpeed: 2.5,
     enterDistance: 2.2,
-    /** Health lost per second to each zombie clawing at you, to a boss's smash, and to a crawler going off beside you. */
+    /** Health lost per second to each zombie clawing at you, and to a crawler going off beside you. */
     clawPerSecond: 0.07,
-    slamDamage: 0.45,
     crawlerDamage: 0.55,
     /** Sitting in a car that won't start shelters you a little: this share of the harm gets through. */
     deadCarShelter: 0.5,

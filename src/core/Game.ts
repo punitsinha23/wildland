@@ -63,7 +63,7 @@ import { loadBuildings } from '@/world/BuildingAssets';
 import { ColonyBuildings, TownBuildings } from '@/world/TownBuildings';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
-import { applyFlip, applyHordeForces, applyShove, type Flip, type HordeContact } from '@/gameplay/zombies/HordePhysics';
+import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { NetPlay } from '@/net/NetPlay';
 import type { GameMode, GameMsg } from '@/net/Protocol';
 import type { NetSession } from '@/net/NetSession';
@@ -215,8 +215,6 @@ export class Game {
     /** Zombies touching the truck (from the last zombie update), pushed on it every physics step. */
     private horde: HordeContact[] = [];
     private hordeWarned = 0;
-    /** The truck is being flipped by a boss. */
-    private flip: Flip | null = null;
     /** The next time play starts is a new run (show the opening banner). */
     private freshRun = true;
     /** Daylight last frame, to notice dusk and dawn. */
@@ -535,27 +533,17 @@ export class Game {
                     this.audio?.explosion(x, y, z, 1);
                     this.followCam.shake(Math.max(0, 0.9 * (1 - Math.hypot(x - this.vehicle.position.x, z - this.vehicle.position.z) / 40)));
                 }
-                for (let i = 0; i + 3 <= f.slams.length; i += 3) {
-                    const d = Math.hypot(rx(f.slams[i]) - this.vehicle.position.x, rz(f.slams[i + 2]) - this.vehicle.position.z);
-                    this.followCam.shake(Math.max(0, 0.6 * (1 - d / 40)));
-                    this.audio?.crash(Math.max(0.2, 1 - d / 40));
-                }
                 return;
             }
             case 'zhurt': {
                 if (this.runsHorde) return;
                 this.netGrabs = [];
-                for (let i = 0; i + 5 <= m.grabs.length; i += 5) {
-                    this.netGrabs.push({ x: rx(m.grabs[i]), z: rz(m.grabs[i + 1]), grab: m.grabs[i + 2] === 1, phase: m.grabs[i + 3], bulk: m.grabs[i + 4] });
+                for (let i = 0; i + 4 <= m.grabs.length; i += 4) {
+                    this.netGrabs.push({ x: rx(m.grabs[i]), z: rz(m.grabs[i + 1]), grab: m.grabs[i + 2] === 1, phase: m.grabs[i + 3] });
                 }
                 this.netGrabsAt = performance.now();
                 if (!playing) return; // paused / wrecked: nothing more to take
                 const body = this.vehicle.body.linvel();
-                for (let i = 0; i + 4 <= m.shoves.length; i += 4) {
-                    const slam = m.shoves[i + 3] === 1;
-                    this.flip = applyShove(this.vehicle.body, { vx: m.shoves[i], vy: m.shoves[i + 1], vz: m.shoves[i + 2], slam }, this.vehicle.yaw) ?? this.flip;
-                    this.followCam.shake(slam ? 0.9 : 0.6);
-                }
                 if (m.slow > 0) {
                     this.followCam.shake(Math.min(0.55, 0.18 + Math.hypot(body.x, body.z) * 0.01));
                     const k = Math.max(0.5, 1 - m.slow);
@@ -566,10 +554,9 @@ export class Game {
                 return;
             }
             case 'kill': {
-                // We killed it (the host worked it out): count it, and a boss pays out.
+                // We killed it (the host worked it out): count it.
                 this.stats.kills++;
                 this.tip('firstKill');
-                if (m.type === 'boss') this.bossReward();
                 this.events.emit('zombieKilled', { x: m.x, z: m.z, total: this.stats.kills });
                 return;
             }
@@ -772,17 +759,11 @@ export class Game {
         z.add(zc, 'nightMax', 0, 60, 1).name('count by night (max)');
         z.add(zc, 'maxGrabbers', 0, 40, 1).name('max hanging on');
         const zt = GameplayConfig.zombieTypes;
-        z.add(zt.runner, 'chaseSpeedNight', 1, 10, 0.1).name('runner: night speed (m/s)');
-        z.add(zt.runner, 'noticeNight', 5, 200, 1).name('runner: night notice (m)');
-        z.add(zt.walker, 'chaseSpeedNight', 0.3, 5, 0.1).name('walker: speed (m/s)');
+        z.add(zt.woman, 'chaseSpeedNight', 0.3, 5, 0.1).name('woman: night speed (m/s)');
+        z.add(zt.woman, 'noticeNight', 5, 200, 1).name('woman: night notice (m)');
+        z.add(zt.man, 'chaseSpeedNight', 0.3, 5, 0.1).name('man: night speed (m/s)');
         z.add(zt.crawler, 'chaseSpeedNight', 0.3, 5, 0.1).name('crawler: speed (m/s)');
         z.add(zc.mixNight, 'crawler', 0, 1, 0.01).name('night share: crawlers');
-        z.add(zc.boss, 'nightChance', 0, 1, 0.05).name('boss: chance per night');
-        z.add(zc.boss, 'minPerNight', 0, 5, 1).name('bosses per night: min');
-        z.add(zc.boss, 'maxPerNight', 0, 5, 1).name('bosses per night: max');
-        z.add(zc.boss, 'health', 5, 300, 5).name('boss: health (bullets)');
-        z.add(zt.boss, 'chaseSpeedNight', 0.5, 10, 0.1).name('boss: speed (m/s)');
-        z.add(zc.boss, 'slamDamage', 0, 1, 0.01).name('boss: smash damage');
         z.add(zc, 'maxCrawlers', 0, 10, 1).name('max crawlers');
         z.add(zc, 'herdRadius', 0, 120, 1).name('night: herd radius (m)');
         z.add(zc, 'killSpeed', 1, 15, 0.5).name('kill speed (m/s)');
@@ -923,7 +904,6 @@ export class Game {
         this.weapons.reset();
         this.bloodyTires = 0;
         this.horde = [];
-        this.flip = null;
         this.clawDamage = 0;
         this.shieldTime = this.respawnIn = 0;
         this.lastAttack = null;
@@ -1213,7 +1193,6 @@ export class Game {
         let spot = this.net?.battle ? pvpRespawnPoint(here, Math.random()) : respawnPoint(here, this.net?.friendPlaces() ?? []);
         if (gen.isUnderwater(spot.x, spot.z)) spot = { ...gen.dryNear(spot.x, spot.z), yaw: spot.yaw };
         reviveStats(this.stats);
-        this.flip = null;
         this.horde = [];
         this.refuel = null;
         this.clawDamage = 0;
@@ -1249,7 +1228,6 @@ export class Game {
         }
         if (this.refuel) this.pourFuel(controls, dt);
         if (this.horde.length) applyHordeForces(this.vehicle.body, this.horde, this.stats.time, dt);
-        if (this.flip && !applyFlip(this.vehicle.body, this.flip, dt)) this.flip = null;
         this.vehicle.fixedUpdate(controls, dt);
         this.rivals.fixedUpdate(dt);
         // Burn with the pedal that's actually driving (S drives in reverse).
@@ -1350,17 +1328,12 @@ export class Game {
         const r = this.zombies.update(dt, this.zctx);
         if (this.net) r.others.forEach((h, i) => this.net!.queueHurt(this.netTargetIds[i], h));
         // Our own truck while paused or wrecked (multiplayer keeps the horde going): no shoving it about.
-        if (this._state !== 'playing') { r.shoves.length = 0; r.slowdown = 0; }
+        if (this._state !== 'playing') r.slowdown = 0;
         if (walker) {
-            // A person, not a truck: claws hurt far more, and a boss's smash sends you flying.
-            let hurt = r.attackers * OnFootConfig.clawPerSecond * dt;
-            for (const s of r.shoves) {
-                if (s.slam) hurt += OnFootConfig.slamDamage;
-                walker.shove(s.vx * 1.5, 3, s.vz * 1.5);
-                this.followCam.shake(0.5);
-            }
+            // A person, not a truck: claws hurt far more.
+            const hurt = r.attackers * OnFootConfig.clawPerSecond * dt;
             r.damage = r.slowdown = 0;
-            r.shoves.length = r.contacts.length = 0;
+            r.contacts.length = 0;
             this.hurtPlayer(hurt);
         } else if (this.broken) {
             // The car has nothing left to lose: they're reaching in through the windows.
@@ -1375,15 +1348,6 @@ export class Game {
         if (grabbing >= 6 && this.hordeWarned <= 0 && !this.broken) {
             this.hordeWarned = 12;
             this.hud.toast(`${grabbing} zombies are hanging on — floor it, boost${this.weapons.grenades ? ', or throw a grenade' : ''}!`, 2.5, 'warning');
-        }
-        for (const s of r.slams) {
-            const d = Math.hypot(s.x - this.me.x, s.z - this.me.z);
-            this.followCam.shake(Math.max(0, 0.6 * (1 - d / 40)));
-            this.audio?.crash(Math.max(0.2, 1 - d / 40));
-        }
-        for (const s of r.shoves) {
-            this.flip = applyShove(this.vehicle.body, s, this.vehicle.yaw) ?? this.flip;
-            this.followCam.shake(s.slam ? 0.9 : 0.6);
         }
         if (r.slowdown > 0) {
             // Ran something down: jolt the camera, harder the faster you hit (several at once stack up).
@@ -1422,11 +1386,9 @@ export class Game {
             } else {
                 this.stats.kills++;
                 if (!this.walker) this.tip('firstKill');
-                if (k.type === 'boss') this.bossReward();
                 this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
             }
             // Loot falls for everyone, whoever made the kill (the host decides it).
-            if (k.type === 'boss') { this.bossLoot(k.x, k.y, k.z); continue; }
             // Drops are rare (see GameplayConfig.zombies): most zombies leave nothing.
             const items = this.itemAbundance;
             if (this.dropRng() < zc.coinDropChance) this.dropItem('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
@@ -1448,23 +1410,6 @@ export class Game {
         for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
         const fresh = performance.now() - this.netGrabsAt < 300;
         this.horde = dt > 0 && fresh && this._state === 'playing' ? this.netGrabs : [];
-    }
-
-    /** We killed a boss (already counted as a kill): its coins. */
-    private bossReward(): void {
-        const { coins } = GameplayConfig.zombies.boss;
-        this.stats.coins += coins;
-        this.events.emit('coins', { amount: coins, total: this.stats.coins });
-        this.hud.toast(`Brute killed  +${coins} coins — grab the loot`, 4, 'skull');
-    }
-
-    /** A boss went down (WORLD position): loot around the body, for whoever gets there first. */
-    private bossLoot(x: number, y: number, z: number): void {
-        const loot = ['repair', 'gun', 'grenade', 'fuel'] as const;
-        loot.forEach((type, i) => {
-            const a = (i / loot.length) * Math.PI * 2;
-            this.dropItem(type, x + Math.sin(a) * 4, z + Math.cos(a) * 4, y, 1, a);
-        });
     }
 
     /**
@@ -2561,7 +2506,6 @@ export class Game {
         this.vehicle.setParked(true);
         this.controller.state.throttle = this.controller.state.brake = this.controller.state.steer = 0;
         this.horde = [];
-        this.flip = null;
         this.reticle = null;
         this.walker = new Walker(this.physics, {
             ground: (gx, gy, gz) => this.world.groundAt(gx, gy, gz),
@@ -2746,7 +2690,6 @@ export class Game {
 
     /** Upright the car above the ground, keeping its heading (and position unless given). */
     private resetVehicle(x = this.vehicle.position.x, z = this.vehicle.position.z, yaw = this.vehicle.yaw): void {
-        this.flip = null;
         this.world.prepare(x, z); // make sure there's ground (and a collider) right here
         // In a tunnel, stay on its floor rather than popping out on top of the mountain.
         const y = this.world.groundAt(x, this.vehicle.position.y + 1, z) + 1.2;

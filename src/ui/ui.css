@@ -72,25 +72,11 @@ input[type='text']:focus { outline: 2px solid var(--ui-accent); border-color: tr
 .main-menu .panel::-webkit-scrollbar { display: none; }
 .menu-wrap { display: flex; gap: 28px; align-items: stretch; flex-wrap: wrap; justify-content: center; padding: 16px; }
 .main-menu .menu-wrap { padding: 0; }
-.menu-controls { position: absolute; right: 24px; bottom: 24px; }
-.menu-controls .panel { padding: 16px 20px; background: rgba(18, 22, 19, 0.62); backdrop-filter: blur(8px); }
-.menu-controls table { font-size: 13px; }
-.menu-status { margin-top: 6px; }
-.menu-status[hidden] { display: none; }
-.menu-version { margin-top: 10px; color: var(--ui-dim); font-size: 11px; letter-spacing: 0.08em; opacity: 0.7; }
 .testing-badge { position: fixed; left: 50%; bottom: 6px; transform: translateX(-50%); z-index: 9999; pointer-events: none;
     padding: 3px 10px; border-radius: 999px; background: rgba(200, 40, 40, 0.85); color: #fff;
     font: 700 11px/1.4 var(--ui-font); letter-spacing: 0.14em; }
-.development-notice { margin-top: 10px; color: #d3b986; font-size: 11px; line-height: 1.35; opacity: 0.82; }
-@media (max-width: 900px), (max-height: 560px) { .menu-controls { display: none; } }
 .title { font: 800 clamp(40px, 7vw, 64px)/0.95 var(--ui-font); letter-spacing: 0.06em; margin: 0; text-shadow: 0 6px 30px rgba(0, 0, 0, 0.6); }
 .title span { color: var(--ui-accent); }
-.tagline { color: var(--ui-dim); margin: 10px 0 26px; font-size: 16px; }
-/* Difficulty: four buttons in a row; the picked one is filled. */
-.difficulty-row { display: grid; grid-template-columns: 1fr 1fr 1fr 1.4fr; gap: 6px; }
-.difficulty-row .btn.small { padding: 9px 4px; justify-content: center; }
-.difficulty-row .btn[aria-pressed='true'] { background: var(--ui-accent); border-color: var(--ui-accent-hi); color: #fff; }
-.difficulty-row .btn.impossible[aria-pressed='true'] { background: var(--ui-bad); border-color: var(--ui-bad); }
 .seed-row { display: flex; gap: 8px; align-items: center; }
 .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ui-dim); margin: 14px 0 6px; }
 .hint { color: var(--ui-dim); font-size: 13px; }
@@ -217,7 +203,7 @@ kbd {
 /* ---------- "How to survive" guide ---------- */
 .guide .guide-panel { width: min(880px, calc(100vw - 32px)); max-width: none; }
 .guide-goal { font: 600 17px var(--ui-font); color: #ffd27a; margin: 0 0 14px; }
-.guide-kinds { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.guide-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .guide-kind { --kind: var(--ui-warn); overflow: hidden; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--ui-line);
     border-top: 3px solid var(--kind); border-radius: 12px; }
 .guide-kind.high { --kind: var(--ui-bad); }
@@ -313,12 +299,8 @@ kbd {
 .hud .refuel-label .icon { color: #f0c040; margin-right: 6px; }
 .hud .refuel-track { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
 .hud .refuel-track .fill { height: 100%; width: 0; background: #f0c040; transition: width 0.1s linear; }
-/* Full-screen button: in the HUD next to pause, and in the main menu's corner. */
-.hud .fullscreen-btn .icon, .menu-fullscreen .icon { width: 20px; height: 20px; }
-.menu-fullscreen { position: absolute; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: 42px; height: 42px;
-    border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(0, 0, 0, 0.45); color: #fff; display: grid; place-items: center;
-    padding: 0; cursor: pointer; }
-.menu-fullscreen:hover { background: rgba(0, 0, 0, 0.7); }
+/* Full-screen button in the HUD, next to pause. */
+.hud .fullscreen-btn .icon { width: 20px; height: 20px; }
 
 /* Compact HUD around the controls (the rest is in hud.css). */
 .touch .hud .marker { top: 10px; }
@@ -353,7 +335,7 @@ kbd {
 .garage .tab.active { color: #f5d49c; border-bottom-color: var(--ui-accent-hi); }
 .bank { display: flex; align-items: center; gap: 8px; font: 800 22px var(--ui-font); background: rgba(255, 200, 61, 0.1);
     border: 1px solid rgba(255, 200, 61, 0.35); border-radius: 999px; padding: 6px 14px; font-variant-numeric: tabular-nums; }
-.bank .icon, .bank-chip .icon, .cost .icon, .earned .icon { color: #ffc83d; }
+.bank .icon, .cost .icon, .earned .icon { color: #ffc83d; }
 .garage-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; }
 .vehicle-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px; }
 .garage-cards, .vehicle-cards { padding-top: 4px; } /* room for a card to lift on hover */
@@ -411,27 +393,12 @@ kbd {
 .upgrade-buy.maxed { opacity: 1; color: var(--ui-good); }
 .cost { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
 .cost .icon { margin: 0 !important; }
-.garage-sub { display: flex; align-items: center; gap: 8px; font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-dim); margin: 18px 0 8px; }
-.garage-sub .icon { color: #ffd27a; }
-.garage-records { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; text-align: center; }
-.garage-records .stat b { font-size: 17px; }
-.garage-records .stat span { font-size: 10px; }
-.garage-btn { display: flex; align-items: center; justify-content: center; }
-.bank-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; font: 700 13px var(--ui-font); padding: 3px 8px;
-    border-radius: 999px; background: rgba(255, 200, 61, 0.14); color: #ffe39a; font-variant-numeric: tabular-nums; }
-.bank-chip .icon { margin: 0 !important; width: 14px; height: 14px; }
-.equipped-name { margin-left: 8px; font: 600 12px var(--ui-font); color: var(--ui-dim); }
 /* Game over: coins banked, and personal bests broken. */
 .game-over .earned { display: flex; align-items: center; justify-content: center; gap: 6px; font: 600 15px var(--ui-font); color: #ffe39a; margin: -8px 0 16px; }
 .stat.record { border: 1px solid rgba(255, 200, 61, 0.6); background: rgba(255, 200, 61, 0.1); }
 .stat em { display: block; font: 700 10px var(--ui-font); font-style: normal; text-transform: uppercase; letter-spacing: 0.06em; color: #ffc83d; margin-top: 3px; }
-@media (max-width: 640px) { .garage-records { grid-template-columns: repeat(3, 1fr); } }
 
 /* ---------- saved game ---------- */
-.continue-btn { display: flex; align-items: center; justify-content: center; gap: 2px; margin-bottom: 8px; }
-.continue-btn[hidden] { display: none; }
-.continue-text { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; }
-.continue-info { font: 500 12px var(--ui-font); opacity: 0.9; }
 .btn.confirm { background: rgba(224, 71, 58, 0.25) !important; border-color: var(--ui-bad) !important; color: #ffd0c8 !important; font-size: 14px; }
 .btn.saved { border-color: var(--ui-good); color: #c8f0b0; }
 .btn.save-failed { border-color: var(--ui-bad); color: #ffd0c8; }
@@ -439,10 +406,6 @@ kbd {
 .save-status.error, .garage-error { color: #ff9c91; }
 
 /* ---------- responsive menus (phones) ---------- */
-/* Main menu head/body: stacked by default. */
-.menu-head .btn.primary { margin-top: 0; }
-.menu-body { margin-top: 10px; }
-.menu-gap { height: 8px; }
 /* Settings and the guide: title, tabs and footer stay put; only the middle scrolls. */
 .settings .panel, .guide .guide-panel { display: flex; flex-direction: column; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: hidden; }
 .panel-scroll { overflow-y: auto; min-height: 0; flex: 1 1 auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-right: 4px; }
@@ -453,12 +416,7 @@ kbd {
 @media (max-width: 480px) {
     .panel { padding: 20px 16px; }
     .main-menu { justify-content: center; padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
-    .main-menu .menu-panel { width: min(440px, calc(100vw - 32px)); padding: 20px 16px; }
     .main-menu .title { font-size: clamp(36px, 11vw, 48px); }
-    .main-menu .tagline { margin: 8px 0 18px; font-size: 14px; }
-    .main-menu .menu-body { gap: 8px; }
-    .main-menu .menu-body .label { margin-top: 8px; }
-    .main-menu .development-notice, .main-menu .menu-version { font-size: 10px; }
     .row { grid-template-columns: 1fr 1.3fr; gap: 10px; }
     .row label { font-size: 13px; }
     .tab { padding: 8px 10px; font-size: 14px; }
@@ -475,16 +433,9 @@ kbd {
     .label { margin: 6px 0 4px; }
     .hint { font-size: 12px; }
 
-    /* Main menu: title + Play on the left, seed + buttons on the right. */
+    /* Main menu */
     .main-menu { justify-content: center; padding: 0 max(12px, env(safe-area-inset-left)); }
-    /* Leaves a strip on the right for the full-screen button. */
-    .main-menu .menu-panel { display: grid; grid-template-columns: 1.05fr 1fr; gap: 26px; align-items: center;
-        width: min(760px, calc(100vw - 90px)); max-width: none; padding: 18px 24px; }
     .main-menu .title { font-size: clamp(34px, 7vh, 44px); }
-    .main-menu .tagline { font-size: 13px; margin: 8px 0 16px; }
-    .main-menu .menu-body { margin-top: 0; }
-    .main-menu .menu-body .label { margin-top: 0; }
-    .main-menu .menu-gap { height: 2px; }
     .main-menu input[type='text'] { padding: 8px 10px; font-size: 14px; }
 
     /* Settings: compact rows, wider panel. */
@@ -502,7 +453,6 @@ kbd {
     .pause .stack { display: grid; grid-template-columns: 1fr 1fr; }
     .pause .stack > :first-child { grid-column: 1 / -1; } /* Resume across the top, then 2 × 2 */
     .save-status { margin-top: 8px; font-size: 12px; }
-    .main-menu .continue-btn { margin-bottom: 6px; padding: 9px 16px; }
     .pause-side { display: none; } /* no room beside the buttons; the controls card is on the main menu and in the guide */
     .game-over .stats { grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; }
     .game-over .stat { padding: 7px; }
@@ -590,7 +540,7 @@ kbd {
     .upgrade-effect { font-size: 11px; }
 
     .guide-goal { font-size: 14px; margin: 0 0 8px; }
-    .guide-kinds { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+    .guide-kinds { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
     .guide-save { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
     .guide-rules:not(.guide-save) { grid-template-columns: 1fr 1fr; }
     .guide-kind { display: block; }

@@ -1,0 +1,180 @@
+{
+ "vertices": 4904,
+ "triangles": 6919,
+ "bones": 52,
+ "animTexture": {
+  "width": 156,
+  "height": 879,
+  "format": "RGBA half float"
+ },
+ "height": 1.84,
+ "footY": 0,
+ "clips": [
+  {
+   "name": "idle",
+   "start": 0,
+   "frames": 80,
+   "fps": 30,
+   "duration": 2.6666667461395264,
+   "loop": true
+  },
+  {
+   "name": "idle",
+   "start": 80,
+   "frames": 80,
+   "fps": 30,
+   "duration": 2.6666667461395264,
+   "loop": true
+  },
+  {
+   "name": "walk",
+   "start": 160,
+   "frames": 53,
+   "fps": 30,
+   "duration": 1.75,
+   "loop": true,
+   "pace": 0.49
+  },
+  {
+   "name": "walk",
+   "start": 213,
+   "frames": 66,
+   "fps": 30,
+   "duration": 2.2,
+   "loop": true,
+   "pace": 0.33
+  },
+  {
+   "name": "walk",
+   "start": 279,
+   "frames": 48,
+   "fps": 30,
+   "duration": 1.6,
+   "loop": true,
+   "pace": 0.53
+  },
+  {
+   "name": "run",
+   "start": 327,
+   "frames": 54,
+   "fps": 30,
+   "duration": 1.8,
+   "loop": true,
+   "pace": 0.77
+  },
+  {
+   "name": "run",
+   "start": 381,
+   "frames": 59,
+   "fps": 30,
+   "duration": 1.95,
+   "loop": true,
+   "pace": 0.71
+  },
+  {
+   "name": "run",
+   "start": 440,
+   "frames": 44,
+   "fps": 30,
+   "duration": 1.45,
+   "loop": true,
+   "pace": 0.58
+  },
+  {
+   "name": "run",
+   "start": 484,
+   "frames": 57,
+   "fps": 30,
+   "duration": 1.9,
+   "loop": true,
+   "pace": 0.4
+  },
+  {
+   "name": "attack",
+   "start": 541,
+   "frames": 90,
+   "fps": 30,
+   "duration": 3,
+   "loop": true,
+   "pace": 0.01
+  },
+  {
+   "name": "attack",
+   "start": 631,
+   "frames": 90,
+   "fps": 30,
+   "duration": 3,
+   "loop": true,
+   "pace": 0.01
+  },
+  {
+   "name": "fallBack",
+   "start": 721,
+   "frames": 43,
+   "fps": 30,
+   "duration": 1.399999976158142,
+   "loop": false
+  },
+  {
+   "name": "fallBack",
+   "start": 764,
+   "frames": 43,
+   "fps": 30,
+   "duration": 1.399999976158142,
+   "loop": false
+  },
+  {
+   "name": "fallForward",
+   "start": 807,
+   "frames": 36,
+   "fps": 30,
+   "duration": 1.1666666269302368,
+   "loop": false
+  },
+  {
+   "name": "fallForward",
+   "start": 843,
+   "frames": 36,
+   "fps": 30,
+   "duration": 1.1666666269302368,
+   "loop": false
+  }
+ ],
+ "layout": {
+  "position": {
+   "offset": 0,
+   "length": 14712,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 58848,
+   "length": 14712,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 117696,
+   "length": 9808,
+   "type": "Float32Array"
+  },
+  "skinIndex": {
+   "offset": 156928,
+   "length": 19616,
+   "type": "Uint8Array"
+  },
+  "skinWeight": {
+   "offset": 176544,
+   "length": 19616,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 255008,
+   "length": 20757,
+   "type": "Uint16Array"
+  },
+  "anim": {
+   "offset": 296524,
+   "length": 548496,
+   "type": "Uint16Array"
+  }
+ }
+}
