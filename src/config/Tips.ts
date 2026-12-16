@@ -20,7 +20,7 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     },
     storedCan: {
         title: 'Refuelling takes time',
-        text: (c) => `${c.touch ? 'Tap Refuel (above the pedals)' : `Press ${c.key('useFuel')}`} to pour a can in. It takes about 5 seconds and the truck can't move, so do it somewhere safe.`,
+        text: (c) => `${c.touch ? 'Tap the fuel button' : `Press ${c.key('useFuel')}`} to pour a can in. It takes about 5 seconds and the truck can't move, so do it somewhere safe.`,
     },
     firstKill: {
         title: 'Run them down',
@@ -48,7 +48,7 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     },
     sprint: {
         title: 'Empty hands, fast legs',
-        text: (c) => `Hold ${c.touch ? 'boost' : c.key('boost')} and run straight ahead: you get faster and faster, until your stamina runs out. ${c.touch ? 'The hand button' : `${c.key('holster')} or a click`} brings the gun back out.`,
+        text: (c) => `${c.touch ? 'Push the stick all the way forward' : `Hold ${c.key('boost')} and run straight ahead`}: you get faster and faster, until your stamina runs out. ${c.touch ? 'The hand button' : `${c.key('holster')} or a click`} brings the gun back out.`,
     },
     stranded: {
         title: 'Out of fuel, not out of luck',

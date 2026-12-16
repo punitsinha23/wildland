@@ -96,7 +96,7 @@ export class MainMenu extends Layer {
                 h('ul', {}, ...NEWS.lines.map((l) => h('li', {}, l))),
                 h('button', { class: 'mm-news-btn', onclick: onGuide }, 'How to survive', h('span', { 'aria-hidden': 'true' }, ' →'))),
             this.tickerEl,
-            h('div', { class: 'mm-slogan', 'aria-hidden': 'true' }, 'The ', h('em', {}, 'end'), h('br'), 'is just the ', h('em', {}, 'beginning…')),
+            h('div', { class: 'mm-slogan', 'aria-hidden': 'true' }, h('span', {}, 'The ', h('em', {}, 'end'), ' is just the'), h('strong', {}, 'Beginning')),
             h('div', { class: 'mm-foot' }, `In development — bugs may occur · v${APP_VERSION}`),
         );
     }

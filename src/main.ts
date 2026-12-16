@@ -4,7 +4,6 @@ import "@fontsource/anton/latin-400.css";
 import "@fontsource/oswald/latin-400.css";
 import "@fontsource/oswald/latin-500.css";
 import "@fontsource/oswald/latin-600.css";
-import "@fontsource/permanent-marker/latin-400.css";
 import "@/ui/theme.css";
 import "@/ui/hud.css";
 import { App, type Assets } from "@/core/app/App";

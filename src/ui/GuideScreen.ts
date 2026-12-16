@@ -73,8 +73,8 @@ export class GuideScreen extends Layer {
         this.onClose = onClose;
         if (isTouchDevice()) {
             this.keys.replaceChildren(
-                'On-screen buttons: steer and pedal to drive, hold Shoot to fire, tap Grenade or Switch weapon. ' +
-                'Refuel and First aid are above the pedals (refuelling takes a few seconds, and the truck stops), drag the screen to look around, ' +
+                'In the car: up and down arrows drive, left and right arrows steer. On foot: the stick on the left walks (push it to the edge to run), drag the screen to look around. ' +
+                'Hold Shoot to fire, tap Grenade or Switch weapon. Refuel and First aid are on the left (refuelling takes a few seconds, and the truck stops). Tap the map to zoom out, ' +
                 'and use the top-right button to pause.');
         } else {
             const k = (a: keyof Bindings) => keyLabel(bindings[a][0]);

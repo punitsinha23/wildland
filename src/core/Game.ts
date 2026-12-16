@@ -322,7 +322,7 @@ export class Game {
         this._vehicleId = o.vehicleId ?? VEHICLE_IDS[0];
         this.dropRng = alea(`${o.seed}:drops`);
         this.input = o.input;
-        if (isTouchDevice()) this.touch = new TouchControls(this.input);
+        if (isTouchDevice()) this.touch = new TouchControls(this.input, (dx, dy) => this.lookBy(dx, dy));
         this.hud.onUse = (item) => { if (this.state === 'playing') this.useItem(item); };
         this.hud.onSpectate = (step) => this.cycleSpectate(step);
         this.audio = o.audio;
@@ -414,10 +414,7 @@ export class Game {
         this.torch.target.position.set(0, -0.2, -12);
         this.camera.add(this.torch, this.torch.target);
         this.lookControls = new LookControls(this.renderer.domElement, !isTouchDevice(), {
-            look: (dx, dy) => {
-                const k = 0.0022 * this.settings.mouseSensitivity * (this.touch ? 2 : 1);
-                this.walker?.look(-dx * k, -dy * k * (this.settings.invertCameraY ? -1 : 1));
-            },
+            look: (dx, dy) => this.lookBy(dx, dy),
             lost: () => { if (this._state === 'playing') this.hud.onPause?.(); },
         });
         this.listen();
@@ -812,7 +809,7 @@ export class Game {
             const name = e.type === 'fuel' ? 'Fuel can' : 'First-aid kit';
             const sym = e.type === 'fuel' ? 'fuel' : 'heart';
             const key = keyLabel(this.input.bindings[e.type === 'fuel' ? 'useFuel' : 'useRepair'][0]);
-            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type as Carried]}) — ${touch ? `tap ${e.type === 'fuel' ? 'Refuel' : 'First aid'} (above the pedals)` : `press ${key} to use`}`, 2.4, sym);
+            if (e.stored) this.hud.toast(`${name} stored (${this.stats.inventory[e.type as Carried]}) — ${touch ? `tap ${e.type === 'fuel' ? 'Refuel' : 'First aid'} (left side)` : `press ${key} to use`}`, 2.4, sym);
             else if (e.type === 'fuel') this.hud.toast(`+${litres(e.amount)} L fuel`, 1.6, 'fuel');
             else this.hud.toast(`First aid: +${Math.round(e.amount * 100)}% health for you`, 1.6, 'heart');
         });
@@ -1758,10 +1755,10 @@ export class Game {
             if (!at) return [];
             if (at === 'own' ? this.broken : isDead(at.spot)) return [{ icon: 'car', before: 'This car is dead — find another one' }];
             const pct = (v: number) => `${Math.round(v * 100)}%`;
-            const what = at === 'own' ? 'to get in'
-                : `to take the ${vehicleDef(at.spot.vehicle).name} · condition ${pct(at.spot.health)} · fuel ${pct(at.spot.fuel)}`;
-            return [this.touch ? { icon: 'car', before: `Tap the car button ${what}` }
-                : { icon: 'car', before: 'Press', key: keyLabel(this.input.bindings.enterExit[0]), after: what }];
+            const car = at === 'own' ? null : `${vehicleDef(at.spot.vehicle).name} · condition ${pct(at.spot.health)} · fuel ${pct(at.spot.fuel)}`;
+            // Touch: the car button is right beside it, so just say which car.
+            return [this.touch ? { icon: 'car', before: car ?? 'Tap the car button to get in' }
+                : { icon: 'car', before: 'Press', key: keyLabel(this.input.bindings.enterExit[0]), after: car ? `to take the ${car}` : 'to get in' }];
         }
         if (this.broken) {
             return [this.touch ? { icon: 'warning', before: 'This car is dead — tap the car button to get out' }
@@ -1775,12 +1772,12 @@ export class Game {
         if (this.stats.fuel < below) {
             out.push(inv.fuel === 0 && this.stats.fuel <= 0 && !this.net ? { icon: 'fuel', before: 'Out of fuel — get out and find a can, or another car' }
                 : inv.fuel === 0 ? { icon: 'fuel', before: 'Fuel low — find a fuel can' }
-                : touch ? { icon: 'fuel', before: 'Fuel low — tap here to refuel your tank', use: 'fuel' }
+                : touch ? { icon: 'fuel', before: 'Fuel low — tap to refuel', use: 'fuel' }
                     : { icon: 'fuel', before: 'Fuel low — press', key: keyLabel(this.input.bindings.useFuel[0]), after: 'to refuel your tank' });
         }
         if (this.footHealth < below) {
             out.push(inv.repair === 0 ? { icon: 'heart', before: 'You are hurt — find a first-aid kit' }
-                : touch ? { icon: 'heart', before: 'You are hurt — tap to use a first-aid kit', use: 'repair' }
+                : touch ? { icon: 'heart', before: 'You are hurt — tap to heal', use: 'repair' }
                     : { icon: 'heart', before: 'You are hurt — press', key: keyLabel(this.input.bindings.useRepair[0]), after: 'to use a first-aid kit' });
         }
         return out;
@@ -2572,11 +2569,18 @@ export class Game {
         this.followCam.enabled = true;
     }
 
+    /** Turn your head on foot by a mouse or finger movement (px). */
+    private lookBy(dx: number, dy: number): void {
+        const k = 0.0022 * this.settings.mouseSensitivity * (this.touch ? 2 : 1);
+        this.walker?.look(-dx * k, -dy * k * (this.settings.invertCameraY ? -1 : 1));
+    }
+
     /** One physics step on foot: the car stands still, everything else goes on. */
     private walkStep(w: Walker, dt: number): void {
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
         const wasGrounded = w.grounded;
-        w.fixedUpdate({ forward: on('forward') - on('back'), right: on('right') - on('left'), run: i.isDown('boost') && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, quick: this.nearDeath.quick }, dt);
+        const { stick } = i;
+        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: (i.isDown('boost') || stick.run) && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, quick: this.nearDeath.quick }, dt);
         // In the air counts too, so hopping along doesn't rest you.
         const fast = w.speed > OnFootConfig.walkSpeed * 1.35 * this.nearDeath.quick;
         this.stamina.update(dt, fast, w.sprint, w.speed < 0.5);

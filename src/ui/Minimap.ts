@@ -1,4 +1,5 @@
 import { h } from '@/ui/dom';
+import { isTouchDevice } from '@/input/InputManager';
 import type { Obstacle } from '@/world/Houses';
 import { newTerrainSample, type TerrainGenerator } from '@/world/TerrainGenerator';
 
@@ -63,9 +64,9 @@ export class Minimap {
 
     get size(): MinimapSize { return this._size; }
 
-    /** small → large → off → small. */
+    /** small → large → off → small. A touch screen has no key to bring it back, so there it only goes near ↔ far. */
     cycle(): MinimapSize {
-        this._size = this._size === 'small' ? 'large' : this._size === 'large' ? 'off' : 'small';
+        this._size = this._size === 'small' ? 'large' : this._size === 'large' && !isTouchDevice() ? 'off' : 'small';
         this.applySize();
         return this._size;
     }
