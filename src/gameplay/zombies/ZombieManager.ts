@@ -27,6 +27,10 @@ interface Zombie {
     /** Its own way of moving: which of the gaits it has, and how quick it is about everything (around 1). */
     gait: number;
     tempo: number;
+    /** How keen it is to run, 0 (first) … 1 (never): see `zombies.runners`. */
+    reluctance: number;
+    /** Where it was before its last step and how far that should have taken it; seconds left of dealing with something in the way. */
+    px: number; pz: number; went: number; jam: number;
     // Animation (with a short cross-fade when the clip changes).
     clip: ClipName; time: number;
     fromClip: ClipName; fromTime: number; fade: number;
@@ -69,7 +73,7 @@ export interface CarHits {
 }
 
 /** Clip names by index, for the network snapshot. */
-export const CLIPS: ClipName[] = ['idle', 'walk', 'run', 'attack', 'fallBack', 'fallForward'];
+export const CLIPS: ClipName[] = ['idle', 'walk', 'run', 'attack', 'fallBack', 'fallForward', 'sprint']; // add new ones at the end
 /** Numbers per zombie in a snapshot (see `snapshot`). */
 export const SNAPSHOT_STRIDE = 10;
 
@@ -197,6 +201,8 @@ export class ZombieManager {
     private spawnTurn = 0;
     /** How far ahead a zombie looks for trees (m). */
     private static readonly TREE_LOOKAHEAD = 9;
+    /** Closer than this (m), what's in a zombie's way is the other zombies. */
+    private static readonly CROWDING = 8;
 
     constructor(scene: THREE.Scene, assets: Partial<Record<ZombieType, ZombieAsset>>,
         terrain: { height: (x: number, z: number, y?: number) => number; tunnelAt?: (x: number, z: number) => TunnelHit | null; tunnelsNear?: (x: number, z: number, range: number) => TunnelSpot[]; slope: (x: number, z: number) => number; water?: (x: number, z: number) => boolean; nearestRoad?: (x: number, z: number, maxDistance?: number) => { x: number; z: number } | null }, seed: number) {
@@ -260,7 +266,7 @@ export class ZombieManager {
 
     /** Floating-origin shift. */
     shift(dx: number, dz: number): void {
-        for (const z of this.pool) { z.x -= dx; z.z -= dz; z.tx -= dx; z.tz -= dz; }
+        for (const z of this.pool) { z.x -= dx; z.z -= dz; z.px -= dx; z.pz -= dz; z.tx -= dx; z.tz -= dz; }
     }
 
     // --- multiplayer -----------------------------------------------------------------------
@@ -691,7 +697,7 @@ export class ZombieManager {
         const c = this.cfg;
         const [hpMin, hpMax] = type === 'crawler' ? [c.crawlerBullets, c.crawlerBullets] : [c.bulletsMin, c.bulletsMax];
         Object.assign(z, blank(), {
-            alive: true, type, state, x, y, z: zz, gen: z.gen + 1, yaw: this.rng() * Math.PI * 2,
+            alive: true, type, state, x, y, z: zz, px: x, pz: zz, gen: z.gen + 1, yaw: this.rng() * Math.PI * 2,
             speedMul: 0.7 + this.rng() * 0.55, scale: 0.95 + this.rng() * 0.13,
             wanderYaw: this.rng() * Math.PI * 2, thinkTimer: 1 + this.rng() * 4,
             voiceTimer: 2 + this.rng() * 10,
@@ -709,11 +715,23 @@ export class ZombieManager {
         const h = Math.imul(slot * 7919 + z.gen * 104729 + 1, 0x9e3779b1) >>> 0;
         z.gait = h >>> 20;
         z.tempo = 0.82 + ((h & 0xffff) / 0xffff) * 0.4;
+        z.reluctance = (Math.imul(h ^ (h >>> 15), 0x45d9f3b) >>> 16) / 0x10000;
     }
 
     /** Speeding up and slowing down as it goes (0.8…1.2), each in its own time: a lurch, not a march. */
     private lurch(z: Zombie): number {
         return 1 + 0.2 * Math.sin(this.clock * (0.7 + z.tempo) + z.gait);
+    }
+
+    /**
+     * Is it running at you? Only some ever do, more of them at night and the more nights you last,
+     * and only from fairly close; once it runs it takes a longer lead to make it give up.
+     */
+    private runs(z: Zombie, dist: number, night: number, pace: number): boolean {
+        const c = this.cfg.runners, t = this.types[z.type];
+        if (!t.runSpeed || (z.jam > 0 && dist < ZombieManager.CROWDING)) return false; // no running on the spot behind the others
+        const share = Math.min(c.max, c.day + (c.night - c.day) * night + (pace - 1) * c.perPace);
+        return z.reluctance < share && dist < c.distance * z.tempo * (z.clip === 'sprint' ? 1.5 : 1);
     }
 
     /** The tunnel a zombie is inside (not on the mountain above it), if any. */
@@ -780,9 +798,16 @@ export class ZombieManager {
             const lead = closing > 1 ? 0 : Math.min(1.2, dist / 12);
             const tx = car.x + car.vx * lead, tz = car.z + car.vz * lead;
             targetYaw = Math.atan2(tx - z.x, tz - z.z);
-            targetSpeed = (t.chaseSpeedDay + (t.chaseSpeedNight - t.chaseSpeedDay) * night) * z.speedMul * (ctx.pace ?? 1);
-            targetSpeed = Math.min(targetSpeed, (this.renderers.get(z.type)?.pace('run', z.gait) ?? Infinity) * MAX_PLAYBACK) * this.lurch(z);
-            this.setClip(z, 'run'); // the hunting shamble, arms out: nobody really runs
+            if (this.runs(z, dist, night, ctx.pace ?? 1)) {
+                // They differ less than the shamblers do, so the run always looks like one.
+                targetSpeed = t.runSpeed * (0.6 + 0.4 * z.speedMul) * (ctx.pace ?? 1) * (0.7 + 0.3 * this.lurch(z));
+                if (z.clip !== 'sprint') z.voiceTimer = 0; // you hear it coming
+                this.setClip(z, 'sprint');
+            } else {
+                targetSpeed = (t.chaseSpeedDay + (t.chaseSpeedNight - t.chaseSpeedDay) * night) * z.speedMul * (ctx.pace ?? 1);
+                targetSpeed = Math.min(targetSpeed, (this.renderers.get(z.type)?.pace('run', z.gait) ?? Infinity) * MAX_PLAYBACK) * this.lurch(z);
+                this.setClip(z, 'run'); // the hunting shamble, arms out
+            }
         } else if (z.state === 'attack') {
             targetYaw = Math.atan2(car.x - z.x, car.z - z.z);
             this.setClip(z, 'attack');
@@ -797,6 +822,12 @@ export class ZombieManager {
             this.setClip(z, z.state === 'wander' ? 'walk' : 'idle');
         }
 
+        // Hardly moved last time, so something is in the way. Far from you it's a wall: go along it for
+        // a while (each always tries the same side, so it gets round in the end).
+        z.jam = Math.max(0, z.jam - dt);
+        if (z.state === 'chase' && z.speed > 0.4 && Math.hypot(z.x - z.px, z.z - z.pz) < 0.35 * z.went) z.jam = z.clip === 'sprint' ? 1.5 : 4;
+        if (z.state === 'chase' && z.jam > 0 && dist > ZombieManager.CROWDING) targetYaw += z.gait & 1 ? 1.4 : -1.4;
+
         // Steer around tree trunks in the way, then turn at a limited rate and walk.
         const nearby = this.collectNearby(z);
         targetYaw = this.avoidTrees(z, targetYaw, nearby);
@@ -806,6 +837,7 @@ export class ZombieManager {
         const ox = z.x, oz = z.z;
         z.x += Math.sin(z.yaw) * z.speed * dt;
         z.z += Math.cos(z.yaw) * z.speed * dt;
+        z.px = ox; z.pz = oz; z.went = z.speed * dt;
         // Stop at the water's edge (they don't swim).
         if (this.water(ctx.toWorldX(z.x), ctx.toWorldZ(z.z))) { z.x = ox; z.z = oz; z.speed *= 0.5; }
         this.keepOut(z, this.obstacles);
@@ -1072,7 +1104,7 @@ export class ZombieManager {
 
     /** How fast to play the current clip: walks keep step with the ground, so feet don't slide. */
     private playback(z: Zombie): number {
-        if (z.clip !== 'walk' && z.clip !== 'run') return z.tempo;
+        if (z.clip !== 'walk' && z.clip !== 'run' && z.clip !== 'sprint') return z.tempo;
         const pace = this.renderers.get(z.type)?.pace(z.clip, z.gait) ?? this.types[z.type].walkSpeed;
         return Math.min(MAX_PLAYBACK * 1.2, Math.max(0.35, z.speed / pace));
     }
@@ -1106,7 +1138,7 @@ export function emptyReport(smears: ZombieReport['smears'] = []): ZombieReport {
 
 function blank(): Zombie {
     return {
-        alive: false, type: 'woman', state: 'wander', x: 0, y: 0, z: 0, yaw: 0, speed: 0, speedMul: 1, scale: 1, gait: 0, tempo: 1,
+        alive: false, type: 'woman', state: 'wander', x: 0, y: 0, z: 0, yaw: 0, speed: 0, speedMul: 1, scale: 1, gait: 0, tempo: 1, reluctance: 1, px: 0, pz: 0, went: 0, jam: 0,
         tint: new THREE.Color(1, 1, 1), clip: 'idle', time: 0, fromClip: 'idle', fromTime: 0, fade: 1,
         wanderYaw: 0, thinkTimer: 0, vx: 0, vy: 0, vz: 0, deadTime: 0, pending: 0,
         voiceTimer: 0, landed: false, justLanded: false, trail: 0, chaseTime: 0, calm: 0, fuse: 0, hp: 1, stagger: 0,
@@ -1117,7 +1149,7 @@ function blank(): Zombie {
 /** What a guest can tell from the clip the host plays. */
 function stateOfClip(clip: ClipName): ZState {
     if (clip === 'fallBack' || clip === 'fallForward') return 'dying';
-    if (clip === 'run') return 'chase';
+    if (clip === 'run' || clip === 'sprint') return 'chase';
     if (clip === 'attack') return 'attack';
     return clip === 'idle' ? 'idle' : 'wander';
 }
@@ -1161,7 +1193,7 @@ const BODY: Record<ZombieType, [number, number]> = { woman: [0.38, 1.85], man: [
 
 /** How fast it can turn (rad/s). */
 function turnRate(z: Zombie): number {
-    return z.type === 'crawler' ? 1.2 : 2;
+    return z.type === 'crawler' ? 1.2 : z.clip === 'sprint' ? 3.2 : 2;
 }
 
 function wrap(a: number): number {

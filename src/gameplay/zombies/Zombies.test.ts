@@ -118,9 +118,48 @@ describe('zombie kinds, guns and blasts', () => {
 });
 
 describe('pace', () => {
-    it('nobody runs: the fastest zombie on the worst night is slower than a person walking', () => {
+    it('a shambling zombie, even the fastest on the worst night, is slower than a person walking', () => {
         const worst = 1.25 * 1.2 * GameplayConfig.difficulty.maxPace; // the quickest of them (speedMul), mid-lurch, many nights in
         for (const t of Object.values(GameplayConfig.zombieTypes)) expect(t.chaseSpeedNight * worst).toBeLessThan(OnFootConfig.walkSpeed * 0.7);
+    });
+
+    /** Forty zombies `dist` away from someone standing still, after `seconds`; how fast each went and how. */
+    const hunt = (night: number, pace: number, dist: number, seconds = 2) => {
+        const { zm, pool, ctx } = setup();
+        const place = (zm as unknown as { place: (...a: unknown[]) => void }).place.bind(zm);
+        for (let i = 0; i < 40; i++) place(pool[i], i % 2 ? 'woman' : 'man', i * 100, 0, dist, 'chase');
+        const others = Array.from({ length: 40 }, (_, i) => ({ x: i * 100, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, foot: true }));
+        for (let i = 0; i < seconds * 60; i++) zm.update(1 / 60, { ...ctx(), night, pace, others });
+        return pool.slice(0, 40).map((z) => ({ runs: z.clip === 'sprint', speed: z.speed as number, state: z.state, z: z.z as number }));
+    };
+
+    it('some break into a run when close: faster than you walk, never faster than you run', () => {
+        const running = (night: number, pace = 1, dist = 30) => hunt(night, pace, dist).filter((z) => z.runs);
+        const day = running(0), night = running(1), later = running(1, GameplayConfig.difficulty.maxPace);
+        expect(day.length).toBeGreaterThan(0);
+        expect(night.length).toBeGreaterThan(day.length);
+        expect(later.length).toBeGreaterThan(night.length);
+        expect(later.length).toBeLessThan(35); // never all of them
+        for (const z of night) expect(z.speed).toBeGreaterThan(OnFootConfig.walkSpeed * 0.95);
+        for (const z of later) expect(z.speed).toBeLessThan(OnFootConfig.runSpeed);
+        expect(running(1, 1, 130)).toHaveLength(0); // too far off to bother
+    });
+
+    it('a house in the way does not stop them: they go round it', () => {
+        const { zm, pool, put, ctx } = setup();
+        zm.obstacles = [{ x: 0, z: 20, cos: 1, sin: 0, hx: 7, hz: 5 }];
+        for (let i = 0; i < 6; i++) Object.assign(pool[put(i % 2 ? 'man' : 'woman', i - 2.5, 35, 'chase')], { gait: i, reluctance: i < 4 ? 0 : 1 });
+        for (let i = 0; i < 60 * 25; i++) zm.update(1 / 60, { ...ctx(), night: 1 });
+        for (let i = 0; i < 4; i++) expect(Math.hypot(pool[i].x as number, pool[i].z as number)).toBeLessThan(6); // the runners are at the truck
+        for (let i = 0; i < 60 * 35; i++) zm.update(1 / 60, { ...ctx(), night: 1 });
+        for (let i = 4; i < 6; i++) expect(pool[i].z as number).toBeLessThan(14); // the slow ones are past it too
+    });
+
+    it('a runner reaches you and claws, instead of running circles round you', () => {
+        const crowd = hunt(1, 1, 25, 12), arrived = crowd.filter((z) => Math.abs(z.z) < 2);
+        expect(arrived.length).toBeGreaterThanOrEqual(GameplayConfig.zombies.maxGrabbers);
+        expect(arrived.filter((z) => z.state === 'attack')).toHaveLength(GameplayConfig.zombies.maxGrabbers); // only so many at once…
+        expect(crowd.filter((z) => z.runs)).toHaveLength(0); // …and the rest don't run on the spot
     });
 });
 

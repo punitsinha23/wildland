@@ -230,6 +230,31 @@ function upright(move, k) {
     }) };
 }
 
+/** Longer steps (`k` > 1): the thighs swing further from straight down, the knees bend as they did. */
+function striding(move, k) {
+    const down = frame(V(0, -1, 0), FRONT);
+    return { ...move, frames: move.frames.map((f) => {
+        const turn = { ...f.turn };
+        for (const s of ['L', 'R']) {
+            const from = f.turn['thigh' + s], rel = down.clone().invert().multiply(from);
+            if (rel.w < 0) rel.set(-rel.x, -rel.y, -rel.z, -rel.w);
+            const half = Math.acos(Math.min(1, rel.w)), grow = half > 1e-4 ? Math.sin(half * k) / Math.sin(half) : 1;
+            const to = down.clone().multiply(new THREE.Quaternion(rel.x * grow, rel.y * grow, rel.z * grow, Math.cos(half * k)));
+            const extra = to.clone().multiply(from.clone().invert());
+            for (const p of ['thigh', 'shin', 'foot', 'toe']) turn[p + s] = extra.clone().multiply(f.turn[p + s]);
+        }
+        return { ...f, turn };
+    }) };
+}
+/** Throw the upper body forward by `deg`, eyes still ahead. */
+function leaning(move, deg) {
+    const share = { pelvis: 0.25, spine: 0.5, spine1: 0.8, neck: 0.7, head: 0.25 };
+    return { ...move, frames: move.frames.map((f) => ({ ...f, turn: Object.fromEntries(PARTS.map((p) => {
+        const k = /^(thigh|shin|foot|toe)/.test(p) ? 0 : share[p] ?? 1;
+        return [p, new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), k * deg * Math.PI / 180).multiply(f.turn[p])];
+    })) })) };
+}
+
 // --- 3. The bodies ---------------------------------------------------------------------------------
 
 /** Where each material's texture sits in the packed one: x, y, width, height (0…1). Must match zombie-textures.py. */
@@ -433,7 +458,16 @@ function write(out, body, height, clips, pace = {}) {
         }
         if (pace[name]) entry.pace = pace[name];
         else if (move.travel) entry.pace = +(move.travel * legLength(body.J) * s / move.duration).toFixed(2);
-        else if (name === 'walk' || name === 'run') {
+        else if (name === 'sprint') {
+            // Both feet leave the ground in a run, so only count a foot while it's down.
+            const floor = Math.min(...track.flatMap((t) => t.map((foot) => foot.up)));
+            let back = 0, n = 0;
+            for (let f = 0; f < frames; f++) for (const k of [0, 1]) {
+                const a = track[f][k], b = track[(f + 1) % frames][k];
+                if (a.up < floor + 0.05 && b.up < floor + 0.05) { back += a.z - b.z; n++; }
+            }
+            entry.pace = +(back / n * FPS).toFixed(2);
+        } else if (name === 'walk' || name === 'run') {
             // How fast the foot on the ground goes back = how fast the zombie should go forward.
             let back = 0;
             for (let f = 0; f < frames; f++) { const a = track[f], b = track[(f + 1) % frames], foot = a[0].up + b[0].up < a[1].up + b[1].up ? 0 : 1; back += a[foot].z - b[foot].z; }
@@ -482,15 +516,18 @@ const woman = womanBody(womanRig, { Body: 4300, Hair: 1500, Bottom: 420, materia
 const man = manBody(manDir, { ZombieMan_Body_MAT: 3000, ZombieMale_Head_V2_MAT: 1900, Zombie_Eyes_MAT: 120, ZombieMan_LowerBody_MAT: 1300, ZombieMan_ShortClothes_MAT: 700, Hair_MAT: 1300 });
 
 // Several ways to do each move: the game gives every zombie its own, so a crowd doesn't march in step.
-// Wandering: arms hanging. Hunting: arms out (`run` is only its name in the game; nobody runs).
+// Wandering: arms hanging. Hunting: arms out (`run` is only its name in the game; it's a shamble).
 const lurch = upright(shamble, 0.45);
 const oneArm = withArms(lurch, walker.walk, { L: 0, R: 0.85 }); // one arm reaching, one dead
 const plod = withArms(walker.walk, lurch, 0.9);
 const drag = lasting(withArms(walker.run, lurch, { L: 0.95, R: 0.35 }), 1.9);
 const wander = [lasting(walker.walk, 1.75), lasting(mirrored(walker.run), 2.2), lasting(mirrored(walker.walk), 1.6)];
+// Really running (only some do, once they're close): both arms reaching, arms trailing, or one of each.
+const sprint = striding(runner.run, 1.2);
+const sprints = [leaning(sprint, 16), mirrored(leaning(withArms(sprint, lurch, 0.85), 24)), leaning(withArms(sprint, lurch, { L: 0.9, R: 0.15 }), 19)];
 const clips = (idle, hunt, falls) => [
     ['idle', idle, true], ['idle', mirrored(idle), true],
-    ...wander.map((m) => ['walk', m, true]), ...hunt.map((m) => ['run', m, true]),
+    ...wander.map((m) => ['walk', m, true]), ...hunt.map((m) => ['run', m, true]), ...sprints.map((m) => ['sprint', m, true]),
     ['attack', attack, true], ['attack', mirrored(attack), true],
     ['fallBack', falls.fallBack, false], ['fallBack', mirrored(falls.fallBack), false],
     ['fallForward', falls.fallForward, false], ['fallForward', mirrored(falls.fallForward), false],

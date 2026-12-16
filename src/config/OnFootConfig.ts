@@ -65,7 +65,7 @@ export const BareHands = { model: 'models/hands/arms.glb', scale: 0.42 };
 
 export const OnFootConfig = {
     walkSpeed: 3.6,
-    /** Zombies shamble (under 2.5 m/s): even walking you get away, unless they're all round you. */
+    /** Walking gets you away from a shambling zombie, but not from a running one (up to ~6 m/s, see zombieTypes.runSpeed): run. */
     runSpeed: 6.4,
     /** Guns away, running forward: you get faster and faster, up to this, over `sprintBuild` seconds. */
     sprintSpeed: 9.5,
@@ -105,9 +105,18 @@ export const OnFootConfig = {
     healDelay: 6,
     healSafeDistance: 30,
     healPerSecond: 0.05,
+    /**
+     * Hurt with less than `below` health left: time drops to `scale` for `seconds` (real ones), in
+     * which you keep more of your speed than the zombies (`quick` ×), take only `harm` of the
+     * damage and get a second wind (at least this much stamina). At most once every `every` seconds.
+     * Alone only: friends' worlds can't slow down with yours.
+     */
+    nearDeath: { below: 0.25, scale: 0.3, seconds: 4, easeIn: 0.15, easeOut: 1.4, quick: 1.5, harm: 0.5, wind: 0.6, every: 30 },
+    /** Below this much health you hear your heart. */
+    heartbeatBelow: 0.4,
     stamina: {
         /** Seconds of running a full bar lasts; a full empty-handed sprint burns it this much faster. */
-        runSeconds: 22,
+        runSeconds: 135,
         sprintCost: 1.5,
         /** After running, this long before it starts coming back (s); then empty → full, standing still and walking (s). */
         restDelay: 0.8,

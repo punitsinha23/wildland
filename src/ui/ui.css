@@ -171,7 +171,7 @@ kbd {
 .hud .prompt.health .icon { color: #8fd16a; }
 .hud .prompt kbd { margin: 0 6px; font-size: 14px; padding: 2px 7px; }
 @keyframes prompt-pulse { 50% { opacity: 0.6; } }
-.hud .hurt { position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 120px 30px rgba(200, 20, 10, 0.75); }
+.hud .hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at 50% 50%, transparent 45%, rgba(120, 4, 2, 0.45) 80%, rgba(80, 0, 0, 0.85) 108%); }
 /* Where a rival's bullet came from: an arc around the middle of the screen, turned to face it. */
 .hud .hit-arrow { position: absolute; left: 50%; top: 50%; width: 260px; height: 260px; margin: -130px 0 0 -130px; opacity: 0; pointer-events: none;
     border-radius: 50%; border: 10px solid transparent; border-top-color: rgba(230, 40, 25, 0.85); box-sizing: border-box;

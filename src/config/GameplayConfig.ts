@@ -77,11 +77,17 @@ export const GameplayConfig = {
         dayCalm: 10,
         /** At night, a zombie that starts chasing brings every zombie within this radius (m) with it: a herd. */
         herdRadius: 45,
-        /** Hitting one faster than this (m/s, ~16 km/h) kills it; slower just shoves it. */
-        killSpeed: 4.5,
-        /** A kill costs the truck a little health and speed. */
-        killDamage: 0.005,
-        killSlowdown: 0.04,
+        /**
+         * Most shamble after you, but some break into a run once they're close: this share of them by
+         * day and at night, plus `perPace` × what the nights survived add to their pace (5 nights: +25%).
+         * They start running within about `distance` (m).
+         */
+        runners: { day: 0.15, night: 0.35, perPace: 1, max: 0.6, distance: 90 },
+        /** Hitting one faster than this (m/s, ~19 km/h) kills it; slower just shoves it. */
+        killSpeed: 5.2,
+        /** A kill costs the truck a little health and speed: one is nothing, a whole pack stops you among the rest. */
+        killDamage: 0.008,
+        killSlowdown: 0.07,
         /**
          * A body the truck hits is thrown with this share of the truck's speed forward, and
          * `throwUp + closing · throwUpPerSpeed` m/s upward: a visible arc, not a long skim.
@@ -138,7 +144,8 @@ export const GameplayConfig = {
     },
 
     /**
-     * The kinds of zombie. Speeds in m/s, distances in m. They shamble, day and night: nobody runs.
+     * The kinds of zombie. Speeds in m/s, distances in m. They shamble, except the ones that run (`runSpeed`, 0 = never; see zombies.runners):
+     * faster than you walk, slower than you run.
      * Any of them can be run over; men and women grab and claw at a slow truck, a `crawler` blows up next to it.
      */
     zombieTypes: {
@@ -146,21 +153,21 @@ export const GameplayConfig = {
             model: 'models/zombie-woman', texture: 'textures/zombie-woman.webp',
             // By day: notices you within 25 m and comes after you, but gives up once you're ~45 m
             // away (1.8 × notice) — get away and they stop. At night: relentless herd.
-            walkSpeed: 0.6, chaseSpeedDay: 0.95, chaseSpeedNight: 1.3,
+            walkSpeed: 0.6, chaseSpeedDay: 0.95, chaseSpeedNight: 1.3, runSpeed: 4.3,
             noticeDay: 25, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
             radius: 0.35, clawMultiplier: 1,
         },
         man: {
             // Heavier and a little slower, but he hits as hard.
             model: 'models/zombie-man', texture: 'textures/zombie-man.webp',
-            walkSpeed: 0.5, chaseSpeedDay: 0.85, chaseSpeedNight: 1.15,
+            walkSpeed: 0.5, chaseSpeedDay: 0.85, chaseSpeedNight: 1.15, runSpeed: 4.1,
             noticeDay: 25, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
             radius: 0.35, clawMultiplier: 1,
         },
         crawler: {
             // Crawls at the truck and blows up next to it — taking any zombies nearby with it.
             model: 'models/zombie-crawler', texture: 'textures/zombie-man.webp',
-            walkSpeed: 0.4, chaseSpeedDay: 0.7, chaseSpeedNight: 0.95,
+            walkSpeed: 0.4, chaseSpeedDay: 0.7, chaseSpeedNight: 0.95, runSpeed: 0,
             noticeDay: 30, noticeNight: 70, dayPatience: 40, herds: false, grabs: false, explodes: true,
             radius: 0.5, clawMultiplier: 0,
         },

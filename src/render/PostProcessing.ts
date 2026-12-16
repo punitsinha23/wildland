@@ -69,6 +69,9 @@ export class PostProcessing {
         this.composer.addPass(this.grade);
     }
 
+    /** Close to death, 0…1: the colour drains away and the dark closes in. Set before setTimeOfDay. */
+    fading = 0;
+
     /**
      * The look of a dead world: drained colours with a faint sickly yellow-green by day, warm at
      * sunrise/sunset, cold and grey at night, and a heavier vignette. (On Low there is no grading
@@ -81,10 +84,10 @@ export class PostProcessing {
             .lerp(_c.setRGB(0.86, 0.93, 1.05), 1 - daylight)
             .lerp(_c.setRGB(0.9, 0.98, 0.88), gloom);
         // In a tunnel: sickly, drained colours, and the dark closing in from the edges.
-        this.grade.uniforms.uSaturation.value = (0.66 + 0.16 * daylight) * (1 - 0.3 * gloom);
+        this.grade.uniforms.uSaturation.value = (0.66 + 0.16 * daylight) * (1 - 0.3 * gloom) * (1 - 0.6 * this.fading);
         // Contrast darkens what's already dark until it's plain black: none of that at night.
         this.grade.uniforms.uContrast.value = 1 + 0.08 * daylight;
-        this.grade.uniforms.uVignette.value = 0.24 + 0.14 * daylight + 0.3 * gloom;
+        this.grade.uniforms.uVignette.value = 0.24 + 0.14 * daylight + 0.3 * gloom + 0.35 * this.fading;
         // The sky is very bright in HDR (≈ 2–8× white towards the sun; the disc is capped at 24),
         // the ground ≈ 0.25. By day only the sun and its tight halo bloom — a soft glare, not a
         // white-out; at night headlights, lamps and stars do.

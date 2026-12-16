@@ -151,7 +151,10 @@
 .hud .wound { position: absolute; inset: 0; opacity: 0; transition: opacity 0.6s;
     background: radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(110, 6, 4, 0.5) 88%, rgba(70, 2, 2, 0.85) 108%); }
 
-.hud.is-spectating .hud-left, .hud.is-spectating .corner, .hud.is-spectating .minimap, .hud.is-spectating .subtitle, .hud.is-spectating .wound { display: none; }
+/* The edges beating with your heart when you're badly hurt. */
+.hud .pulse { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 50%, transparent 40%, rgba(90, 0, 0, 0.55) 82%, rgba(40, 0, 0, 0.9) 110%); }
+
+.hud.is-spectating .hud-left, .hud.is-spectating .corner, .hud.is-spectating .minimap, .hud.is-spectating .subtitle, .hud.is-spectating .wound, .hud.is-spectating .pulse { display: none; }
 
 /* ---------- smaller windows ---------- */
 @media (max-width: 1180px) { body:not(.touch) .hud .nights, body:not(.touch) .hud .distance { display: none; } }

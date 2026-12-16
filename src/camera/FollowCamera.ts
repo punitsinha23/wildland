@@ -61,6 +61,14 @@ export class FollowCamera {
     enabled = true;
     private _mode: CameraMode = 'chase';
     private shakeAmount = 0;
+    /** How far the view is knocked off line (pitch, yaw, roll; radians) and how fast it's going: it springs back. */
+    private knock = new THREE.Vector3();
+    private knockSpeed = new THREE.Vector3();
+    /** Somebody has hold of you, 0…1: the view is dragged about. */
+    private held = 0;
+    private holding = 0;
+    private clock = 0;
+    private calm = matchMedia('(prefers-reduced-motion: reduce)');
     private camera: THREE.PerspectiveCamera;
     /** Ground under a point; `y` lets it see tunnel floors under the mountain. */
     private groundHeight: (x: number, y: number, z: number) => number;
@@ -185,8 +193,44 @@ export class FollowCamera {
         }
     }
 
-    /** Shake (explosions): a random jolt that dies away quickly. */
+    /** A blow (a bite, a claw): the head snaps away from `side` (−1 left … 1 right), `strength` 0…1. */
+    jolt(side: number, strength: number): void {
+        const s = strength * (this.calm.matches ? 0.25 : 1);
+        this.knockSpeed.x += (0.5 + Math.random() * 0.9) * (Math.random() < 0.7 ? -1 : 1) * s;
+        this.knockSpeed.y += (side || Math.random() - 0.5) * (0.8 + Math.random() * 0.5) * s;
+        this.knockSpeed.z += (side || Math.random() - 0.5) * (1.3 + Math.random() * 0.8) * s;
+    }
+
+    /** Every frame: how hard they're pulling at you (0…1). */
+    setHeld(amount: number): void { this.holding = Math.min(1, amount) * (this.calm.matches ? 0.25 : 1); }
+
+    /** Nothing wrong with the view any more (a new run). */
+    steady(): void {
+        this.knock.set(0, 0, 0);
+        this.knockSpeed.set(0, 0, 0);
+        this.shakeAmount = this.held = this.holding = 0;
+    }
+
+    /** Knocks and dragging: turns the view, after it has been set for this frame. */
+    private applyKnock(dt: number): void {
+        for (let left = Math.min(dt, 0.1); left > 0; left -= 1 / 120) {
+            const step = Math.min(left, 1 / 120);
+            this.knockSpeed.addScaledVector(this.knock, -210 * step).multiplyScalar(Math.exp(-11 * step));
+            this.knock.addScaledVector(this.knockSpeed, step);
+        }
+        this.held += (this.holding - this.held) * Math.min(1, 6 * dt);
+        this.clock += dt;
+        const t = this.clock, h = this.held * 0.02;
+        const x = this.knock.x + h * (Math.sin(t * 7.3) + 0.6 * Math.sin(t * 17.1 + 1)), y = this.knock.y + h * (Math.sin(t * 5.9 + 2) + 0.5 * Math.sin(t * 14.3));
+        const z = this.knock.z + h * 1.5 * (Math.sin(t * 6.4 + 4) + 0.5 * Math.sin(t * 15.7 + 3));
+        if (Math.abs(x) + Math.abs(y) + Math.abs(z) < 1e-4) return;
+        this.camera.quaternion.multiply(_knockQuat.setFromEuler(_knockEuler.set(x, y, z)));
+        this.camera.updateMatrixWorld();
+    }
+
+    /** Shake (explosions): a random jolt that dies away quickly. Blows turn the view as well. */
     applyShake(dt: number): void {
+        this.applyKnock(dt);
         if (this.shakeAmount <= 0.001) return;
         const a = this.shakeAmount;
         this.camera.position.x += (Math.random() - 0.5) * a;
@@ -353,3 +397,6 @@ const _q3 = new THREE.Quaternion();
 function wrapAngle(a: number): number {
     return Math.atan2(Math.sin(a), Math.cos(a));
 }
+
+const _knockEuler = new THREE.Euler();
+const _knockQuat = new THREE.Quaternion();

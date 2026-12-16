@@ -11,7 +11,8 @@ export interface ZombieClip {
     /** Walking clips: the speed (m/s) at which the feet don't slide. */
     pace?: number;
 }
-export type ClipName = 'idle' | 'walk' | 'run' | 'attack' | 'fallBack' | 'fallForward';
+/** `run` is the hunting shamble, arms out; `sprint` is a real run. */
+export type ClipName = 'idle' | 'walk' | 'run' | 'sprint' | 'attack' | 'fallBack' | 'fallForward';
 
 /** The zombie as built by scripts/build-people.mjs: one skinned geometry + baked animations. */
 export interface ZombieAsset {

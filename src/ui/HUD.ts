@@ -131,6 +131,8 @@ export class HUD {
     private rivalMarkers = new Map<number, { el: HTMLElement; label: HTMLElement }>();
     private markerLabel = h('div', { class: 'marker-label' });
     private hurt = h('div', { class: 'hurt' });
+    /** The edges of the screen beating with your heart. */
+    private pulse = h('div', { class: 'pulse' });
     private gun = h('div', { class: 'gun plate' });
     private medkitSlot = h('div', { class: 'slot plate medkit', title: 'First-aid kits' });
     private grenadeSlot = h('div', { class: 'slot plate grenade', title: 'Grenades' });
@@ -181,6 +183,7 @@ export class HUD {
 
         this.el = h('div', { class: 'hud' },
             this.wound,
+            this.pulse,
             this.hurt,
             this.hitArrow,
             this.compass,
@@ -397,7 +400,12 @@ export class HUD {
         this.subtitleTimer = seconds;
     }
 
-    /** Red flash at the screen edges; `amount` is the health lost (0..1). */
+    /** One heartbeat at the screen edges, `strength` 0…1. */
+    beat(strength: number): void {
+        this.pulse.animate([{ opacity: 0 }, { opacity: strength, offset: 0.18 }, { opacity: strength * 0.45, offset: 0.36 }, { opacity: strength * 0.75, offset: 0.48 }, { opacity: 0 }], { duration: 620, easing: 'ease-out' });
+    }
+
+    /** Dark red flash at the screen edges; `amount` is the health lost (0..1). */
     flashDamage(amount: number): void {
         this.hurtLevel = Math.min(1, this.hurtLevel + 0.35 + amount * 2);
     }

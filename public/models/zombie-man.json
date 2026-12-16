@@ -4,7 +4,7 @@
  "bones": 16,
  "animTexture": {
   "width": 48,
-  "height": 906,
+  "height": 1044,
   "format": "RGBA half float"
  },
  "height": 1.95,
@@ -90,8 +90,35 @@
    "pace": 0.7
   },
   {
-   "name": "attack",
+   "name": "sprint",
    "start": 486,
+   "frames": 46,
+   "fps": 30,
+   "duration": 1.5333333015441895,
+   "loop": true,
+   "pace": 4.61
+  },
+  {
+   "name": "sprint",
+   "start": 532,
+   "frames": 46,
+   "fps": 30,
+   "duration": 1.5333333015441895,
+   "loop": true,
+   "pace": 4.6
+  },
+  {
+   "name": "sprint",
+   "start": 578,
+   "frames": 46,
+   "fps": 30,
+   "duration": 1.5333333015441895,
+   "loop": true,
+   "pace": 4.61
+  },
+  {
+   "name": "attack",
+   "start": 624,
    "frames": 90,
    "fps": 30,
    "duration": 3,
@@ -100,7 +127,7 @@
   },
   {
    "name": "attack",
-   "start": 576,
+   "start": 714,
    "frames": 90,
    "fps": 30,
    "duration": 3,
@@ -109,7 +136,7 @@
   },
   {
    "name": "fallBack",
-   "start": 666,
+   "start": 804,
    "frames": 90,
    "fps": 30,
    "duration": 2.9583332538604736,
@@ -117,7 +144,7 @@
   },
   {
    "name": "fallBack",
-   "start": 756,
+   "start": 894,
    "frames": 90,
    "fps": 30,
    "duration": 2.9583332538604736,
@@ -125,7 +152,7 @@
   },
   {
    "name": "fallForward",
-   "start": 846,
+   "start": 984,
    "frames": 30,
    "fps": 30,
    "duration": 0.9583333134651184,
@@ -133,7 +160,7 @@
   },
   {
    "name": "fallForward",
-   "start": 876,
+   "start": 1014,
    "frames": 30,
    "fps": 30,
    "duration": 0.9583333134651184,
@@ -173,7 +200,7 @@
   },
   "anim": {
    "offset": 336096,
-   "length": 173952,
+   "length": 200448,
    "type": "Uint16Array"
   }
  }
