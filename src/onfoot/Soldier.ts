@@ -1,0 +1,525 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneRigged } from 'three/addons/utils/SkeletonUtils.js';
+import type { FootGunId } from '@/config/OnFootConfig';
+import { SoldierConfig as C } from '@/config/SoldierConfig';
+import { gait, footAt, type Foot } from '@/onfoot/Gait';
+import type { Grip, HeldGun } from '@/onfoot/Hands';
+import type { DriverSeat } from '@/config/Vehicles';
+
+type Side = 'L' | 'R';
+type Bone = 'hips' | 'spine' | 'chest' | 'neck' | 'head' | `${'clav' | 'arm' | 'fore' | 'hand' | 'fingers' | 'tips' | 'thumb' | 'thigh' | 'shin' | 'foot' | 'toe'}${Side}`;
+
+/** What the soldier should be doing this frame (RENDER space). */
+export interface SoldierState {
+    /** Feet. */
+    x: number; y: number; z: number;
+    /** Where the player looks (yaw 0 = +Z; positive pitch is up). */
+    yaw: number; pitch: number;
+    /** Velocity over the ground (m/s). */
+    vx: number; vz: number;
+    grounded: boolean;
+    /** Gun in the hands, or none. */
+    gun: FootGunId | null;
+    /** Looking down the gun, or just fired. */
+    aiming: boolean;
+    /** How far a reload has got (0…1); null when not reloading. */
+    reload: number | null;
+    dead: boolean;
+}
+
+/**
+ * The player as others would see them: the body in third person. There are no recorded moves: each
+ * frame the whole pose is worked out from what the player is doing. The feet step where the body is
+ * really going (so they don't slide) and stand on the ground as it is there; the hips turn into the
+ * run while the chest faces the aim; and the hands hold the gun by the grips its first-person hands use.
+ *
+ * All joints rest unturned (see scripts/build-soldier.py), so a joint's turn here is simply how far
+ * it is from that T-pose. The pose is in the soldier's own space: feet at 0, facing +Z, +X its left.
+ */
+export class Soldier {
+    /** The model, downloaded once; everybody on screen is a copy of it (they share its geometry and pictures). */
+    private static model: Promise<THREE.Group> | null = null;
+    readonly root = new THREE.Group();
+    /** Falls over as one piece. */
+    private body = new THREE.Group();
+    private bones = new Map<Bone, THREE.Bone>();
+    private rest = new Map<Bone, THREE.Vector3>();
+    private Q = new Map<Bone, THREE.Quaternion>();
+    private P = new Map<Bone, THREE.Vector3>();
+    private order: { name: Bone; parent: Bone | null }[] = [];
+    private guns = new Map<FootGunId, HeldGun>();
+    private flash: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    private flashTime = 0;
+    private cloth: THREE.MeshStandardMaterial | null = null;
+    private groundY: (x: number, y: number, z: number) => number;
+
+    private phase = 0;
+    private speed = 0;
+    private heading = 0;
+    private hipYaw = 0;
+    private lastYaw = 0;
+    /** Which way the body faces (world yaw): the way it's going, or the way you aim. */
+    private facing = 0;
+    private lookYaw = 0;
+    private turning = 0;
+    private air = 0;
+    private crouch = 0;
+    private crouchSpeed = 0;
+    private wasGrounded = true;
+    private aim = 0;
+    private run = 0;
+    private armed = 0;
+    private kick = 0;
+    private throwing = 0;
+    private flinch = 0;
+    private flinchSide = 0;
+    private deadFor = 0;
+    private lean = new THREE.Vector2();
+    private time = 0;
+    private wheelTurn = 0;
+    private lift = { L: 0, R: 0 };
+    private gunAt = new THREE.Vector3();
+    private gunTurn = new THREE.Quaternion();
+    private held: FootGunId | null = null;
+
+    /** `groundY`: the ground under a RENDER-space point, for someone at height y. */
+    constructor(scene: THREE.Scene, flash: THREE.Texture, groundY: (x: number, y: number, z: number) => number) {
+        this.groundY = groundY;
+        this.root.name = 'soldier';
+        this.root.visible = false;
+        this.root.add(this.body);
+        this.flash = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), new THREE.MeshBasicMaterial({
+            map: flash, color: new THREE.Color(2, 1.15, 0.45), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide,
+        }));
+        this.flash.visible = false;
+        this.body.add(this.flash);
+        scene.add(this.root);
+    }
+
+    get ready(): boolean { return this.bones.size > 0; }
+
+    async load(): Promise<void> {
+        Soldier.model ??= new GLTFLoader().loadAsync(import.meta.env.BASE_URL + C.model).then((g) => g.scene);
+        Soldier.model.catch(() => { Soldier.model = null; }); // try again next time
+        const scene = cloneRigged(await Soldier.model) as THREE.Group;
+        const mesh = scene.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh;
+        mesh.frustumCulled = false; // its box is that of the T-pose
+        mesh.castShadow = mesh.receiveShadow = true;
+        this.cloth = mesh.material = (mesh.material as THREE.MeshStandardMaterial).clone();
+        this.cloth.emissive.set(0xffffff);
+        this.cloth.emissiveMap = this.cloth.map;
+        this.cloth.emissiveIntensity = 0;
+        this.cloth.color.multiplyScalar(C.brightness); // the camouflage is dark, and you mostly see its shady side
+        for (const b of mesh.skeleton.bones) {
+            const name = b.name as Bone, parent = (b.parent as THREE.Bone).isBone ? b.parent!.name as Bone : null;
+            this.order.push({ name, parent });
+            this.rest.set(name, b.position.clone());
+            this.Q.set(name, new THREE.Quaternion());
+            this.P.set(name, new THREE.Vector3());
+        }
+        // Parents first.
+        const depth = (n: Bone | null): number => (n ? 1 + depth(this.order.find((o) => o.name === n)!.parent) : 0);
+        this.order.sort((a, b) => depth(a.name) - depth(b.name));
+        this.body.add(scene);
+        for (const b of mesh.skeleton.bones) this.bones.set(b.name as Bone, b);
+    }
+
+    /** The guns to carry: the first-person models, as they're held there. */
+    setGuns(guns: Iterable<[FootGunId, HeldGun]>): void {
+        for (const [id, held] of guns) {
+            const g = { ...held, object: held.object.clone(true) }; // everyone carries their own
+            this.guns.set(id, g);
+            g.object.visible = false;
+            this.body.add(g.object);
+        }
+    }
+
+    /** Gone for good (a friend left). */
+    remove(): void { this.root.removeFromParent(); }
+
+    /** A shot: the gun jumps, and there's a flash at its muzzle. */
+    fire(): void {
+        this.kick = Math.min(1.5, this.kick + 1);
+        this.flashTime = 0.045;
+        this.flash.rotation.z = Math.random() * Math.PI;
+        this.flash.scale.setScalar(0.8 + Math.random() * 0.5);
+    }
+
+    throw(): void { this.throwing = 1; }
+
+    /** Bitten: the body jerks away from `side` (−1 left … 1 right). */
+    hurt(side: number, strength: number): void {
+        this.flinch = Math.max(this.flinch, strength);
+        this.flinchSide = side;
+    }
+
+    /** On its feet again (a new run, or just out of the car). */
+    reset(yaw: number): void {
+        this.deadFor = this.flinch = this.kick = this.throwing = this.speed = this.crouch = this.crouchSpeed = this.air = 0;
+        this.hipYaw = this.turning = this.lookYaw = 0;
+        this.lastYaw = this.facing = yaw;
+        this.lift.L = this.lift.R = 0;
+        this.lean.set(0, 0);
+    }
+
+    /** Where the muzzle is (RENDER space) once the body has turned to face `yaw`. Null without a gun. */
+    muzzle(out: THREE.Vector3, yaw: number): THREE.Vector3 | null {
+        const g = this.held && this.guns.get(this.held);
+        return g ? out.copy(g.muzzle).applyQuaternion(this.gunTurn).add(this.gunAt).applyAxisAngle(UP, yaw).add(this.root.position) : null;
+    }
+
+    update(dt: number, s: SoldierState): void {
+        if (!this.ready || !this.root.visible) { this.lastYaw = this.facing = s.yaw; return; }
+        dt = Math.min(dt, 0.1);
+        this.time += dt;
+        this.cloth!.emissiveIntensity = 0;
+        const ease = (from: number, to: number, rate: number) => from + (to - from) * (1 - Math.exp(-rate * dt));
+
+        // --- Which way it faces ------------------------------------------------------
+        // Where you aim, with the gun up; otherwise the way it's going. Standing, it stays as it
+        // was, so you can look at it from any side.
+        const going = Math.hypot(s.vx, s.vz), facedAim = s.aiming || this.throwing > 0;
+        if (!s.dead) {
+            if (facedAim) this.facing = turnTo(this.facing, s.yaw, 1 - Math.exp(-C.turnToAim * dt));
+            else if (going > 0.5) this.facing = turnTo(this.facing, Math.atan2(s.vx, s.vz), 1 - Math.exp(-C.turnToGo * dt));
+        }
+        const yaw = this.facing, sin = Math.sin(yaw), cos = Math.cos(yaw);
+        // The head turns to what you're looking at, as far as a neck goes; not to a camera in front of it.
+        const off = wrap(s.yaw - yaw), front = s.dead ? 0 : THREE.MathUtils.smoothstep(Math.cos(off), -0.3, 0.5);
+        this.lookYaw = ease(this.lookYaw, THREE.MathUtils.clamp(off, -1.1, 1.1) * front, 9);
+
+        // --- What it's doing ---------------------------------------------------------
+        const ahead = s.vx * sin + s.vz * cos, left = s.vx * cos - s.vz * sin, fast = Math.hypot(ahead, left);
+        this.speed = ease(this.speed, s.dead ? 0 : fast, 14);
+        this.heading = wrap(this.heading - wrap(yaw - this.lastYaw)); // the same way over the ground, though the body turned
+        if (fast > 0.4) this.heading = fast > 0.4 && this.speed < 0.6 ? Math.atan2(left, ahead) : turnTo(this.heading, Math.atan2(left, ahead), 1 - Math.exp(-14 * dt));
+        // Walking backwards the hips stay facing ahead; sideways they turn into it, but not all the way.
+        const back = Math.abs(this.heading) > C.backwardsFrom, into = back ? wrap(this.heading - Math.PI) : this.heading;
+        const moving = THREE.MathUtils.smoothstep(this.speed, 0.15, 0.9);
+        // Standing, the feet stay put while the chest turns, then step round after it.
+        this.hipYaw = wrap(this.hipYaw - wrap(yaw - this.lastYaw) * (1 - moving));
+        this.lastYaw = yaw;
+        if (moving > 0.3) { this.hipYaw = turnTo(this.hipYaw, THREE.MathUtils.clamp(into, -C.hipTurn, C.hipTurn), 1 - Math.exp(-10 * dt)); this.turning = 0; }
+        else {
+            if (Math.abs(this.hipYaw) > 0.7) this.turning = 1;
+            else if (Math.abs(this.hipYaw) < 0.05) this.turning = 0;
+            if (this.turning) this.hipYaw = THREE.MathUtils.clamp(ease(this.hipYaw, 0, 7), -1.1, 1.1);
+        }
+        const armed = s.gun !== null && this.guns.has(s.gun) && !s.dead;
+        const running = THREE.MathUtils.smoothstep(this.speed, 4.4, 5.8);
+        this.aim = ease(this.aim, s.aiming || s.reload !== null ? 1 : 0, s.aiming ? 22 : 7);
+        this.run = ease(this.run, running * (1 - this.aim), 8);
+        this.armed = ease(this.armed, armed ? 1 : 0, 10);
+        this.air = ease(this.air, s.grounded || s.dead ? 0 : 1, s.grounded ? 16 : 9);
+        if (s.grounded && !this.wasGrounded && this.air > 0.5) this.crouchSpeed += 1.8; // landed (not just a bump in the path)
+        this.wasGrounded = s.grounded;
+        this.crouchSpeed += (-this.crouch * 130 - this.crouchSpeed * 17) * dt;
+        this.crouch = THREE.MathUtils.clamp(this.crouch + this.crouchSpeed * dt, -0.03, 0.22);
+        this.kick *= Math.exp(-15 * dt);
+        this.flinch *= Math.exp(-6 * dt);
+        this.throwing = Math.max(0, this.throwing - dt / C.throwSeconds);
+        this.lean.x = ease(this.lean.x, THREE.MathUtils.clamp(ahead * (ahead > 0 ? C.lean : C.lean * 0.5), -0.12, 0.36), 7);
+        this.lean.y = ease(this.lean.y, THREE.MathUtils.clamp(left * C.lean * 0.6, -0.12, 0.12), 7);
+
+        const g = gait(this.speed, back || Math.abs(this.heading) > 1 ? C.shortSteps : 1);
+        this.phase = (this.phase + (this.speed / g.cycle) * moving * dt + this.turning * (1 - moving) * 1.7 * dt) % 1;
+
+        // --- Hips and back -----------------------------------------------------------
+        const { P } = this, tau = Math.PI * 2, swing = Math.cos(this.phase * tau); // 1: left foot out in front
+        const breath = Math.sin(this.time * 1.7) * 0.012 * (1 - moving);
+        const rifle = s.gun === 'm4' ? this.armed : 0;
+        const chestYaw = -C.rifleStance * rifle * (1 - this.run) + this.hipYaw * 0.12 + swing * moving * (0.05 + 0.15 * running) * (1 - 0.6 * this.aim);
+        const hips = P.get('hips')!.copy(this.rest.get('hips')!);
+        hips.y += -0.022 - g.drop * moving - this.crouch + g.bob * moving * Math.cos(2 * tau * (this.phase - g.stance / 2)) + breath * 0.2;
+        hips.x += 0.012 * moving * (1 - running) * Math.sin(this.phase * tau);
+        hips.z -= 0.25 * this.lean.x * 0.3;
+        const lean = this.lean.x + this.crouch * 1.4 + 0.1 * this.air - this.flinch * 0.1, side = -this.lean.y + this.flinch * this.flinchSide * 0.22;
+        const look = -s.pitch * front, bow = look * (0.3 + 0.7 * this.aim), see = this.lookYaw;
+        this.turn('hips', lean * 0.35 + 0.02 * moving, this.hipYaw - swing * moving * 0.09, side * 0.4 + 0.03 * moving * (1 - running) * Math.sin(this.phase * tau));
+        this.turn('spine', lean * 0.7 + bow * 0.16 + breath, THREE.MathUtils.lerp(this.hipYaw, chestYaw, 0.45) + see * 0.06, side * 0.8);
+        this.turn('chest', lean + bow * 0.34 + breath + 0.05 * rifle * this.aim, chestYaw + see * 0.15, side);
+        this.turn('neck', lean * 0.6 + look * 0.5, chestYaw * 0.5 + see * 0.55, side * 0.6);
+        // Cheek to the stock while aiming.
+        this.turn('head', lean * 0.2 + look * 0.8 + this.flinch * 0.15, chestYaw * 0.12 + see, side * 0.3 - 0.1 * rifle * this.aim);
+        this.place(['spine', 'chest', 'neck', 'head', 'clavL', 'clavR', 'armL', 'armR', 'thighL', 'thighR']);
+
+        // --- Legs ----------------------------------------------------------------------
+        const stand = 1 - moving;
+        let sink = 0;
+        const feet = {} as Record<Side, Foot & { at: THREE.Vector3; face: number }>;
+        for (const k of ['L', 'R'] as const) {
+            const sign = k === 'L' ? 1 : -1, f = footAt(g, (this.phase + (k === 'L' ? 0 : 0.5)) % 1);
+            const wide = THREE.MathUtils.lerp(0.125, g.width, moving), hx = Math.cos(this.hipYaw), hz = -Math.sin(this.hipYaw);
+            const at = new THREE.Vector3(sign * wide * hx, 0, sign * wide * hz);
+            at.x += Math.sin(this.heading) * f.along * moving;
+            at.z += Math.cos(this.heading) * f.along * moving - 0.03;
+            // Standing with a rifle: one foot a little ahead. Shuffling round: small lifts.
+            at.z += sign * 0.09 * stand * (0.4 + 0.6 * rifle);
+            const shuffle = this.turning * stand * Math.max(0, Math.sin((this.phase + (k === 'L' ? 0 : 0.5)) * tau)) * 0.07;
+            at.y = f.up * moving + shuffle;
+            f.pitch *= moving;
+            if (back) f.pitch *= -0.5;
+            // In the air: one knee up, the other leg trailing.
+            at.lerp(_v.set(sign * 0.1, k === 'L' ? 0.3 : 0.12, k === 'L' ? 0.16 : -0.22), this.air);
+            f.pitch = THREE.MathUtils.lerp(f.pitch, k === 'L' ? 0.35 : 0.8, this.air);
+            // The ground under this foot: up a step or down a slope (nothing sensible there: level).
+            const wx = s.x + at.x * cos + at.z * sin, wz = s.z - at.x * sin + at.z * cos;
+            const step = s.grounded ? this.groundY(wx, s.y + 0.5, wz) - s.y : 0;
+            this.lift[k] = ease(this.lift[k], Math.abs(step) < C.maxStep ? step : 0, 18);
+            sink = Math.min(sink, this.lift[k]);
+            at.y += this.lift[k];
+            feet[k] = { ...f, at, face: this.hipYaw * 0.9 + sign * 0.12 * stand };
+        }
+        hips.y += sink;
+        for (const b of ['spine', 'chest', 'neck', 'head', 'clavL', 'clavR', 'armL', 'armR', 'thighL', 'thighR'] as Bone[]) P.get(b)!.y += sink;
+        for (const k of ['L', 'R'] as const) {
+            const f = feet[k], face = _v.set(Math.sin(f.face), 0, Math.cos(f.face));
+            // The foot rolls over its ball (heel up) or its heel (toes up).
+            const pivot = f.pitch > 0 ? 0.14 : -0.05, up = C.ankle;
+            const c = Math.cos(f.pitch), sn = Math.sin(f.pitch);
+            const ankle = f.at.clone().addScaledVector(face, pivot - pivot * c + up * sn).add(_w.set(0, pivot * sn + up * c, 0));
+            this.turn(`foot${k}`, f.pitch, f.face, 0);
+            this.turn(`toe${k}`, f.pitch > 0 ? f.pitch * 0.35 * (f.down ? 0 : 1) : f.pitch, f.face, 0);
+            const knee = _pole.set(Math.sin(f.face) + (k === 'L' ? 0.08 : -0.08), 0, Math.cos(f.face));
+            this.limb(`thigh${k}`, `shin${k}`, `foot${k}`, ankle, knee, FRONT);
+            this.place([`toe${k}`]);
+        }
+
+        // --- Arms ----------------------------------------------------------------------
+        const gun = s.gun && !s.dead ? this.guns.get(s.gun) ?? null : null;
+        this.held = gun ? s.gun : null;
+        for (const [id, o] of this.guns) o.object.visible = id === this.held;
+        if (gun) this.holdGun(gun, s, swing, moving, look);
+        for (const k of ['L', 'R'] as const) {
+            const free = this.freeHand(k, moving, running, swing, s.dead);
+            let hand = free;
+            if (gun) {
+                hand = this.gripped(gun, k);
+                if (this.armed < 0.98) hand = blend(free, hand, this.armed);
+                if (k === 'L' && s.reload !== null) hand = this.reloading(hand, s.reload);
+            }
+            if (k === 'L' && this.throwing > 0) hand = this.throwingHand(hand);
+            this.arm(k, hand);
+        }
+
+        // --- Down ------------------------------------------------------------------------
+        this.deadFor = s.dead ? this.deadFor + dt : 0;
+        const fall = Math.min(1, this.deadFor / C.fallSeconds), over = fall * fall * (3 - 2 * fall);
+        this.body.rotation.x = over * 1.5; // forwards: away from the camera, where you can see it
+        this.body.position.set(0, over * 0.16, -over * 0.4);
+
+        this.root.position.set(s.x, s.y, s.z);
+        this.root.rotation.set(0, yaw, 0);
+        this.apply();
+        this.flash.visible = this.flashTime > 0 && gun !== null;
+        this.flashTime -= dt;
+        if (gun) {
+            this.flash.position.copy(gun.muzzle).applyQuaternion(this.gunTurn).add(this.gunAt);
+            this.flash.quaternion.copy(this.gunTurn).multiply(_q.setFromAxisAngle(FRONT, this.time * 40));
+        }
+    }
+
+    // --- At the wheel ------------------------------------------------------------------------
+
+    /**
+     * Sitting in `car` (its root) with both hands on the wheel. `steer`: 1 is full left; `speed` in m/s;
+     * `light`: 1 by day … 0 in the dark.
+     * The pose is in the car's own space.
+     */
+    drive(dt: number, car: THREE.Object3D, seat: DriverSeat, steer: number, speed: number, light = 1): void {
+        if (!this.ready || !this.root.visible) return;
+        this.cloth!.emissiveIntensity = C.cabLight * light; // a cab is so dark you'd never see him
+        dt = Math.min(dt, 0.1);
+        this.time += dt;
+        const ease = (from: number, to: number, rate: number) => from + (to - from) * (1 - Math.exp(-rate * dt));
+        this.wheelTurn = ease(this.wheelTurn, steer, 9);
+        const turn = this.wheelTurn, { P } = this, breath = Math.sin(this.time * 1.7) * 0.01;
+        const side = 0.1 * turn * Math.min(1, Math.abs(speed) / 12), recline = seat.recline ?? 0.16;
+        P.get('hips')!.set(seat.x, seat.y, seat.z);
+        this.turn('hips', -recline, 0, side * 0.3);
+        this.turn('spine', -recline * 0.9 + breath, 0, side * 0.7);
+        this.turn('chest', -recline * 0.5 + breath, turn * 0.06, side);
+        this.turn('neck', 0.05, turn * 0.15, side * 0.5);
+        this.turn('head', 0.06, turn * 0.35, side * 0.2);
+        this.place(['spine', 'chest', 'neck', 'head', 'clavL', 'clavR', 'armL', 'armR', 'thighL', 'thighR']);
+        for (const k of ['L', 'R'] as const) {
+            const sign = k === 'L' ? 1 : -1;
+            this.turn(`foot${k}`, -0.55, sign * 0.12, 0);
+            this.turn(`toe${k}`, -0.55, sign * 0.12, 0);
+            this.limb(`thigh${k}`, `shin${k}`, `foot${k}`, P.get('hips')!.clone().add(_v.set(sign * 0.12, seat.feet ?? -0.24, 0.66)), _pole.set(sign * 0.25, 1, 0.2), FRONT);
+            this.place([`toe${k}`]);
+            // Hands at ten to two, going round with the wheel (its top leans away from you).
+            const a = (k === 'L' ? 0.3 : Math.PI - 0.3) - turn * 0.9, c = Math.cos(a), s = Math.sin(a), r = C.wheelRadius;
+            const rim = new THREE.Vector3(seat.x + c * r, seat.wheel.y + s * r * 0.9, seat.wheel.z + s * r * 0.43);
+            const along = new THREE.Vector3(-sign * 0.3, 0.3, 0.9).normalize();
+            const thumb = new THREE.Vector3(-s * sign, c * 0.9 * sign, c * 0.43 * sign);
+            this.arm(k, {
+                at: rim.addScaledVector(along, -0.09), curl: 1.25, pole: new THREE.Vector3(sign * 0.55, -1, -0.2),
+                turn: basis(along, thumb, new THREE.Quaternion()).multiply(basis(_v.set(sign, 0, 0), FRONT, _q).invert()),
+            });
+        }
+        this.held = null;
+        for (const o of this.guns.values()) o.object.visible = false;
+        this.flash.visible = false;
+        this.body.position.set(0, 0, 0);
+        this.body.rotation.set(0, 0, 0);
+        this.root.position.copy(car.position);
+        this.root.quaternion.copy(car.quaternion);
+        this.apply();
+    }
+
+    // --- The gun ---------------------------------------------------------------------------
+
+    /** Where the gun is: at the shoulder when aiming, low across the body otherwise, up across the chest on the run. */
+    private holdGun(gun: HeldGun, s: SoldierState, swing: number, moving: number, look: number): void {
+        const pose = C.hold[s.gun!], shoulder = this.P.get('armR')!, steady = 1 - 0.75 * this.aim;
+        const sway = swing * moving * steady;
+        const at = (p: { turn: readonly number[]; at: readonly number[] }, pitch: number) => {
+            const turn = new THREE.Quaternion().setFromEuler(_e.set(p.turn[0] + pitch, p.turn[1], p.turn[2], 'YXZ'));
+            // `at`: where the back of the gun goes, from the right shoulder.
+            return { turn, at: new THREE.Vector3(p.at[0], p.at[1], p.at[2]).applyEuler(_e.set(pitch, 0, 0)).add(shoulder) };
+        };
+        const aim = at(pose.aim, look), low = at(pose.low, look * 0.35), run = at(pose.run, this.lean.x * 0.6);
+        low.turn.slerp(run.turn, this.run); low.at.lerp(run.at, this.run);
+        low.turn.slerp(aim.turn, this.aim); low.at.lerp(aim.at, this.aim);
+        low.at.x += sway * 0.02; low.at.y += Math.abs(sway) * 0.018 - 0.009 * moving;
+        this.gunTurn.copy(low.turn).multiply(_q.setFromEuler(_e.set(-gun.tilt * this.kick, sway * 0.07, sway * 0.04 + (s.reload !== null ? Math.sin(Math.min(1, s.reload * 1.15) * Math.PI) * 0.35 : 0), 'YXZ')));
+        this.gunAt.copy(low.at).addScaledVector(_v.copy(FRONT).applyQuaternion(this.gunTurn), -gun.back * this.kick).sub(_w.copy(gun.butt).applyQuaternion(this.gunTurn));
+        gun.object.position.copy(this.gunAt);
+        gun.object.quaternion.copy(this.gunTurn);
+    }
+
+    private gripped(gun: HeldGun, k: Side): Hand {
+        const grip: Grip = k === 'L' ? gun.left : gun.right, sign = k === 'L' ? 1 : -1;
+        const turn = basis(_v.copy(grip.along).applyQuaternion(this.gunTurn), _w.copy(grip.thumb).applyQuaternion(this.gunTurn), new THREE.Quaternion())
+            .multiply(basis(_v.set(sign, 0, 0), FRONT, _q).invert());
+        return { at: grip.at.clone().applyQuaternion(this.gunTurn).add(this.gunAt), turn, curl: grip.curl, pole: new THREE.Vector3(sign * (k === 'R' ? 0.75 : 0.35), -1, -0.15) };
+    }
+
+    /** Reloading: the left hand goes down to the belt for a magazine, up to the gun with it, and back to where it was. */
+    private reloading(hand: Hand, t: number): Hand {
+        const belt = this.P.get('hips')!.clone().add(_v.set(0.17, 0.03, 0.14)), gun = this.held && this.guns.get(this.held);
+        if (!gun) return hand;
+        const well = gun.magazine.clone().applyQuaternion(this.gunTurn).add(this.gunAt);
+        const S = THREE.MathUtils.smoothstep, at = hand.at.clone();
+        at.lerp(well, S(t, 0.05, 0.18)).lerp(belt, S(t, 0.25, 0.42)).lerp(well, S(t, 0.5, 0.68)).lerp(hand.at, S(t, 0.82, 0.96));
+        return { ...hand, at, curl: 0.8 };
+    }
+
+    // --- Empty hands -------------------------------------------------------------------------
+
+    /** An arm swinging at the side, the other way from the leg; elbows bent and fists closed on the run. */
+    private freeHand(k: Side, moving: number, running: number, swing: number, dead: boolean): Hand {
+        const sign = k === 'L' ? 1 : -1, hard = THREE.MathUtils.clamp((this.speed - 3) / 6, 0, 1);
+        const s = -swing * sign * moving, reach = 0.1 + 0.14 * moving + 0.5 * hard;
+        const fwd = s * reach + 0.04 - 0.12 * hard, bend = 0.22 + 0.3 * moving + 1.15 * hard + s * 0.25 * hard + 0.4 * this.air;
+        const out = 0.15 + 0.06 * hard + 0.35 * this.air + (dead ? 0.8 : 0), arm = this.P.get(`arm${k}`)!, chest = this.Q.get('chest')!;
+        const upper = new THREE.Vector3(sign * Math.sin(out), -Math.cos(out) * Math.cos(fwd), Math.sin(fwd));
+        const lower = new THREE.Vector3(sign * Math.sin(out) * (0.5 - 1.3 * hard * Math.max(0, 0.4 + s)), -Math.cos(fwd + bend), Math.sin(fwd + bend)).normalize();
+        const twist = _q.copy(chest).slerp(IDENTITY, 0.35);
+        upper.applyQuaternion(twist); lower.applyQuaternion(twist);
+        const at = arm.clone().addScaledVector(upper, C.upperArm).addScaledVector(lower, C.foreArm);
+        // Thumbs ahead, palms in.
+        const thumb = new THREE.Vector3(-sign * 0.25, 0.9 * Math.sin(fwd + bend), Math.cos(fwd + bend) + 0.2).applyQuaternion(twist);
+        const turn = basis(lower, thumb, new THREE.Quaternion()).multiply(basis(_v.set(sign, 0, 0), FRONT, new THREE.Quaternion()).invert());
+        return { at, turn, curl: 0.35 + 0.75 * running, pole: new THREE.Vector3(sign * 0.25, -0.1, -1).applyQuaternion(twist) };
+    }
+
+    /** The left arm draws back over the shoulder and throws. */
+    private throwingHand(hand: Hand): Hand {
+        const t = 1 - this.throwing, arm = this.P.get('armL')!, S = THREE.MathUtils.smoothstep;
+        const back = arm.clone().add(_v.set(0.16, 0.3, -0.2)), out = arm.clone().add(_v.set(-0.02, 0.18, 0.5));
+        const at = hand.at.clone().lerp(back, S(t, 0, 0.3)).lerp(out, S(t, 0.35, 0.55)).lerp(hand.at, S(t, 0.65, 1));
+        return { ...hand, at, curl: t < 0.5 ? 0.8 : 0.2 };
+    }
+
+    // --- Joints ----------------------------------------------------------------------------------
+
+    private turn(b: Bone, x: number, y: number, z: number): void { this.Q.get(b)!.setFromEuler(_e.set(x, y, z, 'YXZ')); }
+
+    /** Arm, hand and fingers into place. */
+    private arm(k: Side, hand: Hand): void {
+        this.limb(`arm${k}`, `fore${k}`, `hand${k}`, hand.at, hand.pole, BACK);
+        this.twist(k, hand.turn);
+        const sgn = k === 'L' ? -1 : 1;
+        for (const [b, bend] of [['fingers', hand.curl], ['tips', hand.curl * 1.9], ['thumb', hand.curl * 0.5]] as const) this.Q.get(`${b}${k}`)!.copy(hand.turn).multiply(_q.setFromAxisAngle(SIDE, sgn * bend));
+    }
+
+    /** The pose, onto the model's bones. */
+    private apply(): void {
+        for (const { name, parent } of this.order) {
+            const b = this.bones.get(name)!;
+            b.quaternion.copy(this.Q.get(name)!);
+            if (parent) b.quaternion.premultiply(_q.copy(this.Q.get(parent)!).invert());
+            else b.position.copy(this.P.get(name)!);
+        }
+    }
+
+    /** Put joints where their parents (already turned and placed) leave them. */
+    private place(names: Bone[]): void {
+        for (const n of names) {
+            const parent = this.order.find((o) => o.name === n)!.parent!;
+            if (n.startsWith('clav')) this.Q.get(n)!.copy(this.Q.get('chest')!);
+            this.P.get(n)!.copy(this.rest.get(n)!).applyQuaternion(this.Q.get(parent)!).add(this.P.get(parent)!);
+        }
+    }
+
+    /** Two bones reaching for `target`, the middle joint towards `pole`. `bends`: the way that joint points at rest. */
+    private limb(upper: Bone, lower: Bone, end: Bone, target: THREE.Vector3, pole: THREE.Vector3, bends: THREE.Vector3): void {
+        const from = this.P.get(upper)!, r1 = this.rest.get(lower)!, r2 = this.rest.get(end)!, a = r1.length(), b = r2.length();
+        const to = target.clone().sub(from), d = THREE.MathUtils.clamp(to.length(), Math.abs(a - b) + 0.02, (a + b) * 0.998);
+        to.normalize();
+        const out = pole.clone().addScaledVector(to, -pole.dot(to)).normalize();
+        const k = (a * a + d * d - b * b) / (2 * a * d), bend = Math.sqrt(Math.max(0, 1 - k * k));
+        const middle = from.clone().addScaledVector(to, a * k).addScaledVector(out, a * bend), tip = from.clone().addScaledVector(to, d);
+        const set = (bone: Bone, rest: THREE.Vector3, dir: THREE.Vector3) => this.Q.get(bone)!.copy(basis(dir, out, _q).multiply(basis(rest, bends, _q2).invert()));
+        set(upper, r1, middle.clone().sub(from));
+        set(lower, r2, tip.clone().sub(middle));
+        this.P.get(lower)!.copy(middle);
+        this.P.get(end)!.copy(tip);
+    }
+
+    /** The hand's turn; the forearm goes half way round with it, as real ones do. */
+    private twist(k: Side, turn: THREE.Quaternion): void {
+        const fore = this.Q.get(`fore${k}`)!, rest = _v.copy(this.rest.get(`hand${k}`)!).normalize(), along = rest.clone().applyQuaternion(fore);
+        const a = FRONT.clone().applyQuaternion(fore), b = FRONT.clone().applyQuaternion(turn);
+        for (const v of [a, b]) v.addScaledVector(along, -v.dot(along)).normalize();
+        const angle = Math.atan2(along.dot(_w.crossVectors(a, b)), a.dot(b));
+        if (Number.isFinite(angle)) fore.premultiply(_q.setFromAxisAngle(along, THREE.MathUtils.clamp(angle, -2.2, 2.2) * 0.55));
+        this.Q.get(`hand${k}`)!.copy(turn);
+    }
+}
+
+/** Where a hand goes, how it's turned, how closed it is, and which way its elbow points. */
+interface Hand { at: THREE.Vector3; turn: THREE.Quaternion; curl: number; pole: THREE.Vector3 }
+
+function blend(a: Hand, b: Hand, t: number): Hand {
+    return { at: a.at.clone().lerp(b.at, t), turn: a.turn.clone().slerp(b.turn, t), curl: a.curl + (b.curl - a.curl) * t, pole: a.pole.clone().lerp(b.pole, t) };
+}
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const turnTo = (from: number, to: number, k: number) => wrap(from + wrap(to - from) * k);
+
+/** The turn that takes +X to `along` and +Y as near to `side` as it can be. */
+function basis(along: THREE.Vector3, side: THREE.Vector3, out: THREE.Quaternion): THREE.Quaternion {
+    _x.copy(along).normalize();
+    _y.copy(side).addScaledVector(_x, -side.dot(_x)).normalize();
+    return out.setFromRotationMatrix(_m.makeBasis(_x, _y, _z.crossVectors(_x, _y)));
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+const FRONT = new THREE.Vector3(0, 0, 1);
+const BACK = new THREE.Vector3(0, 0, -1);
+const SIDE = new THREE.Vector3(0, 0, 1); // fingers bend about this
+const IDENTITY = new THREE.Quaternion();
+const _v = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _pole = new THREE.Vector3();
+const _x = new THREE.Vector3();
+const _y = new THREE.Vector3();
+const _z = new THREE.Vector3();
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _e = new THREE.Euler();

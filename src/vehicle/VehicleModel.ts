@@ -78,7 +78,27 @@ export async function loadVehicleModel(def: VehicleDef): Promise<LoadedVehicleMo
         }
         holder.updateMatrixWorld(true);
     }
+    if (def.model.cut) cutOut(holder, new THREE.Box3(new THREE.Vector3(...def.model.cut.min), new THREE.Vector3(...def.model.cut.max)));
     return { model: holder, measured };
+}
+
+/** Remove every triangle that lies wholly inside `box` (the space the model sits in). */
+function cutOut(root: THREE.Object3D, box: THREE.Box3): void {
+    const v = new THREE.Vector3();
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || mesh.geometry.groups.length > 1) return;
+        const g = mesh.geometry, at = g.attributes.position, n = g.index ? g.index.count : at.count, keep: number[] = [];
+        const inside = (i: number) => box.containsPoint(v.fromBufferAttribute(at, i).applyMatrix4(mesh.matrixWorld));
+        for (let i = 0; i < n; i += 3) {
+            const t = [0, 1, 2].map((k) => (g.index ? g.index.getX(i + k) : i + k));
+            if (!t.every(inside)) keep.push(...t);
+        }
+        if (keep.length === n) return;
+        mesh.geometry = g.clone();
+        mesh.geometry.setIndex(keep);
+    });
 }
 
 /** Load an FBX and make it look like the rest of the game (PBR, shadows, compact groups). */
@@ -103,6 +123,8 @@ async function loadGltf(url: string): Promise<THREE.Group> {
         if (!(o instanceof THREE.Mesh)) return;
         o.castShadow = true;
         o.receiveShadow = true;
+        // Clear enough to see who's driving.
+        for (const m of [o.material].flat() as THREE.Material[]) if (/glass/i.test(m.name) && m.transparent) m.opacity = Math.min(m.opacity, 0.25);
     });
     return gltf.scene;
 }
@@ -138,7 +160,7 @@ function namedBy(o: THREE.Object3D, pattern: RegExp): boolean {
 function toStandard(m: THREE.Material): THREE.Material {
     const src = m as THREE.MeshPhongMaterial;
     const name = src.name.toLowerCase();
-    const isGlass = name.includes('glass');
+    const isWindow = name === 'window', isGlass = isWindow || name.includes('glass');
     const isLight = name === 'light';
     return new THREE.MeshStandardMaterial({
         name: src.name,
@@ -149,6 +171,9 @@ function toStandard(m: THREE.Material): THREE.Material {
         emissive: isLight ? new THREE.Color(0xfff2cc) : new THREE.Color(0x000000),
         emissiveIntensity: isLight ? 0.8 : 0,
         flatShading: false,
+        // Windows you can see the driver through, and the bodywork's inside behind them.
+        transparent: isWindow, opacity: isWindow ? 0.5 : 1,
+        side: name === 'carpaint' ? THREE.DoubleSide : THREE.FrontSide,
     });
 }
 

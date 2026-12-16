@@ -66,15 +66,18 @@ import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { NetPlay } from '@/net/NetPlay';
-import type { GameMode, GameMsg } from '@/net/Protocol';
+import { FOOT_COUNT, type FootState, type GameMode, type GameMsg } from '@/net/Protocol';
 import type { NetSession } from '@/net/NetSession';
-import { OnFootConfig } from '@/config/OnFootConfig';
+import { FootGuns, OnFootConfig, type FootGunId } from '@/config/OnFootConfig';
 import { Firearms } from '@/onfoot/Firearms';
-import { Hands } from '@/onfoot/Hands';
+import { Hands, flashTexture } from '@/onfoot/Hands';
 import { LookControls } from '@/onfoot/LookControls';
 import { Stamina } from '@/onfoot/Stamina';
 import { NearDeath } from '@/onfoot/NearDeath';
 import { Walker } from '@/onfoot/Walker';
+import { ShoulderCam } from '@/onfoot/ShoulderCam';
+import { Soldier } from '@/onfoot/Soldier';
+import { SoldierConfig } from '@/config/SoldierConfig';
 import type { MatchInfo } from '@/net/Protocol';
 
 /**
@@ -99,6 +102,7 @@ const BLOODY_TIRE_METRES = 30;
 const _screen = new THREE.Vector3();
 const _from = new THREE.Vector3();
 const _to = new THREE.Vector3();
+const DOWN = { x: 0, y: -1, z: 0 };
 /** Multiplayer: start spots by seat, metres to the side of the spawn point (cars side by side). */
 const SEAT_OFFSETS = [0, 6, -6, 12];
 
@@ -301,7 +305,7 @@ export class Game {
     /** Where this match starts (WORLD), when not the world's own spawn: a saved co-op world carried on. */
     private matchSpawn: { x: number; z: number } | null = null;
     private ramCooldown = new Map<number, number>();
-    /** Out of the car (null = driving). The car stays parked where it was left. Single-player only for now. */
+    /** Out of the car (null = driving). The car stays parked where it was left. */
     private walker: Walker | null = null;
     private footstepClock = 0;
     private hands: Hands;
@@ -309,6 +313,8 @@ export class Game {
     private lookControls: LookControls;
     /** The player's own health, as opposed to the truck's (stats.health), and seconds since it was last hurt. */
     private footHealth = 1;
+    /** Killed on foot: seconds since, while the body falls; then the run ends. */
+    private falling = 0;
     private stamina = new Stamina();
     /** Slow motion when you're nearly dead. */
     private nearDeath = new NearDeath();
@@ -321,6 +327,19 @@ export class Game {
     private tugTimer = 0;
     private heartTimer = 0;
     private unhurtTime = 0;
+    /** The player's body in third person, and the camera behind it. */
+    private soldier!: Soldier;
+    /** The guns everybody's soldier carries have been downloaded. */
+    private gunsReady: Promise<unknown> = Promise.resolve();
+    /** On foot: shots and throws so far, for friends' screens; and the gun held up to aim. */
+    private footShots = 0;
+    private footThrows = 0;
+    private footAiming = false;
+    /** Multiplayer guest: how many zombies the host last said are clawing at us. */
+    private netAttackers = 0;
+    private shoulder = new ShoulderCam();
+    /** Seconds since the last shot on foot: the gun stays up for a moment. */
+    private sinceFootShot = Infinity;
     /** Carried in the hand at night. On only while the car's headlights are off, so there's never more than one spotlight. */
     private torch = new THREE.SpotLight(0xfff1d6, 0, 70, 0.42, 0.7, 1.3);
     /** Multiplayer guest: zombies touching our truck, as the host last said (RENDER space), and when. */
@@ -418,9 +437,16 @@ export class Game {
             .catch((err) => console.warn('Town: buildings failed to load:', err));
         this.scene.add(this.camera); // the hands and torch hang off it
         this.hands = new Hands(this.camera);
-        this.hands.load()
+        const hands = this.gunsReady = this.hands.load()
             .then(() => this.hands.warmUp(this.renderer, this.scene))
             .catch((err) => console.warn('Hands: models failed to load:', err));
+        this.soldier = this.newSoldier();
+        Promise.all([this.soldier.load(), hands])
+            .then(() => {
+                this.soldier.setGuns(this.hands.held);
+                this.renderer.compile(this.soldier.root, this.camera, this.scene);
+            })
+            .catch((err) => console.warn('Soldier: model failed to load:', err)); // first person only, then
         this.torch.visible = false;
         this.torch.position.set(0.2, -0.15, 0);
         this.torch.target.position.set(0, -0.2, -12);
@@ -486,11 +512,20 @@ export class Game {
         this.watching = -1;
         this.wasHost = session.isHost;
         this.rivals.clear();
-        this.found.enabled = false; // everyone stays in their own car for now
+        this.found.enabled = false; // everyone keeps their own car; they can get out of it, but not into another
         this.net = new NetPlay(session, match, {
             scene: this.scene, physics: this.physics, origin: this.world.origin, camera: this.camera,
             surfaceAt: (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y),
-            vehicle: () => this.vehicle, health: () => this.stats.health,
+            vehicle: () => this.vehicle, health: () => (this.footHealth <= 0 ? 0 : this.stats.health), foot: () => this.footState(),
+            bodies: {
+                create: async () => {
+                    const s = this.newSoldier();
+                    await Promise.all([s.load(), this.gunsReady]);
+                    s.setGuns(this.hands.held);
+                    return s;
+                },
+                onShot: (gun, muzzle, yaw, pitch) => this.friendShot(gun, muzzle, yaw, pitch),
+            },
             dayNight: this.dayNight, weather: this.weather, zombies: () => this.zombies,
         });
         this.pickups.setAbundance(this.itemAbundance); // a match has more to find
@@ -503,6 +538,33 @@ export class Game {
             const ids = this.pickups.collectedIds;
             if (ids.length) this.net.session.send({ k: 'taken', ids }, id);
         };
+    }
+
+    private newSoldier(): Soldier {
+        return new Soldier(this.scene, flashTexture(), (x, y, z) => {
+            const hit = this.physics.castRay(_from.set(x, y, z), DOWN, 1, this.walker?.body);
+            return hit ? hit.point.y : y - 0.5;
+        });
+    }
+
+    /** Ourselves on foot, for friends' screens (WORLD); null at the wheel. */
+    private footState(): FootState | null {
+        const w = this.walker;
+        if (!w) return null;
+        const o = this.world.origin, guns = this.firearms, v = w.going(new THREE.Vector3());
+        return {
+            x: o.toWorldX(w.position.x), y: w.feet, z: o.toWorldZ(w.position.z), yaw: w.yaw, pitch: w.pitch, vx: v.x, vz: v.z,
+            grounded: w.grounded, aiming: this.footAiming, dead: this.down,
+            gun: guns.holstered ? 0 : guns.gun.id === 'm4' ? 1 : 2, reload: guns.reloadProgress ?? -1, shots: this.footShots, throws: this.footThrows,
+        };
+    }
+
+    /** A friend fired on foot: the sound and the tracer (what it hit is worked out on their side). */
+    private friendShot(gun: FootGunId, muzzle: THREE.Vector3, yaw: number, pitch: number): void {
+        this.audio?.footShotAt(gun === 'm4' ? 'rifle' : 'pistol', muzzle.x, muzzle.y, muzzle.z);
+        const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+        const reach = this.physics.castRay(muzzle, dir, FootGuns[gun].range)?.distance ?? FootGuns[gun].range;
+        this.weapons.addTracer(muzzle, _to.copy(muzzle).addScaledVector(dir, reach));
     }
 
     /** Multiplayer: this player runs the shared horde (or plays alone). */
@@ -547,7 +609,7 @@ export class Game {
                     const x = rx(nades[i]), y = nades[i + 1], z = rz(nades[i + 2]);
                     this.explosions.spawn(x, y, z, 1);
                     this.audio?.explosion(x, y, z, 1);
-                    this.followCam.shake(Math.max(0, 0.9 * (1 - Math.hypot(x - this.vehicle.position.x, z - this.vehicle.position.z) / 40)));
+                    this.followCam.shake(Math.max(0, 0.9 * (1 - Math.hypot(x - this.me.x, z - this.me.z) / 40)));
                 }
                 return;
             }
@@ -558,7 +620,13 @@ export class Game {
                     this.netGrabs.push({ x: rx(m.grabs[i]), z: rz(m.grabs[i + 1]), grab: m.grabs[i + 2] === 1, phase: m.grabs[i + 3] });
                 }
                 this.netGrabsAt = performance.now();
+                this.netAttackers = Number.isFinite(m.att) ? Math.max(0, m.att) : 0;
                 if (!playing) return; // paused / wrecked: nothing more to take
+                if (this.walker) {
+                    // On foot it's us they're clawing at, for as long as these updates are apart.
+                    this.hurtPlayer(this.netAttackers * OnFootConfig.clawPerSecond * 0.1);
+                    return;
+                }
                 const body = this.vehicle.body.linvel();
                 if (m.slow > 0) {
                     this.followCam.shake(Math.min(0.55, 0.18 + Math.hypot(body.x, body.z) * 0.01));
@@ -590,7 +658,7 @@ export class Game {
                 const n = Math.min(10, Math.max(1, m.n | 0));
                 for (let i = 0; i + 2 <= m.ids.length && i < 40; i += 2) {
                     if (!this.zombies.sameZombie(m.ids[i], m.ids[i + 1])) continue;
-                    for (let k = 0; k < n; k++) this.zombies.shoot(m.ids[i], fx, fz, this.zctx, r);
+                    for (let k = 0; k < n; k++) this.zombies.shoot(m.ids[i], fx, fz, this.zctx, r, m.head === true);
                 }
                 this.handleZombieReport(r, from);
                 return;
@@ -600,14 +668,17 @@ export class Game {
                 if (!this.net?.battle || !playing || this.shielded || this.cheats.invincible) return;
                 const dmg = Number.isFinite(m.dmg) ? Math.min(1, Math.max(0, m.dmg)) : 0;
                 if (dmg <= 0) return;
-                const lost = applyDamage(this.stats, dmg);
-                if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
+                if (this.walker) this.hurtPlayer(dmg);
+                else {
+                    const lost = applyDamage(this.stats, dmg);
+                    if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
+                }
                 const weapon = typeof m.w === 'string' ? m.w.slice(0, 24) : '?';
                 this.lastAttack = { by: from, weapon, at: this.time.elapsedReal };
                 if (Number.isFinite(m.x) && Number.isFinite(m.z)) {
                     // Hit arrow: where the attacker is, relative to where we're facing.
-                    const p = this.vehicle.position;
-                    const a = Math.atan2(rx(m.x) - p.x, rz(m.z) - p.z) - this.vehicle.yaw;
+                    const p = this.me;
+                    const a = Math.atan2(rx(m.x) - p.x, rz(m.z) - p.z) - (this.walker?.yaw ?? this.vehicle.yaw);
                     this.hud.hitFrom(-a);
                 }
                 if (weapon === 'Ram') this.followCam.shake(0.8);
@@ -911,6 +982,7 @@ export class Game {
         Object.assign(this.stats, newRunStats());
         this.stopWalking();
         this.footHealth = 1;
+        this.falling = 0;
         this.calmDown();
         this.stamina.reset();
         this.strandedTold = false;
@@ -1037,14 +1109,16 @@ export class Game {
             const killer = this.net.who(by);
             this.hud.feed([{ text: killer.name, color: killer.color }, { text: ' wrecked ' }, { text: victim.name, color: victim.color }, { text: ` · ${how}` }]);
         } else {
-            this.hud.feed([{ text: victim.name, color: victim.color }, { text: how === 'Out of fuel' ? ' ran out of fuel' : ' was wrecked' }]);
+            this.hud.feed([{ text: victim.name, color: victim.color }, { text: how === 'Out of fuel' ? ' ran out of fuel' : how === 'Killed' ? ' was killed' : ' was wrecked' }]);
         }
     }
 
     /** PvP: we hurt player `id` with `weapon`; they take it (see the 'hit' message). */
     private hitPlayer(id: number, dmg: number, weapon: string): void {
         if (!this.net?.battle || dmg <= 0) return;
-        const p = this.vehicle.position, o = this.world.origin;
+        const p = this.me, o = this.world.origin;
+        // Out of the car there's nothing between them and it.
+        if (this.net.friend(id)?.onFoot && weapon !== 'Run over') dmg *= weapon === 'Grenade' || weapon === 'Rocket' ? PvpConfig.footBlast : PvpConfig.footBullets;
         this.net.session.send({ k: 'hit', dmg: Math.round(dmg * 10000) / 10000, w: weapon, x: Math.round(o.toWorldX(p.x)), z: Math.round(o.toWorldZ(p.z)) }, id);
     }
 
@@ -1059,12 +1133,12 @@ export class Game {
         const len = Math.hypot(dx, dz) || 1;
         let best: RemotePlayer | null = null, bestD = range;
         for (const r of this.net.targetable()) {
-            const p = r.car!.root.position;
+            const p = r.place;
             const ox = p.x - car.x, oz = p.z - car.z, d = Math.hypot(ox, oz);
             if (d > bestD || d < 0.1) continue;
             const cos = (ox * dx + oz * dz) / (d * len);
             if (Math.acos(Math.max(-1, Math.min(1, cos))) > cone) continue;
-            if (!this.clearLine(from, _to.copy(p).setY(p.y + 0.8), this.vehicle, r.car!)) continue;
+            if (!this.clearLine(from, _to.copy(p).setY(p.y + (r.onFoot ? 0.3 : 0.8)), this.vehicle, r.car!)) continue;
             best = r; bestD = d;
         }
         return best;
@@ -1084,8 +1158,20 @@ export class Game {
         }
         const me = this.vehicle.body.translation();
         const myCollider = this.vehicle.body.collider(0);
+        // Where the car is after this step: the drawn one only moves once a frame.
+        const box = this.parkedCar(), drawn = this.vehicle.root.position;
+        box.x += me.x - drawn.x;
+        box.z += me.z - drawn.z;
         for (const r of this.net.targetable()) {
             if (this.ramCooldown.has(r.id)) continue;
+            if (r.onFoot) {
+                const speed = Math.hypot(vx, vz), dmg = Math.min(1, (speed - PvpConfig.runOverSafeSpeed) * PvpConfig.runOverPerSpeed);
+                if (dmg <= 0 || Math.abs(r.place.y - me.y) > 2 || boxDistance(box, r.place.x, r.place.z) > OnFootConfig.radius + 0.15) continue;
+                this.ramCooldown.set(r.id, PvpConfig.ramCooldown);
+                this.hitPlayer(r.id, dmg, 'Run over');
+                this.followCam.shake(0.4);
+                continue;
+            }
             const p = r.car!.root.position;
             const dx = p.x - me.x, dz = p.z - me.z, d = Math.hypot(dx, dz);
             if (d > 8 || d < 0.01) continue;
@@ -1112,15 +1198,20 @@ export class Game {
         if (!this.net) { this.endRun(reason); return; }
         if (this._state !== 'playing') return;
         // Tell everyone (kill feed); in PvP the last player to hurt us recently gets the kill.
-        const credit = this.net.battle && this.stats.health <= 0 ? killCredit(this.lastAttack, this.time.elapsedReal) : null;
-        const how = credit ? credit.weapon : this.stats.health <= 0 ? 'Wrecked' : 'Out of fuel';
+        const killed = this.footHealth <= 0;
+        const credit = this.net.battle && (killed || this.stats.health <= 0) ? killCredit(this.lastAttack, this.time.elapsedReal) : null;
+        const how = credit ? credit.weapon : killed ? 'Killed' : this.stats.health <= 0 ? 'Wrecked' : 'Out of fuel';
         this.net.session.send({ k: 'down', by: credit?.by ?? -1, w: how });
         this.feedDown(this.net.session.myId, credit?.by ?? -1, how);
-        if (credit) reason = `Wrecked by ${this.net.who(credit.by).name}`;
+        if (credit) reason = `${killed ? 'Killed' : 'Wrecked'} by ${this.net.who(credit.by).name}`;
         this.lastAttack = null;
-        this.audio?.crash(1);
-        this.followCam.shake(0.8);
+        if (!this.walker) {
+            this.audio?.crash(1);
+            this.followCam.shake(0.8);
+        }
         if (this.battle) {
+            this.lowerScope();
+            this.followCam.enabled = true; // to look round the player we're watching
             // One life: out, watching the others until someone wins.
             this.battle.knockOut(this.net.session.myId);
             this.watching = -1;
@@ -1212,11 +1303,14 @@ export class Game {
      */
     private respawn(): void {
         const o = this.world.origin, gen = this.world.generator;
-        const p = this.vehicle.position;
+        const p = this.me;
         const here = { x: o.toWorldX(p.x), z: o.toWorldZ(p.z), yaw: this.vehicle.yaw };
         // Co-op: back with the team. PvP: away from the fight (next to the one who wrecked you would be no fun).
         let spot = this.net?.battle ? pvpRespawnPoint(here, Math.random()) : respawnPoint(here, this.net?.friendPlaces() ?? []);
         if (gen.isUnderwater(spot.x, spot.z)) spot = { ...gen.dryNear(spot.x, spot.z), yaw: spot.yaw };
+        this.stopWalking();
+        this.footHealth = 1;
+        this.falling = 0;
         reviveStats(this.stats);
         this.horde = [];
         this.refuel = null;
@@ -1416,7 +1510,7 @@ export class Game {
         for (const h of r.headshots) {
             this.blood.head(h.x, h.y, h.z, h.dx, h.dz);
             this.audio?.hitZombie(h.x, h.y, h.z, 1);
-            this.hud.headshot();
+            if (by === undefined) this.hud.headshot(); // a friend's: theirs to see
         }
         for (const s of r.spurts) this.blood.spurt(s.x, s.y, s.z, s.force, this.time.frameDt);
         for (const l of r.landings) this.blood.pool(l.x, l.z);
@@ -1454,11 +1548,12 @@ export class Game {
      * and let the ones the host says are touching us push on the truck.
      */
     private mirrorZombies(dt: number): void {
-        const r = this.zombies!.mirror(dt, this.vehicle.root.position);
+        const r = this.zombies!.mirror(dt, this.me);
         for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
         const fresh = performance.now() - this.netGrabsAt < 300;
-        this.horde = dt > 0 && fresh && this._state === 'playing' ? this.netGrabs : [];
-        this.attackers = fresh ? this.netGrabs.filter((c) => c.grab).length : 0;
+        this.horde = dt > 0 && fresh && !this.walker && this._state === 'playing' ? this.netGrabs : [];
+        this.attackers = !fresh ? 0 : this.walker ? this.netAttackers : this.netGrabs.filter((c) => c.grab).length;
+        this.clawing = this.attackers * (this.walker ? 1 : 0.25);
     }
 
     /**
@@ -1482,7 +1577,7 @@ export class Game {
         const ours = by === undefined || by === this.net?.session.myId;
         if (this.net?.battle && ours && (kind === 'grenade' || kind === 'rocket')) {
             for (const r of this.net.targetable()) {
-                const p = r.car!.root.position;
+                const p = r.place;
                 const dmg = blastDamage(Math.hypot(p.x - x, p.z - z), radius);
                 if (dmg > 0) this.hitPlayer(r.id, dmg, kind === 'rocket' ? 'Rocket' : 'Grenade');
             }
@@ -1663,8 +1758,8 @@ export class Game {
             if (foe) {
                 this.aimHandle = -1;
                 rival = null;
-                const fp = foe.car!.root.position;
-                aim = this.aimTarget.set(fp.x, fp.y + 0.8, fp.z);
+                const fp = foe.place;
+                aim = this.aimTarget.set(fp.x, fp.y + (foe.onFoot ? 0.3 : 0.8), fp.z);
             }
             // Manual with nothing in the crosshair: shoot where the camera looks anyway (the tracer stops at the gun's range).
             if (!aim && manual) aim = this.weapons.muzzlePosition(this.aimTarget).addScaledVector(this.bearingDir, this.weapons.weapon.range);
@@ -1732,7 +1827,7 @@ export class Game {
         const rival = this.rivals.findTarget(car.x, car.z, 0, 1, Math.PI, w.throwRange, () => true);
         if (rival) return this.rivals.targetPoint(rival, out);
         const foe = this.nearestFoe(0, 1, Math.PI, w.throwRange);
-        if (foe) return out.copy(foe.car!.root.position);
+        if (foe) return out.copy(foe.place);
         return out.set(car.x + Math.sin(this.vehicle.yaw) * 10, car.y, car.z + Math.cos(this.vehicle.yaw) * 10);
     }
 
@@ -1884,6 +1979,7 @@ export class Game {
 
     /** Use one carried item (keys 1 / 2, or automatically). */
     private useItem(t: Carried, auto = false): void {
+        if (this.down) return;
         if (t === 'fuel' && this.walker) { this.hud.toast('That\'s for the car — get in first', 1.8, 'car'); return; }
         if (t === 'fuel' && this.broken) { this.hud.toast('This car is beyond saving — find another one', 1.8, 'car'); return; }
         const inv = this.stats.inventory;
@@ -1977,7 +2073,7 @@ export class Game {
         this.unhurtTime += dt;
         const hunted = !!this.zombies?.nearestThreat(this.me.x, this.me.z, OnFootConfig.healSafeDistance);
         if (!this.walker) this.stamina.update(dt, false, 0, true);
-        if (!hunted && this.unhurtTime > OnFootConfig.healDelay) this.footHealth = Math.min(1, this.footHealth + OnFootConfig.healPerSecond * dt);
+        if (!hunted && !this.down && this.unhurtTime > OnFootConfig.healDelay) this.footHealth = Math.min(1, this.footHealth + OnFootConfig.healPerSecond * dt);
 
         // Low fuel: beep every few seconds, and point the compass at the nearest can.
         const fuel = this.stats.fuel;
@@ -2005,7 +2101,10 @@ export class Game {
 
         // How a run ends.
         if (this.footHealth <= 0) {
-            if (this.walker || this.broken) this.audio?.agony(); // no cry in a crash
+            if (this.falling === 0 && (this.walker || this.broken)) this.audio?.agony(); // no cry in a crash
+            // On foot you see yourself go down first.
+            this.falling += dt;
+            if (this.walker && this.soldier.ready && this.falling < SoldierConfig.fallSeconds + 0.6) return;
             this.wreck('You did not survive');
             return;
         }
@@ -2075,7 +2174,7 @@ export class Game {
             this.debug.setVisible(this.settings.showDebug);
             saveSettings(this.settings);
         }
-        if (playing) this.handleKeys();
+        if (playing && !this.down) this.handleKeys();
 
         // Nearly dead: time slows down (not with friends about: their world is this one too).
         if (playing) this.feelHealth(this.time.realDt);
@@ -2095,7 +2194,7 @@ export class Game {
 
         // Stream terrain around the car (out of a battle: around the car we're watching);
         // far from the origin, shift everything back to it.
-        const focus = this._state === 'spectating' ? (this.spectateTarget()?.car?.root.position ?? this.vehicle.position) : this.walker?.position ?? this.vehicle.position;
+        const focus = this._state === 'spectating' ? (this.spectateTarget()?.place ?? this.vehicle.position) : this.walker?.position ?? this.vehicle.position;
         const shift = this.world.update(focus.x, focus.z);
         if (shift) {
             this.vehicle.shift(shift.dx, shift.dz);
@@ -2158,16 +2257,18 @@ export class Game {
             if (this.watching !== before) this.hud.setSpectating(this.watchingLabel());
         }
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
-        else if (watched?.car) this.followCam.update(this.time.frameDt, watched.car.root.position, watched.car.root.quaternion, watched.state.speed);
+        else if (watched?.car) this.followCam.update(this.time.frameDt, watched.place, watched.turn, watched.onFoot ? 0 : watched.state.speed);
         else if (this.walker) {
             this.scope += Math.max(-1, Math.min(1, (this.scoping ? 1 : 0) - this.scope)) * Math.min(1, this.time.realDt / OnFootConfig.scope.seconds * 2);
             if (Math.abs(this.scope - (this.scoping ? 1 : 0)) < 0.01) this.scope = this.scoping ? 1 : 0;
             this.hud.setScope(this.scope);
             this.walker.render(this.time.alpha, dt, this.camera, 1 + (OnFootConfig.scope.zoom - 1) * this.scope);
             this.audio?.setBreathing(this.stamina.breathing);
+            this.showSoldier(this.walker, dt);
             this.followCam.applyShake(dt);
             this.hands.update(dt, this.walker.stride, this.walker.grounded ? this.walker.speed / OnFootConfig.walkSpeed : 0, this.walker.yaw, this.time.elapsedReal, this.walker.sprint, this.scope);
         } else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
+        if (!this.walker) this.showDriver(dt);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
         this.treeField?.update(carWX, carWZ, this.world.chunks.density);
         this.houses?.update(carWX, carWZ);
@@ -2284,7 +2385,7 @@ export class Game {
             this.weapons.hasEquippedWeapon ? this.weapons.equippedAmmoCount : null,
             this.weapons.grenades,
         );
-        this.touch?.setOnFoot(guns !== null, !this.net && (guns ? this.reachableCar() !== null : Math.abs(v.speed) < OnFootConfig.maxExitSpeed));
+        this.touch?.setOnFoot(guns !== null, guns ? this.reachableCar() !== null : Math.abs(v.speed) < OnFootConfig.maxExitSpeed);
         this.hud.el.classList.toggle('on-foot', guns !== null);
         this.touch?.setScope(guns !== null && !guns.holstered, this.scoping);
         this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
@@ -2402,7 +2503,7 @@ export class Game {
         if (this.walker) {
             if (this.input.consumePressed('holster')) this.toggleHolster();
             if (this.input.consumePressed('reset') && this.firearms.reload(this.weapons.rifleAmmoCount)) this.hands.reload();
-            this.input.consumePressed('camera'); // first person only
+            if (this.input.consumePressed('camera')) this.switchFootView();
         }
         this.input.consumePressed('holster'); // on foot only
         if (this.input.consumePressed('reset')) this.resetVehicle();
@@ -2489,6 +2590,57 @@ export class Game {
         for (const p of this.found.shown.values()) if (isDead(p.spot)) puff(p.car, p.config.layout.hitBox.front, 0);
     }
 
+    /** C, or the camera button, on foot: over the shoulder, or through the eyes. */
+    private switchFootView(): void {
+        const third = this.settings.footView !== 'third';
+        this.settings.footView = third ? 'third' : 'first';
+        saveSettings(this.settings);
+        this.hud.toast(third ? 'Third person' : 'First person', 1.2);
+    }
+
+    /** Third person: the camera goes back over the shoulder, and the body does what you're doing. Near the eyes you see your hands instead. */
+    private showSoldier(w: Walker, dt: number): void {
+        const guns = this.firearms, dead = this.down;
+        this.sinceFootShot += dt;
+        const aiming = !guns.holstered && (this.sinceFootShot < SoldierConfig.aimAfterShot || this.scoping || this.input.isDown('fire'));
+        this.footAiming = aiming;
+        // However you were playing, you see yourself fall.
+        const third = this.soldier.ready && (this.settings.footView === 'third' || dead);
+        this.shoulder.update(this.time.realDt, this.camera, third, this.scope, aiming, this.castOnFoot);
+        const seen = this.soldier.ready && this.shoulder.seesBody;
+        this.soldier.root.visible = seen;
+        this.hands.unseen = seen || dead;
+        this.torch.position.z = -this.shoulder.distance; // in the hand, not behind the back
+        if (dead) w.pitch += (-0.5 - w.pitch) * (1 - Math.exp(-3 * dt)); // look down at yourself
+        w.going(_to);
+        this.soldier.update(dt, {
+            x: w.position.x, y: w.feet, z: w.position.z, yaw: w.yaw, pitch: w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded,
+            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead,
+        });
+    }
+
+    /** In the car: the soldier at the wheel (from his own eyes you don't see him). */
+    private showDriver(dt: number): void {
+        const s = this.soldier;
+        s.root.visible = s.ready && this.vehicle.root.visible && this.vehicle.root.parent !== null && this.followCam.mode !== 'cockpit';
+        s.drive(dt, this.vehicle.root, vehicleDef(this._vehicleId).driver, this.controller.state.steer, this.vehicle.physics.speed, 0.12 + 0.88 * this.dayNight.state.daylight);
+    }
+
+    private castOnFoot = (from: THREE.Vector3, dir: THREE.Vector3, reach: number): number | null => this.physics.castRay(from, dir, reach, this.walker?.body)?.distance ?? null;
+
+    /** Where bullets and grenades start (the eyes), and the way to what the crosshair is on. */
+    private footAim(eye: THREE.Vector3, dir: THREE.Vector3): void {
+        eye.copy(this.shoulder.distance > 0.01 ? this.shoulder.eye : this.camera.position);
+        this.shoulder.aimFrom(this.camera, OnFootConfig.aimReach, (from, d, reach) => {
+            const wall = this.castOnFoot(from, d, reach) ?? reach;
+            const near = this.zombies?.rayTarget(from, d, wall)?.distance ?? wall;
+            return this.footFoe(from, d, near)?.distance ?? near;
+        }, dir);
+    }
+
+    /** Killed on foot: nothing more to do but fall. */
+    private get down(): boolean { return this.walker !== null && this.footHealth <= 0; }
+
     /** Away from the scope, at once. */
     private lowerScope(): void {
         this.scoping = false;
@@ -2544,7 +2696,6 @@ export class Game {
 
     /** Park and step out on whichever side there's room, the driver's first. */
     private getOut(): void {
-        if (this.net) { this.hud.toast('Getting out works in single-player for now', 2.2, 'car'); return; }
         const v = this.vehicle.body.linvel();
         if (Math.hypot(v.x, v.y, v.z) > OnFootConfig.maxExitSpeed) { this.hud.toast('Stop the car to get out', 1.6, 'car'); return; }
         if (this.refuel) { this.hud.toast('Wait until the can is empty', 1.6, 'fuel'); return; }
@@ -2575,6 +2726,9 @@ export class Game {
         }, x, feet + 0.05, z, yaw);
         if (this._state === 'playing') this.speak('outside');
         this.followCam.enabled = false;
+        this.shoulder.snap(this.settings.footView === 'third');
+        this.soldier.reset(yaw);
+        this.sinceFootShot = Infinity;
         if (this.firearms.holstered) this.hands.bare();
         else this.hands.equip(this.firearms.gun.id);
         this.lookControls.setEnabled(this._state === 'playing');
@@ -2610,11 +2764,13 @@ export class Game {
         this.vehicle.setParked(false);
         this.lookControls.setEnabled(false);
         this.hands.hide();
+        this.soldier.root.visible = false;
         this.followCam.enabled = true;
     }
 
     /** Turn your head on foot by a mouse or finger movement (px). */
     private lookBy(dx: number, dy: number): void {
+        if (this.down) return;
         const k = 0.0022 * this.settings.mouseSensitivity * (this.touch ? 2 : 1);
         const near = 1 + (OnFootConfig.scope.slow - 1) * this.scope; // finer aim through the scope
         this.walker?.look(-dx * k / near, -dy * k / near * (this.settings.invertCameraY ? -1 : 1));
@@ -2622,10 +2778,11 @@ export class Game {
 
     /** One physics step on foot: the car stands still, everything else goes on. */
     private walkStep(w: Walker, dt: number): void {
+        if (this.down) { w.fixedUpdate({ forward: 0, right: 0, run: false, jump: false }, dt); return; }
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
         const wasGrounded = w.grounded;
         const { stick } = i;
-        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: !this.scoping && (i.isDown('boost') || stick.run) && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) }, dt);
+        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: !this.scoping && (i.isDown('boost') || stick.run) && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, turns: this.settings.footView === 'third', quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) }, dt);
         // In the air counts too, so hopping along doesn't rest you.
         const fast = w.speed > OnFootConfig.walkSpeed * 1.35 * this.nearDeath.quick;
         this.stamina.update(dt, fast, w.sprint, w.speed < 0.5);
@@ -2689,6 +2846,7 @@ export class Game {
         this.camera.getWorldDirection(this.bearingDir);
         const side = from ? Math.max(-1, Math.min(1, (this.bearingDir.x * (from.z - this.me.z) - this.bearingDir.z * (from.x - this.me.x)) / Math.max(0.3, from.distance))) : Math.random() * 2 - 1;
         this.followCam.jolt(side, strength);
+        this.soldier.hurt(side, strength);
         this.followCam.shake(0.05 + 0.1 * strength);
         this.audio?.bitten(strength);
     }
@@ -2705,7 +2863,7 @@ export class Game {
 
     /** Hurt the player on foot (0..1), flashing the screen in visible steps. `crash`: by the car hitting something. */
     private hurtPlayer(amount: number, crash = false): void {
-        if (amount <= 0 || this.cheats.invincible || this._state !== 'playing') return;
+        if (amount <= 0 || this.down || this.shielded || this.cheats.invincible || this._state !== 'playing') return;
         amount *= this.nearDeath.harm;
         this.footHealth = Math.max(0, this.footHealth - amount);
         this.unhurtTime = 0;
@@ -2740,6 +2898,7 @@ export class Game {
     /** On foot: shoot straight where you look, reload, switch guns, throw grenades. */
     private updateFootGuns(w: Walker, dt: number): void {
         this.weapons.idle(dt);
+        if (this.down) { this.scoping = false; return; }
         const fire = this.input.consumePressed('fire');
         const guns = this.firearms;
         // Empty hands: reaching for the trigger (or the other gun) takes a gun out first.
@@ -2764,12 +2923,14 @@ export class Game {
             this.shootFrom(w);
         }
 
-        const eye = this.camera.position, dir = this.camera.getWorldDirection(this.bearingDir);
         if (this.input.consumePressed('grenade')) {
             if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for red beams', 2, 'grenade');
             else {
                 // Where you look, as far as an arm can throw; never through a wall.
-                const reach = GameplayConfig.weapons.throwRange;
+                const eye = new THREE.Vector3(), dir = new THREE.Vector3(), reach = GameplayConfig.weapons.throwRange;
+                this.footAim(eye, dir);
+                this.soldier.throw();
+                this.footThrows = (this.footThrows + 1) % FOOT_COUNT;
                 const hit = this.physics.castRay(eye, dir, reach, w.body);
                 const to = new THREE.Vector3().copy(eye).addScaledVector(dir, Math.max(1, (hit?.distance ?? reach) - 0.4));
                 this.weapons.throw(to, _from.copy(eye).addScaledVector(dir, 0.4));
@@ -2778,11 +2939,28 @@ export class Game {
         for (const p of this.weapons.updateGrenades(dt, (x, z) => this.groundNearCar(x, z))) this.detonate(p.x, p.y, p.z, p.kind, p.radius);
     }
 
+    /** Battle: the player out of their car that a ray hits first, if any. */
+    private footFoe(from: THREE.Vector3, dir: THREE.Vector3, reach: number): { id: number; distance: number; head: boolean } | null {
+        if (!this.net?.battle) return null;
+        let best: { id: number; distance: number; head: boolean } | null = null;
+        const flat = dir.x * dir.x + dir.z * dir.z, radius = OnFootConfig.radius;
+        for (const r of this.net.targetable()) {
+            if (!r.onFoot || flat < 1e-4) continue;
+            const dx = r.place.x - from.x, dz = r.place.z - from.z, t = (dx * dir.x + dz * dir.z) / flat;
+            const off = Math.abs(dx * dir.z - dz * dir.x) / Math.sqrt(flat), y = from.y + dir.y * t - (r.place.y - OnFootConfig.height / 2);
+            const head = y > 1.52;
+            if (t <= 0 || t > (best?.distance ?? reach) || y < 0 || y > 1.85 || off > (head ? 0.16 : radius)) continue;
+            best = { id: r.id, distance: t, head };
+        }
+        return best;
+    }
+
     /** One bullet from the eyes, along the crosshair: it stops at the first wall, car or zombie. */
     private shootFrom(w: Walker): void {
         const gun = this.firearms.gun;
         if (!gun.unlimited) this.weapons.spendRifle();
-        const eye = _from.copy(this.camera.position), dir = this.camera.getWorldDirection(new THREE.Vector3());
+        const eye = new THREE.Vector3(), dir = new THREE.Vector3();
+        this.footAim(eye, dir);
         // Not every bullet goes dead centre: a cone that grows with a burst, walking, running or jumping.
         spreadDir(dir, this.firearms.spread(this.footMotion(w), this.scope));
         const wall = this.physics.castRay(eye, dir, gun.range, w.body);
@@ -2803,8 +2981,28 @@ export class Game {
                 }
             }
         }
+        const foe = this.footFoe(eye, dir, target?.distance ?? reach);
         this.hands.fire();
-        if (target && this.zombies && this.zctx) {
+        this.soldier.fire();
+        this.footShots = (this.footShots + 1) % FOOT_COUNT;
+        this.sinceFootShot = 0;
+        if (foe) {
+            reach = foe.distance;
+            this.hitPlayer(foe.id, PvpConfig.bulletDamage * gun.damage * (foe.head ? PvpConfig.footHead : 1), gun.name);
+            const at = new THREE.Vector3().copy(eye).addScaledVector(dir, reach);
+            this.blood.wound(at.x, at.y, at.z, dir.x, dir.z);
+            this.audio?.hitZombie(at.x, at.y, at.z, 0.5);
+        } else if (target && this.zombies && this.mirrorsHorde) {
+            // Guest: the horde is the host's; tell it which one was hit.
+            reach = target.distance;
+            const o = this.world.origin, at = target.head ? this.zombies.headPoint(target.handle, new THREE.Vector3()) : null;
+            this.net!.session.send({ k: 'zshoot', ids: [target.handle, this.zombies.genOf(target.handle)], n: gun.damage, x: Math.round(o.toWorldX(eye.x) * 10) / 10, z: Math.round(o.toWorldZ(eye.z) * 10) / 10, head: target.head }, this.net!.session.room?.hostId);
+            if (at) {
+                this.blood.head(at.x, at.y, at.z, dir.x, dir.z);
+                this.audio?.hitZombie(at.x, at.y, at.z, 1);
+                this.hud.headshot();
+            }
+        } else if (target && this.zombies && this.zctx) {
             reach = target.distance;
             const r = emptyReport();
             for (let n = 0; n < gun.damage; n++) this.zombies.shoot(target.handle, eye.x, eye.z, this.zctx, r, target.head);
@@ -2813,8 +3011,10 @@ export class Game {
             const hit = wall.collider.parent()?.handle;
             const rival = this.rivals.rivals.find((o) => o.state !== 'wreck' && o.car.body.handle === hit);
             if (rival) this.rivals.hurt(rival, gun.damage, true);
+            const car = this.net?.battle ? this.net.targetable().find((r) => !r.onFoot && r.car!.body.handle === hit) : null;
+            if (car) this.hitPlayer(car.id, PvpConfig.bulletDamage * gun.damage, gun.name);
         }
-        this.weapons.addTracer(this.hands.muzzle(_to), eye.addScaledVector(dir, reach));
+        this.weapons.addTracer((this.soldier.root.visible && this.soldier.muzzle(_to, w.yaw)) || this.hands.muzzle(_to), eye.addScaledVector(dir, reach));
         w.kick(gun.recoil, Math.random(), Math.random(), 1 - (1 - OnFootConfig.scope.recoil) * this.scope);
     }
 

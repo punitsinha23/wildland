@@ -567,6 +567,11 @@ export class AudioManager {
         this.blip(140, t, 0.08, 0.35, 'sine');
     }
 
+    /** A friend's shot on foot, from where they are. */
+    footShotAt(gun: 'pistol' | 'rifle', x: number, y: number, z: number): void {
+        if (this.ctx.state === 'running') this.playCut(gun, 0.95, 1.05, this.panner(x, y, z, 14));
+    }
+
     /** Play one of a recording's cuts at random, re-pitched within lo…hi. False if it didn't load. */
     private playCut(name: CutName, lo: number, hi: number, out: AudioNode = this.fxBus): boolean {
         const c = this.cuts[name], def = CUTS[name];

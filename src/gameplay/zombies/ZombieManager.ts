@@ -294,7 +294,7 @@ export class ZombieManager {
         this.pool.forEach((o, i) => {
             if (!o.alive || (o.x - x) ** 2 + (o.z - z) ** 2 > r2) return;
             out.push(i, o.gen, ZOMBIE_TYPES.indexOf(o.type), round1(toWorldX(o.x)), round1(o.y), round1(toWorldZ(o.z)),
-                Math.round(o.yaw * 100) / 100, CLIPS.indexOf(o.clip), Math.round(o.scale * 100), packTint(o.tint));
+                Math.round(o.yaw * 100) / 100, CLIPS.indexOf(o.clip), Math.round(o.scale * 100) * (o.headless ? -1 : 1), packTint(o.tint));
         });
         return out;
     }
@@ -322,7 +322,7 @@ export class ZombieManager {
             if (!z.alive || z.gen !== gen || z.type !== type) {
                 // New to us: appear where it is (no gliding in from its slot's last zombie).
                 Object.assign(z, blank(), {
-                    alive: true, type, gen, x, y, z: zz, yaw, tx: x, ty: y, tz: zz, tyaw: yaw, scale: s[k + 8] / 100,
+                    alive: true, type, gen, x, y, z: zz, yaw, tx: x, ty: y, tz: zz, tyaw: yaw, scale: Math.abs(s[k + 8]) / 100, headless: s[k + 8] < 0,
                     clip, fromClip: clip, time: this.isLoop(clip) ? this.rng() * 2 : 0, state: stateOfClip(clip),
                 });
                 unpackTint(s[k + 9], z.tint);
@@ -332,7 +332,8 @@ export class ZombieManager {
             const moved = Math.hypot(x - z.tx, zz - z.tz);
             z.speed += (moved / Math.max(0.05, interval) - z.speed) * 0.5;
             z.tx = x; z.ty = y; z.tz = zz; z.tyaw = yaw;
-            z.scale = s[k + 8] / 100;
+            z.scale = Math.abs(s[k + 8]) / 100;
+            z.headless = s[k + 8] < 0; // below zero: shot off
             unpackTint(s[k + 9], z.tint);
             if (clip !== z.clip) this.setClip(z, clip, !this.isLoop(clip));
             z.state = stateOfClip(clip);

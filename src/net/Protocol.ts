@@ -113,7 +113,7 @@ export type GameMsg =
     /** Host → the killer: a zombie they killed. */
     | { k: 'kill'; type: string; x: number; y: number; z: number }
     /** Guest → host: bullets hit these zombies (slot, gen pairs), `n` each; fired from (x, z) WORLD. */
-    | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number }
+    | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number; /** In the head. */ head?: boolean }
     /** Guest → host: their grenade / rocket went off at (x, z) WORLD with this radius. */
     | { k: 'zblast'; x: number; z: number; r: number }
     // --- pickups ---
@@ -142,25 +142,54 @@ export interface CarState {
     speed: number;
     /** 0..1 */
     health: number;
+    /** Out of the car: where the player is and what they're doing. Null (or left out) at the wheel. */
+    foot?: FootState | null;
 }
+
+/** A player on foot as they go over the wire (WORLD coordinates). */
+export interface FootState {
+    /** Feet. */
+    x: number; y: number; z: number;
+    /** Where they look. */
+    yaw: number; pitch: number;
+    vx: number; vz: number;
+    grounded: boolean; aiming: boolean; dead: boolean;
+    /** 0 none, 1 M4, 2 pistol. */
+    gun: number;
+    /** 0..1, or -1 when not reloading. */
+    reload: number;
+    /** Shots fired and grenades thrown so far (they wrap round at FOOT_COUNT): a change means one just now. */
+    shots: number; throws: number;
+}
+export const FOOT_COUNT = 1000;
 
 const round = (v: number, places: number) => { const k = 10 ** places; return Math.round(v * k) / k; };
 
 /** CarState → a short number array (about half the JSON of an object). */
 export function packCar(c: CarState): number[] {
+    const f = c.foot;
     return [
         round(c.x, 2), round(c.y, 2), round(c.z, 2),
         round(c.qx, 4), round(c.qy, 4), round(c.qz, 4), round(c.qw, 4),
         round(c.vx, 2), round(c.vy, 2), round(c.vz, 2),
         round(c.steer, 3), round(c.speed, 2), round(c.health, 3),
+        // On foot: more numbers after the car's (an older page just ignores them).
+        ...(f ? [
+            round(f.x, 2), round(f.y, 2), round(f.z, 2), round(f.yaw, 3), round(f.pitch, 3), round(f.vx, 2), round(f.vz, 2),
+            (f.grounded ? 1 : 0) + (f.aiming ? 2 : 0) + (f.dead ? 4 : 0), f.gun, round(f.reload, 2), f.shots, f.throws,
+        ] : []),
     ];
 }
 
 /** The reverse of packCar; null if the array isn't a car (old or garbled message). */
 export function unpackCar(s: unknown): CarState | null {
     if (!Array.isArray(s) || s.length < 13 || !s.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
-    const [x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health] = s as number[];
-    return { x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health };
+    const [x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health, ...f] = s as number[];
+    const foot = f.length < 12 ? null : {
+        x: f[0], y: f[1], z: f[2], yaw: f[3], pitch: f[4], vx: f[5], vz: f[6],
+        grounded: (f[7] & 1) > 0, aiming: (f[7] & 2) > 0, dead: (f[7] & 4) > 0, gun: f[8], reload: f[9], shots: f[10], throws: f[11],
+    };
+    return { x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health, foot };
 }
 
 /** Trimmed, single-spaced, printable, at most NAME_MAX characters; '' if nothing is left. */

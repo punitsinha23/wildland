@@ -20,7 +20,7 @@ export class SettingsMenu extends Layer {
     private keyRows = h('div', { class: 'keys' });
     private listening: HTMLButtonElement | null = null;
 
-    constructor(settings: PlayerSettings, input: InputManager, onChange: () => void) {
+    constructor(settings: PlayerSettings, input: InputManager, onChange: () => void, onCredits: () => void) {
         super('settings dim');
         this.s = settings;
         this.input = input;
@@ -43,7 +43,9 @@ export class SettingsMenu extends Layer {
             this.pages.graphics, this.pages.controls, this.pages.audio,
             h('div', { class: 'settings-footer' },
                 h('span', { class: 'hint' }, 'Changes apply right away and are saved.'),
-                h('button', { class: 'btn', onclick: () => this.close() }, 'Back'),
+                h('span', { class: 'settings-buttons' },
+                    h('button', { class: 'btn small', onclick: onCredits }, 'Credits'),
+                    h('button', { class: 'btn', onclick: () => this.close() }, 'Back')),
             ),
         ));
         this.select('graphics');
@@ -121,12 +123,15 @@ export class SettingsMenu extends Layer {
         const lookSpeed = this.range(isTouchDevice() ? 'Look speed' : 'Mouse look speed', 0.3, 2.5, 0.1,
             () => s.mouseSensitivity, (v) => { s.mouseSensitivity = v; }, (v) => `${v.toFixed(1)}×`, false);
         const invert = this.check('Invert camera up/down', () => s.invertCameraY, (v) => { s.invertCameraY = v; this.changed(); });
+        const footView = this.select_('View on foot', [['third', 'Third person (over the shoulder)'], ['first', 'First person']],
+            () => s.footView, (v) => { s.footView = v as 'third' | 'first'; this.changed(); });
         // Touch: no keys to rebind, and the gun always aims itself (both thumbs are driving).
         const tips = this.check('Tips for new players', () => s.tips, (v) => { s.tips = v; this.changed(); });
         const tipsAgain = h('div', { style: 'margin-top:10px;text-align:right' },
             h('button', { class: 'btn small', onclick: () => { s.seenTips = []; s.tips = true; this.changed(); } }, 'Show all tips again'));
-        if (isTouchDevice()) return h('div', {}, invert, lookSpeed, tips, tipsAgain);
+        if (isTouchDevice()) return h('div', {}, footView, invert, lookSpeed, tips, tipsAgain);
         return h('div', {},
+            footView,
             invert,
             this.select_('Gun aiming', [['auto', 'Automatic (nearest zombie ahead)'], ['manual', 'Manual (where the camera looks)']],
                 () => s.aimMode, (v) => { s.aimMode = v as 'auto' | 'manual'; this.changed(); }),

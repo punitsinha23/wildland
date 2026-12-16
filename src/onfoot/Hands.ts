@@ -5,6 +5,18 @@ import { BareHands, FootGuns, OnFootConfig, type FootGun, type FootGunId } from 
 type Clip = 'draw' | 'fire' | 'reload';
 interface Rig { gun: FootGun; root: THREE.Group; mixer: THREE.AnimationMixer; actions: Record<Clip, THREE.AnimationAction>; current: THREE.AnimationAction | null }
 
+/** A wrist on a gun: where it is, which way the fingers go and which side the thumb's on (metres, the gun's own space). */
+export interface Grip { at: THREE.Vector3; along: THREE.Vector3; thumb: THREE.Vector3; curl: number }
+/** A gun without its hands, to be carried by the body you see in third person (metres; it points along +Z). */
+export interface HeldGun {
+    object: THREE.Group;
+    right: Grip; left: Grip;
+    /** The back end, the muzzle, and where the magazine goes in. */
+    butt: THREE.Vector3; muzzle: THREE.Vector3; magazine: THREE.Vector3;
+    /** What a shot does to it. */
+    back: number; tilt: number;
+}
+
 interface Arms { root: THREE.Group; left: THREE.Object3D; right: THREE.Object3D }
 
 /**
@@ -18,6 +30,10 @@ interface Arms { root: THREE.Group; left: THREE.Object3D; right: THREE.Object3D 
  */
 export class Hands {
     private rigs = new Map<FootGunId, Rig>();
+    /** The same guns for the body in third person; filled by `load`. */
+    readonly held = new Map<FootGunId, HeldGun>();
+    /** Third person: the hands aren't drawn, but keep up with what they're doing. */
+    unseen = false;
     private holder = new THREE.Group();
     /** Torchlight that falls back on the hands (0..1): see `upFront`. */
     private glow = { value: 0 };
@@ -62,11 +78,13 @@ export class Hands {
             root.scale.setScalar(gun.scale);
             root.position.set(gun.eye[0], -gun.eye[1], gun.eye[2]).multiplyScalar(gun.scale);
             root.add(gltf.scene);
+            const plain = new Map<THREE.Material, THREE.Material>(); // as they are without our own shader
             const lifted = new Set<THREE.Material>();
             gltf.scene.traverse((o) => {
                 const mesh = o as THREE.Mesh;
                 if (!mesh.isMesh) return;
                 mesh.frustumCulled = false;
+                if (!plain.has(mesh.material as THREE.Material)) plain.set(mesh.material as THREE.Material, (mesh.material as THREE.Material).clone());
                 const m = this.upFront(mesh.material as THREE.MeshStandardMaterial);
                 // The guns' textures are almost black: lift them so their shape reads in the shade.
                 if (/^M4_D|^talon/.test(m.name) && !lifted.has(m)) { m.color.multiplyScalar(m.name === 'talon' ? 1.2 : 2.2); lifted.add(m); }
@@ -91,6 +109,7 @@ export class Hands {
             root.updateMatrixWorld(true);
             const mount = gltf.scene.getObjectByName(gun.scope.on);
             if (mount) { const s = this.scope(gun); root.add(s); s.updateMatrixWorld(true); mount.attach(s); }
+            this.held.set(gun.id, heldGun(gun, root, plain));
             ready.stop();
             this.holder.add(root);
             this.rigs.set(gun.id, { gun, root, mixer, actions, current: null });
@@ -217,6 +236,7 @@ export class Hands {
     /** Per frame. `stride` is the step cycle (radians), `pace` 0 standing … 1 walking, more when running; `sprint` 0 … 1; `aim`: how far the scope is up to the eye, 0 … 1. */
     update(dt: number, stride: number, pace: number, yaw: number, time: number, sprint = 0, aim = 0): void {
         if (!this.shown) return;
+        this.holder.visible = !this.unseen;
         this.lens.aspect = this.camera.aspect;
         this.lens.updateProjectionMatrix();
         this.projection.value.copy(this.lens.projectionMatrix);
@@ -323,8 +343,54 @@ export class Hands {
     }
 }
 
+/** The gun as it's held when ready, without the arms, and where the hands are on it. `root` is the first-person model in that pose. */
+function heldGun(gun: FootGun, root: THREE.Group, plain: Map<THREE.Material, THREE.Material>): HeldGun {
+    const size = gun.scale * gun.inHand.size;
+    const object = new THREE.Group(), box = new THREE.Box3(), toGun = new THREE.Matrix4().makeScale(size, size, size).multiply(root.matrixWorld.clone().invert());
+    const mag = new THREE.Box3();
+    root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || (m as THREE.SkinnedMesh).isSkinnedMesh) return;
+        const was = m.material as THREE.MeshStandardMaterial;
+        let mat = plain.get(was) as THREE.MeshStandardMaterial | undefined;
+        if (!mat) plain.set(was, mat = was.clone());
+        mat.color.copy(was.color);
+        const copy = new THREE.Mesh(m.geometry, mat);
+        copy.matrixAutoUpdate = false;
+        copy.matrix.multiplyMatrices(toGun, m.matrixWorld);
+        copy.name = m.name;
+        copy.castShadow = true;
+        object.add(copy);
+        m.geometry.computeBoundingBox();
+        const b = m.geometry.boundingBox!.clone().applyMatrix4(copy.matrix);
+        box.union(b);
+        if (/^mag/i.test(m.name)) mag.union(b);
+    });
+    const at = (name: string) => {
+        const o = root.getObjectByName(name);
+        if (!o) throw new Error(`${gun.model}: no "${name}" joint`);
+        return o.getWorldPosition(new THREE.Vector3()).applyMatrix4(toGun);
+    };
+    const grip = ([wrist, middle, index, pinky]: readonly string[]): Grip => {
+        const w = at(wrist);
+        return { at: w, along: at(middle).sub(w).normalize(), thumb: at(index).sub(at(pinky)).normalize(), curl: 1.15 };
+    };
+    const muzzle = new THREE.Vector3(...gun.muzzle).multiplyScalar(size), right = grip(gun.grips.right), left = grip(gun.grips.left);
+    if (gun.inHand.cupped) {
+        left.at.copy(right.at).add(new THREE.Vector3(0.085, -0.045, 0.005));
+        left.along.set(-0.5, 0.12, 0.85).normalize();
+        left.thumb.set(0.1, 0.95, 0.2).normalize();
+    }
+    return {
+        object, right, left, muzzle,
+        butt: new THREE.Vector3(muzzle.x, muzzle.y, box.min.z),
+        magazine: mag.isEmpty() ? right.at.clone() : mag.getCenter(new THREE.Vector3()).setY(mag.min.y - 0.03),
+        back: gun.recoil.back, tilt: gun.recoil.tilt,
+    };
+}
+
 /** A soft star, drawn once. */
-function flashTexture(): THREE.Texture {
+export function flashTexture(): THREE.Texture {
     const n = 64, c = document.createElement('canvas');
     c.width = c.height = n;
     const g = c.getContext('2d')!;

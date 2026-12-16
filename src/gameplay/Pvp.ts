@@ -15,6 +15,14 @@ export const PvpConfig = {
     ramSafeSpeed: 6,
     ramDamagePerSpeed: 0.025,
     ramMaxDamage: 0.4,
+    /** Someone out of their car takes this many times the damage: from bullets, and from blasts. */
+    footBullets: 4,
+    footBlast: 2,
+    /** …and a bullet in the head this many times more again. */
+    footHead: 2.5,
+    /** Running them over: below this speed (m/s) it's a nudge; above it, health per extra m/s. */
+    runOverSafeSpeed: 4,
+    runOverPerSpeed: 0.08,
     /** Seconds before the same two cars can ram-hurt each other again (one crash, not one per frame). */
     ramCooldown: 1,
     /** Going down within this many seconds of a player's hit counts as their kill. */

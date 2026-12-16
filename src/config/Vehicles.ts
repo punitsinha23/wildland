@@ -32,6 +32,8 @@ export interface VehicleModelDef {
     wheels: string;
     /** Parts to remove (RegExp source), e.g. a baked smoke puff. */
     drop?: string;
+    /** Triangles wholly inside this box (car space) are cut out: e.g. a driver that's part of the model. */
+    cut?: { min: [number, number, number]; max: [number, number, number] };
     /** First-person eye (car space), if the measured one doesn't look right. */
     cockpit?: { x: number; y: number; z: number };
 
@@ -39,6 +41,9 @@ export interface VehicleModelDef {
     scale?: number;
     offset?: { x: number; y: number; z: number };
 }
+
+/** Where the driver sits (car space, m; +x is the left): the hips, and the middle of the steering wheel. `recline` in radians; `feet`: how far below the hips. */
+export interface DriverSeat { x: number; y: number; z: number; wheel: { y: number; z: number }; recline?: number; feet?: number }
 
 export interface VehicleDef {
     id: VehicleId;
@@ -48,6 +53,7 @@ export interface VehicleDef {
     blurb: string;
     /** 1–5, for the garage card's bars. */
     stats: { speed: number; grip: number; armour: number; fuel: number };
+    driver: DriverSeat;
     model: VehicleModelDef;
     /** Handling differences from the stock config. */
     tune: DeepPartial<VehicleConfigType>;
@@ -62,6 +68,7 @@ export const Vehicles: VehicleDef[] = [
         id: 'volga', name: 'Old Volga', price: 0,
         blurb: 'A rusty old sedan with a roof rack full of junk. Forgiving, honest, and nobody will miss the paint.',
         stats: { speed: 3, grip: 3, armour: 3, fuel: 3 },
+        driver: { x: 0.45, y: -0.15, z: 0.08, wheel: { y: 0.15, z: 0.6 } },
         model: {
             // Built by scripts/build-volga.mjs (wheels split out of the one-piece Sketchfab mesh).
             url: 'models/vehicles/volga.glb', autoFit: true, length: 5.6,
@@ -82,6 +89,7 @@ export const Vehicles: VehicleDef[] = [
         id: 'rangerover', name: 'Range Rover Classic', price: 1200,
         blurb: 'Heavy, tough and thirsty for distance: a big tank and thick steel.',
         stats: { speed: 3, grip: 3, armour: 4, fuel: 5 },
+        driver: { x: 0.45, y: 0.12, z: -0.14, wheel: { y: 0.42, z: 0.4 } },
         model: {
             url: 'models/vehicles/rangerover.glb', autoFit: true, length: 5.6,
             front: '^Tire1', wheels: '^(Tire|Rims)[1-4]',
@@ -102,6 +110,7 @@ export const Vehicles: VehicleDef[] = [
         id: 'ferrari', name: 'Ferrari BR20', price: 2500,
         blurb: 'Blisteringly fast on a trail, nervous on grass, and it hates being hit.',
         stats: { speed: 5, grip: 2, armour: 1, fuel: 2 },
+        driver: { x: 0.42, y: -0.3, z: -0.35, wheel: { y: 0.02, z: 0.2 }, recline: 0.35 },
         model: {
             url: 'models/vehicles/ferrari.fbx', autoFit: true, length: 5.6,
             front: '^FL_Wheel', wheels: '_Wheel$',
@@ -124,6 +133,7 @@ export const Vehicles: VehicleDef[] = [
         id: 'musclecar', name: 'Classic Muscle', price: 1800,
         blurb: 'A long, loud classic with a strong straight line and a wide stance.',
         stats: { speed: 4, grip: 3, armour: 3, fuel: 2 },
+        driver: { x: 0.41, y: -0.15, z: -0.3, wheel: { y: 0.13, z: 0.43 } },
         model: {
             url: 'models/vehicles/musclecar.glb', autoFit: true, length: 5.5,
             front: '^(Object_13|Object_14|Object_15|Object_21|Object_22|Object_23)$',
@@ -143,6 +153,7 @@ export const Vehicles: VehicleDef[] = [
         id: 'dcc', name: 'DCC Rally', price: 2200,
         blurb: 'A nimble rally build with four-wheel grip and room for rough trails.',
         stats: { speed: 4, grip: 5, armour: 2, fuel: 3 },
+        driver: { x: 0.29, y: -0.12, z: -0.3, wheel: { y: 0.2, z: 0.2 }, feet: -0.02 },
         model: {
             url: 'models/vehicles/dcc.glb', autoFit: true, length: 5.0,
             front: '^wheel_F[LR]', wheels: '^wheel_(BL|BR|FL|FR)',
@@ -162,6 +173,7 @@ export const Vehicles: VehicleDef[] = [
         id: 'police', name: 'Police Interceptor', price: 2600,
         blurb: 'A heavy pursuit sedan with tough bodywork and a long wheelbase.',
         stats: { speed: 4, grip: 3, armour: 4, fuel: 3 },
+        driver: { x: 0.42, y: -0.12, z: 0.06, wheel: { y: 0.24, z: 0.55 } },
         model: {
             url: 'models/vehicles/policecar.glb', autoFit: true, length: 6.0,
             front: '^CrownVic.*Ft', wheels: '^CrownVic.*Wheel.*(Ft|Bk).*[LR]',
@@ -188,7 +200,8 @@ export const Vehicles: VehicleDef[] = [
         // so its wheel centres sit at the shared y ≈ −0.45, and moved back so the axles straddle the
         // centre of mass (z = 0) and share the load evenly. Rescale: multiply every x/z and every
         // height above −0.45 by the same factor.
-        model: { url: 'models/vehicles/ural.glb', autoFit: false, length: 7.4, wheels: 'wheel', offset: { x: 0, y: -0.693, z: -0.347 } },
+        driver: { x: 0.43, y: 0.42, z: 0.98, wheel: { y: 0.78, z: 1.5 } },
+        model: { url: 'models/vehicles/ural.glb', autoFit: false, length: 7.4, wheels: 'wheel', offset: { x: 0, y: -0.693, z: -0.347 }, cut: { min: [0.1, 0.35, 0.74], max: [0.8, 1.36, 1.42] } },
         tune: {
             name: 'Ural Truck', mass: 3600,
             model: { tandem: 0.694, rimColor: 0x4b5735 },

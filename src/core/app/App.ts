@@ -24,6 +24,7 @@ import { applyBrightness, loadSettings, saveSettings, type PlayerSettings } from
 import { MainMenu } from '@/ui/MainMenu';
 import { LoadingScreen } from '@/ui/LoadingScreen';
 import { PauseMenu } from '@/ui/PauseMenu';
+import { CreditsScreen } from '@/ui/CreditsScreen';
 import { SettingsMenu } from '@/ui/SettingsMenu';
 import { GameOverScreen } from '@/ui/GameOver';
 import { BestScreen } from '@/ui/BestScreen';
@@ -94,6 +95,7 @@ export class App {
     private pausedFrom: 'playing' | 'wrecked' | 'spectating' = 'playing';
     private bestScreen = new BestScreen();
     private guide = new GuideScreen();
+    private credits = new CreditsScreen();
     /** Coins, upgrades and personal bests kept between runs (M8). */
     private progress: Progress = loadProgress();
     private garage: Garage;
@@ -156,7 +158,7 @@ export class App {
             hasSave: () => this.runSaved && !!this.saved,
             hasUnsaved: () => this.unsavedCoins() > 0,
         });
-        this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings());
+        this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings(), () => this.credits.open(() => {}));
         applyBrightness(this.settings);
         this.gameOver = new GameOverScreen(() => this.restart(), () => this.openGarage(), () => this.toMenu());
         this.results = new MatchResults(() => this.backToLobby(), () => { this.results.hide(); this.toMenu(); });
@@ -466,6 +468,7 @@ export class App {
         if (this.settingsMenu.visible) { this.settingsMenu.close(); return; }
         if (this.garage.visible) { this.garage.close(); return; }
         if (this.bestScreen.visible) { this.bestScreen.close(); return; }
+        if (this.credits.visible) { this.credits.close(); return; }
         if (this.guide.visible) { this.guide.hide(); return; } // Esc: back without starting
         const state = this.game?.state;
         if (state === 'playing' || state === 'wrecked' || state === 'spectating') this.pause();

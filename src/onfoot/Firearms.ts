@@ -22,6 +22,8 @@ export class Firearms {
     get holstered(): boolean { return this.away; }
     get gun(): FootGun { return FootGuns[this.active]; }
     get reloading(): boolean { return this.reloadLeft > 0; }
+    /** How far a reload has got (0 … 1), or null. */
+    get reloadProgress(): number | null { return this.reloading ? 1 - this.reloadLeft / this.gun.reloadSeconds : null; }
 
     /**
      * Half-angle (radians) of the cone the next bullet goes in. `motion`: 0 standing, 1 walking,

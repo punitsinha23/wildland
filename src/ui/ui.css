@@ -24,6 +24,7 @@ canvas { display: block; }
 .layer.dim { background: rgba(6, 8, 7, 0.55); backdrop-filter: blur(3px); }
 /* Overlays opened from a menu (settings, credits, guide) always sit above it, whatever order they were created in. */
 .layer.settings, .layer.credits, .layer.guide, .layer.garage, .layer.best-screen { z-index: 30; }
+.layer.credits { z-index: 31; } /* opened from the settings */
 
 /* ---------- panels & buttons ---------- */
 .panel {
@@ -117,6 +118,7 @@ kbd {
 .keybtn { font: 600 13px var(--ui-mono); min-width: 74px; padding: 7px 10px; }
 .keybtn.listening { border-color: var(--ui-accent); color: var(--ui-accent-hi); }
 .settings-footer { display: flex; justify-content: space-between; gap: 10px; margin-top: 20px; }
+.settings-buttons { display: flex; gap: 10px; align-items: center; margin-left: auto; }
 
 /* ---------- pause / game over ---------- */
 .pause .panel, .game-over .panel { width: 360px; text-align: center; }
@@ -274,6 +276,7 @@ kbd {
 .tc-camera, .tc-holster { bottom: var(--edge-b); }
 .tc-switch { bottom: calc(var(--edge-b) + var(--u) * 0.84 + var(--gap)); }
 .tc-car { bottom: calc(var(--edge-b) + (var(--u) * 0.84 + var(--gap)) * 2); }
+.on-foot .tc-camera { bottom: calc(var(--edge-b) + (var(--u) * 0.84 + var(--gap)) * 3); }
 .tc-fire { right: var(--edge-r); bottom: calc(var(--edge-b) + var(--u) * 1.15 + var(--gap)); }
 .tc-grenade { right: calc(var(--edge-r) + var(--u) * 1.15 + var(--gap)); bottom: calc(var(--edge-b) + var(--u) * 1.15 + var(--gap)); }
 .tc-jump { right: calc(var(--edge-r) + var(--u) * 1.55 + var(--gap)); bottom: var(--edge-b); }

@@ -113,7 +113,6 @@ export class TouchControls {
         this.el.classList.toggle('on-foot', onFoot);
         this.stick.setVisible(onFoot);
         for (const b of this.driving) this.show(b, !onFoot);
-        this.show(this.camera, !onFoot);
         this.show(this.jump, onFoot);
         this.show(this.holster, onFoot);
     }

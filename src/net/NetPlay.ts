@@ -7,8 +7,8 @@ import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { Vehicle } from '@/vehicle/Vehicle';
 import type { SurfaceQuery } from '@/vehicle/VehiclePhysics';
 import type { NetSession } from '@/net/NetSession';
-import { packCar, PLAYER_COLORS, unpackCar, type GameMsg, type MatchInfo } from '@/net/Protocol';
-import { RemoteCars, RemotePlayer } from '@/net/RemotePlayer';
+import { packCar, PLAYER_COLORS, unpackCar, type FootState, type GameMsg, type MatchInfo } from '@/net/Protocol';
+import { RemoteCars, RemotePlayer, type RemoteBodies } from '@/net/RemotePlayer';
 import type { CarHits, ZombieManager, ZombieReport, ZombieTarget } from '@/gameplay/zombies/ZombieManager';
 import type { FriendPlace } from '@/gameplay/Respawn';
 
@@ -35,6 +35,10 @@ export interface NetPlayDeps {
     /** The local player's car. */
     vehicle: () => Vehicle;
     health: () => number;
+    /** Ourselves out of the car (WORLD), or null at the wheel. */
+    foot: () => FootState | null;
+    /** Friends' soldiers. */
+    bodies: RemoteBodies;
     dayNight: DayNight;
     weather: Weather;
     /** The horde (the host runs it and sends it out). */
@@ -111,7 +115,7 @@ export class NetPlay {
         if (this.isHost) this.sendHorde(dt);
         // Friends' cars.
         const headlights = this.deps.dayNight.state.headlights;
-        for (const r of this.remotes.values()) r.update(now, Math.max(dt, 1 / 120), this.deps.origin, headlights);
+        for (const r of this.remotes.values()) r.update(now, Math.max(dt, 1 / 120), this.deps.origin, headlights, this.deps.dayNight.state.daylight);
         this.updateTags(showTags);
     }
 
@@ -125,10 +129,10 @@ export class NetPlay {
         for (const r of this.remotes.values()) {
             const car = r.car;
             if (!car || !r.shown) continue;
-            const p = car.root.position;
-            _fwd.set(0, 0, 1).applyQuaternion(car.root.quaternion);
+            const p = r.place, f = r.state.foot;
+            _fwd.set(0, 0, 1).applyQuaternion(r.turn);
             ids.push(r.id);
-            out.push({ x: p.x, y: p.y, z: p.z, yaw: Math.atan2(_fwd.x, _fwd.z), vx: r.state.vx, vz: r.state.vz });
+            out.push({ x: p.x, y: p.y, z: p.z, yaw: Math.atan2(_fwd.x, _fwd.z), vx: (f ?? r.state).vx, vz: (f ?? r.state).vz, foot: !!f });
         }
     }
 
@@ -164,10 +168,10 @@ export class NetPlay {
     /** Battle: players can hurt each other, one life each. */
     get battle(): boolean { return this.match.mode === 'battle'; }
 
-    /** Friends' cars that can be hit right now: drawn, and not wrecked. */
+    /** Friends who can be hit right now, in their cars or on foot: drawn, and not down. */
     targetable(): RemotePlayer[] {
         const out: RemotePlayer[] = [];
-        for (const r of this.remotes.values()) if (r.shown && r.car && r.state.health > 0) out.push(r);
+        for (const r of this.remotes.values()) if (r.shown && r.car && r.alive) out.push(r);
         return out;
     }
 
@@ -183,14 +187,13 @@ export class NetPlay {
         return { name: p?.name || 'Someone', color: PLAYER_COLORS[(p?.seat ?? 0) % PLAYER_COLORS.length] };
     }
 
-    /** Where each friend's car is now (WORLD), its heading and health: for respawning next to one. */
+    /** Where each friend (in their car or on foot) is now (WORLD), its heading and health: for respawning next to one. */
     friendPlaces(): FriendPlace[] {
         const out: FriendPlace[] = [];
         for (const r of this.remotes.values()) {
             if (!r.shown) continue;
-            const s = r.state;
-            _fwd.set(0, 0, 1).applyQuaternion(_q.set(s.qx, s.qy, s.qz, s.qw));
-            out.push({ x: s.x, z: s.z, yaw: Math.atan2(_fwd.x, _fwd.z), health: s.health });
+            _fwd.set(0, 0, 1).applyQuaternion(r.turn);
+            out.push({ ...{ x: r.world.x, z: r.world.z }, yaw: Math.atan2(_fwd.x, _fwd.z), health: r.alive ? Math.max(0.01, r.state.health) : 0 });
         }
         return out;
     }
@@ -200,7 +203,7 @@ export class NetPlay {
         const out: FriendMarker[] = [];
         for (const r of this.remotes.values()) {
             if (!r.shown) continue;
-            const dx = r.state.x - carWX, dz = r.state.z - carWZ;
+            const dx = r.world.x - carWX, dz = r.world.z - carWZ;
             out.push({ id: -r.id, bearing: bearing(dx, dz), distance: Math.hypot(dx, dz), hostile: false, friend: r.color });
         }
         return out;
@@ -225,7 +228,7 @@ export class NetPlay {
         for (const r of this.remotes.values()) {
             if (!r.car || !r.shown) continue;
             if (zombies) {
-                const p = r.car.root.position;
+                const p = r.place;
                 this.session.send({ k: 'zs', s: zombies.snapshot(p.x, p.z, HORDE_RANGE, (x) => o.toWorldX(x), (z) => o.toWorldZ(z)) }, r.id);
             }
             const b = this.hurts.get(r.id);
@@ -250,11 +253,13 @@ export class NetPlay {
         const v = this.deps.vehicle();
         const p = v.position, q = v.quaternion, lv = v.body.linvel();
         const front = v.physics.wheels.find((w) => w.isFront);
+        const foot = this.deps.foot();
+        if (foot && !moving) foot.vx = foot.vz = 0;
         this.session.send({ k: 'car', ts: Math.round(now), s: packCar({
             x: this.deps.origin.toWorldX(p.x), y: p.y, z: this.deps.origin.toWorldZ(p.z),
             qx: q.x, qy: q.y, qz: q.z, qw: q.w,
             vx: moving ? lv.x : 0, vy: moving ? lv.y : 0, vz: moving ? lv.z : 0,
-            steer: front?.steerAngle ?? 0, speed: moving ? v.physics.speed : 0, health: this.deps.health(),
+            steer: front?.steerAngle ?? 0, speed: moving ? v.physics.speed : 0, health: this.deps.health(), foot,
         }) });
     }
 
@@ -297,7 +302,7 @@ export class NetPlay {
             if (p.id === this.session.myId) continue;
             const r = this.remotes.get(p.id);
             if (r) { r.name = p.name; r.seat = p.seat; continue; }
-            this.remotes.set(p.id, new RemotePlayer(p, this.cars));
+            this.remotes.set(p.id, new RemotePlayer(p, this.cars, this.deps.bodies));
             this.onPlayerJoined?.(p.id);
         }
     }
@@ -305,7 +310,7 @@ export class NetPlay {
     /** Name tags over friends' cars (DOM, placed by projecting the roof to the screen). */
     private updateTags(show: boolean): void {
         const cam = this.deps.camera;
-        const local = this.deps.vehicle().position;
+        const o = this.deps.origin, me = this.deps.foot(), local = me ? _me.set(o.toRenderX(me.x), me.y, o.toRenderZ(me.z)) : this.deps.vehicle().position;
         const w = innerWidth, hgt = innerHeight;
         const connected = new Set(this.session.players.filter((p) => p.connected).map((p) => p.id));
         for (const r of this.remotes.values()) {
@@ -318,8 +323,8 @@ export class NetPlay {
             }
             const car = r.car;
             if (!show || !car || !r.shown) { tag.el.hidden = true; continue; }
-            const d = car.root.position.distanceTo(local);
-            _v.copy(car.root.position).setY(car.root.position.y + 2.4).project(cam);
+            const d = r.place.distanceTo(local);
+            _v.copy(r.place).setY(r.place.y + (r.onFoot ? 1.25 : 2.4)).project(cam);
             if (d > TAG_RANGE || _v.z > 1 || _v.z < -1 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { tag.el.hidden = true; continue; }
             tag.el.hidden = false;
             tag.el.style.color = r.color;
@@ -334,6 +339,6 @@ export class NetPlay {
 
 const _v = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
-const _q = new THREE.Quaternion();
+const _me = new THREE.Vector3();
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const r2 = (v: number) => Math.round(v * 100) / 100;

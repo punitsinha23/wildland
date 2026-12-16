@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanCode, cleanName, packCar, unpackCar, type CarState } from '@/net/Protocol';
+import { cleanCode, cleanName, packCar, unpackCar, type CarState, type FootState } from '@/net/Protocol';
 import { emptyCar, INTERP_DELAY_MS, MAX_EXTRAPOLATE_MS, SnapshotBuffer } from '@/net/SnapshotBuffer';
 
 const car = (x: number, vx = 0): CarState => ({ ...emptyCar(), x, vx });
@@ -99,5 +99,32 @@ describe('a paused friend', () => {
             }
         }
         expect(max - min).toBeGreaterThan(0.5); // metres of jitter: why paused cars now send zero velocity
+    });
+});
+
+describe('a friend on foot', () => {
+    const foot = (over: Partial<FootState> = {}): FootState => ({
+        x: 1, y: 2, z: 3, yaw: 0, pitch: 0.1, vx: 2, vz: 0, grounded: true, aiming: false, dead: false, gun: 1, reload: -1, shots: 4, throws: 2, ...over,
+    });
+    it('survives the trip, and a driver has none', () => {
+        const f = foot({ aiming: true, gun: 2, reload: 0.5 });
+        expect(unpackCar(packCar({ ...emptyCar(), foot: f }))!.foot).toEqual(f);
+        expect(unpackCar(packCar({ ...emptyCar(), foot: foot({ dead: true, grounded: false }) }))!.foot).toMatchObject({ dead: true, grounded: false, aiming: false });
+        expect(unpackCar(packCar(emptyCar()))!.foot).toBeNull();
+    });
+    it('moves smoothly between two states and turns the short way round', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        b.push(0, { ...emptyCar(), foot: foot({ x: 0, yaw: 3.1 }) }, 0);
+        b.push(100, { ...emptyCar(), foot: foot({ x: 2, yaw: -3.1 }) }, 100);
+        b.sample(50 + INTERP_DELAY_MS, out);
+        expect(out.foot!.x).toBeCloseTo(1);
+        expect(Math.cos(out.foot!.yaw)).toBeCloseTo(-1, 2);
+    });
+    it('is gone once they get back in', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        b.push(0, { ...emptyCar(), foot: foot() }, 0);
+        b.push(100, emptyCar(), 100);
+        b.sample(100 + INTERP_DELAY_MS, out);
+        expect(out.foot).toBeNull();
     });
 });

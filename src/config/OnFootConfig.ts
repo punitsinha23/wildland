@@ -43,6 +43,10 @@ export interface FootGun {
     muzzle: [number, number, number];
     /** The little scope: which part of the model it's mounted on, where its middle is, and its size (1 = 18 cm long). */
     scope: { on: string; at: [number, number, number]; size: number };
+    /** The model's hand joints (wrist, and the roots of the middle, index and little fingers): where the third-person body holds it. */
+    grips: Record<'left' | 'right', [string, string, string, string]>;
+    /** Third person: the gun this much smaller than it looks up close, and the left hand cupped under the right one (its own is away from the gun). */
+    inHand: { size: number; cupped: boolean };
 }
 
 export const FootGuns: Record<FootGunId, FootGun> = {
@@ -53,6 +57,11 @@ export const FootGuns: Record<FootGunId, FootGun> = {
             spread: { base: 0.003, perShot: 0.0045, max: 0.04, moving: 0.012, settle: 6 } },
         scale: 1, eye: [0.011, 1.539, -0.101], muzzle: [-0.06, 1.475, 0.64],
         scope: { on: 'Main_M4_D_0', at: [-0.06, 1.522, 0.24], size: 0.62 },
+        grips: {
+            left: ['LeftHand_028', 'LeftHandMiddle1_037', 'LeftHandIndex1_033', 'LeftHandPinky1_045'],
+            right: ['RightHand_05', 'RightHandMiddle1_014', 'RightHandIndex1_010', 'RightHandPinky1_022'],
+        },
+        inHand: { size: 1, cupped: false },
     },
     pistol: {
         id: 'pistol', name: 'Pistol', model: 'models/hands/pistol.glb', magazine: 9, unlimited: true,
@@ -61,6 +70,11 @@ export const FootGuns: Record<FootGunId, FootGun> = {
             spread: { base: 0.004, perShot: 0.012, max: 0.035, moving: 0.01, settle: 5 } },
         scale: 0.01, eye: [8, 20, -34], muzzle: [0, 11, 29],
         scope: { on: 'base_talon_0', at: [0, 11.1, 7], size: 0.6 },
+        grips: {
+            left: ['L_wrist_04', 'L_middle1_012', 'L_point1_08', 'L_pink1_021'],
+            right: ['R_wrist_027', 'R_middle1_036', 'R_point1_032', 'R_pink1_045'],
+        },
+        inHand: { size: 0.78, cupped: true },
     },
 };
 
@@ -135,6 +149,8 @@ export const OnFootConfig = {
         breathResting: 0.7,
         breathRange: 0.35,
     },
+    /** Third person: the crosshair is lined up with whatever is this near (m). */
+    aimReach: 90,
     /** Touch screens: a shot this close to a zombie (radians) still counts, as thumbs aim roughly. */
     touchAimAssist: 0.1,
 };

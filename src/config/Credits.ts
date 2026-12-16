@@ -12,6 +12,7 @@ export interface Credit {
 }
 
 export const Credits: Credit[] = [
+    { what: 'Soldier (you)', title: 'Army Man', author: 'Darksider Crood', url: 'https://sketchfab.com/3d-models/army-man-01600c5a02ce4b13a7e2f02bfa70ef6a', licence: 'CC-BY-4.0 (given a skeleton and scaled down)' },
     { what: 'Starter car (Old Volga)', title: 'Old Car post-apocaluptic', author: 'KIFIR', url: 'https://sketchfab.com/3d-models/old-car-post-apocaluptic-2d9974c64d74454e9b3d8107fc715ea9', licence: 'CC-BY-4.0' },
     { what: 'First-person M4 and hands', title: 'M4 - FPS Weapon Animations Pack (v.1)', author: 'BarcodeGames', url: 'https://sketchfab.com/3d-models/m4-fps-weapon-animations-pack-v1-662fc74dda2646cfb48fc610705768ef', licence: 'CC-BY-4.0' },
     { what: 'First-person pistol and hands', title: 'animated pistol', author: 'DJMaesen', url: 'https://sketchfab.com/3d-models/animated-pistol-30d1b612b2334a8294b02692b8c10cf1', licence: 'CC-BY-4.0' },

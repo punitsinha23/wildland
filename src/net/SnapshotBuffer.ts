@@ -42,7 +42,7 @@ export class SnapshotBuffer {
         // Drop snapshots we're fully past (keep one before t to interpolate from).
         while (snaps.length > 2 && snaps[1].t <= t) snaps.shift();
         const a = snaps[0];
-        if (t <= a.t) { Object.assign(out, a.s); return true; }
+        if (t <= a.t) { Object.assign(out, a.s); out.foot = a.s.foot ?? null; return true; }
         const b = snaps[1];
         if (b && t <= b.t) {
             lerpCar(a.s, b.s, (t - a.t) / (b.t - a.t), out);
@@ -55,6 +55,8 @@ export class SnapshotBuffer {
         out.x += last.s.vx * ahead;
         out.y += last.s.vy * ahead;
         out.z += last.s.vz * ahead;
+        const f = last.s.foot;
+        out.foot = f ? { ...f, x: f.x + f.vx * ahead, z: f.z + f.vz * ahead } : null;
         return true;
     }
 }
@@ -70,9 +72,14 @@ export function lerpCar(a: CarState, b: CarState, k: number, out: CarState): voi
     let qx = l(a.qx, sgn * b.qx), qy = l(a.qy, sgn * b.qy), qz = l(a.qz, sgn * b.qz), qw = l(a.qw, sgn * b.qw);
     const n = Math.hypot(qx, qy, qz, qw) || 1;
     qx /= n; qy /= n; qz /= n; qw /= n;
+    const f = a.foot, g = b.foot;
+    out.foot = f && g ? {
+        ...g, x: l(f.x, g.x), y: l(f.y, g.y), z: l(f.z, g.z), vx: l(f.vx, g.vx), vz: l(f.vz, g.vz), pitch: l(f.pitch, g.pitch),
+        yaw: f.yaw + Math.atan2(Math.sin(g.yaw - f.yaw), Math.cos(g.yaw - f.yaw)) * k,
+    } : g ?? null;
     out.qx = qx; out.qy = qy; out.qz = qz; out.qw = qw;
 }
 
 export function emptyCar(): CarState {
-    return { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, vx: 0, vy: 0, vz: 0, steer: 0, speed: 0, health: 1 };
+    return { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, vx: 0, vy: 0, vz: 0, steer: 0, speed: 0, health: 1, foot: null };
 }
