@@ -311,6 +311,9 @@ export class Game {
     private bite = 0;
     private bittenAt = 0;
     private clawing = 0;
+    /** Zombies clawing at you, or at the car you're in, right now; and seconds to the next tug they give the view. */
+    private attackers = 0;
+    private tugTimer = 0;
     private heartTimer = 0;
     private unhurtTime = 0;
     /** Carried in the hand at night. On only while the car's headlights are off, so there's never more than one spotlight. */
@@ -1346,6 +1349,7 @@ export class Game {
         if (this.net) r.others.forEach((h, i) => this.net!.queueHurt(this.netTargetIds[i], h));
         // Our own truck while paused or wrecked (multiplayer keeps the horde going): no shoving it about.
         if (this._state !== 'playing') r.slowdown = 0;
+        this.attackers = r.attackers;
         if (walker) {
             // A person, not a truck: claws hurt far more.
             const hurt = r.attackers * OnFootConfig.clawPerSecond * dt;
@@ -1435,6 +1439,7 @@ export class Game {
         for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
         const fresh = performance.now() - this.netGrabsAt < 300;
         this.horde = dt > 0 && fresh && this._state === 'playing' ? this.netGrabs : [];
+        this.attackers = fresh ? this.netGrabs.filter((c) => c.grab).length : 0;
     }
 
     /**
@@ -2628,6 +2633,15 @@ export class Game {
         near.update(dt, health);
         this.audio?.setNearDeath(near.level, near.scale);
         this.followCam.setHeld(this.clawing / 3);
+        // Zombies on you: the screen's edges stay red, and the view is tugged about, more the more there are.
+        const many = this.cheats.invincible || this.shielded || health <= 0 ? 0 : this.attackers;
+        this.hud.setMauled(many ? Math.min(1, 0.4 + 0.12 * (many - 1)) : 0);
+        this.tugTimer -= dt;
+        if (many && this.tugTimer <= 0) {
+            this.tugTimer = 0.4 + Math.random() * 0.3;
+            this.followCam.shake(Math.min(0.16, 0.05 + 0.02 * many));
+            if (!this.walker) this.followCam.jolt(Math.random() * 2 - 1, Math.min(0.4, 0.14 + 0.05 * many)); // on foot every bite does this
+        }
         // Your heart: faster and louder the less is left.
         this.heartTimer -= dt;
         const fear = Math.max(near.level * 0.8, 1 - health / OnFootConfig.heartbeatBelow);
@@ -2664,7 +2678,8 @@ export class Game {
         this.lowerScope();
         this.nearDeath.reset();
         this.audio?.setNearDeath(0, 1);
-        this.bite = this.clawing = this.heartTimer = 0;
+        this.bite = this.clawing = this.attackers = this.tugTimer = this.heartTimer = 0;
+        this.hud.setMauled(0);
         this.followCam.steady();
     }
 

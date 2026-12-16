@@ -156,6 +156,9 @@ export class HUD {
     private awardTimer = 0;
     private prompts = h('div', { class: 'prompts' });
     private hurtLevel = 0;
+    /** The red edges while zombies are at you: how strong they should be (0…1), and are. */
+    private mauled = 0;
+    private mauledLevel = 0;
     private hitArrow = h('div', { class: 'hit-arrow' });
     private hitArrowLevel = 0;
     /** Multiplayer: who wrecked whom, newest at the bottom. */
@@ -249,9 +252,11 @@ export class HUD {
         this.marker.hidden = this.markerLabel.hidden = !s.target;
         this.updateRivalMarkers(s.rivals, b);
 
-        if (this.hurtLevel > 0) {
+        if (this.hurtLevel > 0 || this.mauledLevel > 0 || this.mauled > 0) {
             this.hurtLevel = Math.max(0, this.hurtLevel - dt * 1.8);
-            this.hurt.style.opacity = String(this.hurtLevel);
+            // In quickly, out slowly.
+            this.mauledLevel = this.mauled > this.mauledLevel ? Math.min(this.mauled, this.mauledLevel + dt * 4) : Math.max(this.mauled, this.mauledLevel - dt * 1.2);
+            this.hurt.style.opacity = String(Math.max(this.hurtLevel, this.mauledLevel));
         }
 
         if (this.hitArrowLevel > 0) {
@@ -418,6 +423,9 @@ export class HUD {
     beat(strength: number): void {
         this.pulse.animate([{ opacity: 0 }, { opacity: strength, offset: 0.18 }, { opacity: strength * 0.45, offset: 0.36 }, { opacity: strength * 0.75, offset: 0.48 }, { opacity: 0 }], { duration: 620, easing: 'ease-out' });
     }
+
+    /** Zombies are clawing at you: red edges for as long as they do, `strength` 0…1 (0 = nobody). */
+    setMauled(strength: number): void { this.mauled = strength; }
 
     /** Dark red flash at the screen edges; `amount` is the health lost (0..1). */
     flashDamage(amount: number): void {
