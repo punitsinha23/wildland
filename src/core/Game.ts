@@ -89,6 +89,11 @@ import type { MatchInfo } from '@/net/Protocol';
 const DRIVING_DV = 2;
 /** Velocity change beyond DRIVING_DV (m/s in 0.2 s) that counts as a hit and starts measuring a crash. */
 const HIT_TRIGGER = 2.5;
+/** A crash is over once it hasn't got worse for this long (s); you hear it by then, or this long after it began. */
+const HIT_SETTLED = 0.05;
+const HIT_HEARD = 0.08;
+/** Seconds a crash is followed in all. */
+const HIT_WINDOW = 0.5;
 /** How far the tyres keep printing blood after a kill. */
 const BLOODY_TIRE_METRES = 30;
 const _screen = new THREE.Vector3();
@@ -251,8 +256,8 @@ export class Game {
     // Impact detection (landing thuds now; damage in M6).
     private airTime = 0;
     private fallSpeed = 0;
-    /** The crash being measured right now (see detectImpacts). */
-    private hit = { open: false, timer: 0, cooldown: 0, crash: 0, landing: 0, refX: 0, refZ: 0 };
+    /** The crash being measured right now (see detectImpacts): `still` seconds it hasn't grown, `charged` the damage already taken for it. */
+    private hit = { open: false, timer: 0, cooldown: 0, crash: 0, landing: 0, refX: 0, refZ: 0, still: 0, charged: 0, told: false };
     /** Horizontal velocity over the last 0.2 s (x, z pairs), for crash detection. */
     private velHistory = new Float32Array(12 * 2);
     private velIndex = 0;
@@ -826,7 +831,7 @@ export class Game {
         });
         this.events.on('damage', (e) => {
             this.hud.flashDamage(e.amount);
-            if (e.player) this.feelWound(e.amount);
+            if (e.player) this.feelWound(e.amount, e.crash);
             else this.followCam.jolt(0, Math.min(0.5, 0.12 + e.amount * 3)); // the car took it: you're thrown about a little
         });
         this.events.on('zombieKilled', (e) => {
@@ -1269,7 +1274,8 @@ export class Game {
      * (hard braking, sharp turns) can't change it by more than ~2 m/s in that time, so
      * anything beyond that is a hit. Each crash is one event: when a hit is detected we keep
      * the velocity from just before it, follow the crash for half a second measuring the
-     * whole change against that velocity, then charge damage once. Landings use how fast
+     * whole change against that velocity. Damage is charged once the blow is over, and at the
+     * end for anything a second knock added. Landings use how fast
      * the truck was falling when it touched down.
      */
     private detectImpacts(dt: number): void {
@@ -1299,28 +1305,41 @@ export class Game {
         hit.cooldown -= dt;
         if (!hit.open && hit.cooldown <= 0 && (recent > HIT_TRIGGER || landing > d.safeLandingSpeed * 0.5)) {
             hit.open = true;
-            hit.timer = 0.5;
-            hit.crash = hit.landing = 0;
+            hit.timer = HIT_WINDOW;
+            hit.crash = hit.landing = hit.still = hit.charged = 0;
+            hit.told = false;
             hit.refX = oldX; // velocity before the hit
             hit.refZ = oldZ;
             this.audio?.impact(Math.max((landing - 3) / 12, (recent + 4) / 16));
         }
         if (!hit.open) return;
 
-        hit.crash = Math.max(hit.crash, Math.hypot(v.x - hit.refX, v.z - hit.refZ) - DRIVING_DV);
+        const crash = Math.hypot(v.x - hit.refX, v.z - hit.refZ) - DRIVING_DV;
+        hit.still = crash > hit.crash + 0.3 || landing > hit.landing ? 0 : hit.still + dt;
+        hit.crash = Math.max(hit.crash, crash);
         hit.landing = Math.max(hit.landing, landing);
         hit.timer -= dt;
-        if (hit.timer > 0) return;
-        hit.open = false;
-        hit.cooldown = 0.25; // the 0.2 s history still remembers this crash; don't count it twice
-        // Solid crashes (not landings) get the crunch sound, louder the harder they were.
-        if (hit.crash > d.safeCrashSpeed) this.audio?.crash(Math.min(1, (hit.crash - d.safeCrashSpeed) / 15));
-        const damage = this.cheats.invincible || this.shielded ? 0 : crashDamage(hit.crash, hit.landing, d);
-        this.lastHit = { crash: hit.crash, landing: hit.landing, damage };
+        // The blow is over as soon as it stops growing: that's when you hear and feel it. The rest of
+        // the half second only adds what a second knock (bounced into a wall, say) still does.
+        const last = hit.timer <= 0;
+        if (!last && (hit.told || (hit.still < HIT_SETTLED && hit.timer > HIT_WINDOW - HIT_HEARD))) return;
+        if (!hit.told) {
+            hit.told = true;
+            // Solid crashes (not landings) get the crunch sound, louder the harder they were.
+            if (hit.crash > d.safeCrashSpeed) this.audio?.crash(Math.min(1, (hit.crash - d.safeCrashSpeed) / 15));
+        }
+        if (last) {
+            hit.open = false;
+            hit.cooldown = 0.25; // the 0.2 s history still remembers this crash; don't count it twice
+        }
+        const total = this.cheats.invincible || this.shielded ? 0 : crashDamage(hit.crash, hit.landing, d);
+        const damage = Math.max(0, total - hit.charged);
+        hit.charged = Math.max(hit.charged, total);
+        this.lastHit = { crash: hit.crash, landing: hit.landing, damage: hit.charged };
         if (damage > 0) {
             const lost = applyDamage(this.stats, damage * VehicleConfig.durability.damageTaken);
             if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
-            if (lost > 0) this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor);
+            if (lost > 0) this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor, true);
         }
     }
 
@@ -1427,7 +1446,7 @@ export class Game {
         for (const e of r.explosions) this.detonate(e.x, e.y, e.z, 'crawler');
         // Claws tick every frame; the screen flashes in visible steps, not 60 tiny ones.
         this.hurtLocal(r.damage, r.kills.length > 0);
-        if (!this.walker && !this.broken && !this.shielded && r.damage > 0) this.hurtPlayer(r.damage * OnFootConfig.vehicleInjuryFactor);
+        if (!this.walker && !this.broken && !this.shielded && r.damage > 0) this.hurtPlayer(r.damage * OnFootConfig.vehicleInjuryFactor, true); // they're at the car, not at you
     }
 
     /**
@@ -1491,7 +1510,7 @@ export class Game {
             else if (!this.cheats.invincible && !this.shielded) {
                 const lost = applyDamage(this.stats, ex.crawlerDamage * k * VehicleConfig.durability.damageTaken);
                 if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
-                this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor);
+                this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor, true);
             }
             // Shove: away from the blast and a little up, at a point offset towards the blast (it rocks the truck).
             const nx = d > 0.1 ? (car.x - x) / d : 0, nz = d > 0.1 ? (car.z - z) / d : 0;
@@ -1548,7 +1567,7 @@ export class Game {
         else if (r.damage > 0 && !this.cheats.invincible) {
             const lost = applyDamage(this.stats, r.damage * VehicleConfig.durability.damageTaken);
             if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
-            this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor);
+            this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor, true);
         }
         for (const k of r.kills) this.rivalDied(k.rival, k.byPlayer);
         this.rivalsVsZombies(dt);
@@ -1986,7 +2005,7 @@ export class Game {
 
         // How a run ends.
         if (this.footHealth <= 0) {
-            this.audio?.agony();
+            if (this.walker || this.broken) this.audio?.agony(); // no cry in a crash
             this.wreck('You did not survive');
             return;
         }
@@ -2653,12 +2672,13 @@ export class Game {
     }
 
     /** You've been hurt (`amount` 0…1): the head knocked aside, the sound of it; and perhaps the moment time slows down. */
-    private feelWound(amount: number): void {
+    private feelWound(amount: number, crash = false): void {
         if (!this.net && this.nearDeath.hurt(this.footHealth)) {
             this.stamina.secondWind(OnFootConfig.nearDeath.wind);
-            this.audio?.agony();
+            if (!crash) this.audio?.agony();
             this.audio?.ringing(OnFootConfig.nearDeath.seconds + 1);
         }
+        if (crash) return; // thrown about with the car; nobody bit you
         // Several at once would be one long blur: a bite at a time.
         const now = this.time.elapsedReal;
         if (now - this.bittenAt < 0.32) return;
@@ -2683,15 +2703,15 @@ export class Game {
         this.followCam.steady();
     }
 
-    /** Hurt the player on foot (0..1), flashing the screen in visible steps. */
-    private hurtPlayer(amount: number): void {
+    /** Hurt the player on foot (0..1), flashing the screen in visible steps. `crash`: by the car hitting something. */
+    private hurtPlayer(amount: number, crash = false): void {
         if (amount <= 0 || this.cheats.invincible || this._state !== 'playing') return;
         amount *= this.nearDeath.harm;
         this.footHealth = Math.max(0, this.footHealth - amount);
         this.unhurtTime = 0;
         this.bite += amount;
         if (this.bite < 0.04 && this.footHealth > 0) return;
-        this.events.emit('damage', { amount: this.bite, health: this.footHealth, player: true });
+        this.events.emit('damage', { amount: this.bite, health: this.footHealth, player: true, crash });
         this.bite = 0;
     }
 

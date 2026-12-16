@@ -88,7 +88,7 @@ const CUTS = {
     step: { url: 'audio/freesound_community-walking-96582.mp3', at: [0.29, 2.53, 3.4, 3.96, 4.68], length: 0.26, level: 0.32 },
     leaves: { url: 'audio/musicholder-walking-on-leaves-260279.mp3', at: [0.15, 7.12, 7.88, 14.59, 15.59, 21.37], length: 0.34, level: 0.28 },
     /** Your own voice: short grunts for a bite, long cries when it's nearly over. */
-    pain: { url: 'audio/pain.mp3', at: [6.95, 8.37, 29.85, 40.41], length: 0.72, level: 0.8 },
+    pain: { url: 'audio/pain.mp3', at: [6.97, 8.38, 29.89, 40.43], length: 0.7, level: 0.8 },
     agony: { url: 'audio/pain.mp3', at: [35.97, 47.39, 3.97], length: 1.5, level: 0.95 },
     landing: { url: 'audio/u_qqkrn9bn55-jumplanding-398256.mp3', at: [0.33], length: 0.3, level: 0.5 },
 } satisfies Record<string, Cut>;

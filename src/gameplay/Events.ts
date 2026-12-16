@@ -6,8 +6,8 @@ export interface GameEvents {
     pickup: { type: PickupType; id: string; amount: number; stored: boolean };
     /** An item from the inventory was used (`auto`: as a last resort). */
     used: { type: PickupType; amount: number; auto: boolean };
-    /** Health lost (0…1) and left: the car's, or (`player`) your own. */
-    damage: { amount: number; health: number; player?: boolean };
+    /** Health lost (0…1) and left: the car's, or (`player`) your own (`crash`: from the car hitting something). */
+    damage: { amount: number; health: number; player?: boolean; crash?: boolean };
     fuelEmpty: Record<string, never>;
     /** A zombie was run over (WORLD position). */
     zombieKilled: { x: number; z: number; total: number };

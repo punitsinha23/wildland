@@ -565,11 +565,11 @@ export class ZombieManager {
             report.headshots.push({ x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d });
         }
         if (o.type === 'crawler') { this.explode(o, ctx, report); return; }
-        if (!head) { this.kill(o, ctx, (dx / d) * 3.2, (dz / d) * 3.2, 1.2, report); return; }
+        if (!head) { this.kill(o, ctx, (dx / d) * 3.2, (dz / d) * 3.2, 1.2, report); this.scream(o, report); return; }
         // Dropped where it stands: hardly thrown, and no scream without a mouth.
         o.headless = true;
         this.kill(o, ctx, (dx / d) * 1.6, (dz / d) * 1.6, 0.3, report);
-        report.hits.pop(); report.voices.pop();
+        report.hits.pop();
     }
 
     /**
@@ -587,6 +587,7 @@ export class ZombieManager {
             }
             const k = (1 - d / radius) * 12 + 4, nx = d > 0.01 ? dx / d : this.rng() - 0.5, nz = d > 0.01 ? dz / d : this.rng() - 0.5;
             this.kill(o, ctx, nx * k, nz * k, 3 + (1 - d / radius) * 6, report);
+            this.scream(o, report);
         }
     }
 
@@ -1053,6 +1054,10 @@ export class ZombieManager {
         z.vx = vx; z.vz = vz; z.vy = vy;
         report.kills.push({ x: ctx.toWorldX(z.x), y: z.y, z: ctx.toWorldZ(z.z), type: z.type, car: by });
         report.hits.push({ x: z.x, y: z.y, z: z.z, vx: vx * 1.5, vz: vz * 1.5 });
+    }
+
+    /** Its last scream: shot or blown up (not under a car: the thud says enough). */
+    private scream(z: Zombie, report: ZombieReport): void {
         report.voices.push({ x: z.x, y: z.y + 1.5, z: z.z, kind: 'scream', type: z.type });
     }
 
