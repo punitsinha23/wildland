@@ -1,7 +1,11 @@
 import type { CarState } from '@/net/Protocol';
 
-/** How far behind the newest snapshot a friend's car is drawn (ms): smooth through jitter and a lost packet. */
+/** How far behind the newest snapshot a friend's car is drawn at least (ms): smooth through jitter and a lost packet. */
 export const INTERP_DELAY_MS = 110;
+/** On a jittery connection it's drawn further behind, up to this (ms). */
+export const MAX_INTERP_DELAY_MS = 400;
+/** How fast the drawing delay may change: 0.1 = playback runs at 90–110 % speed while it adjusts. */
+const DELAY_SLEW = 0.1;
 /** Past the newest snapshot, keep going on its velocity this long (ms), then stop and wait. */
 export const MAX_EXTRAPOLATE_MS = 250;
 
@@ -18,6 +22,22 @@ export class SnapshotBuffer {
     private offset: number | null = null;
     /** Their clock time last drawn, so the car never goes backwards when timing wobbles. */
     private lastT = -Infinity;
+    /**
+     * How late packets usually arrive compared with the quickest one (ms), smoothed: rises fast
+     * when the network gets bumpy, settles back slowly.
+     */
+    private jitter = 0;
+    /**
+     * How far our clock is ahead of the moment drawn (ms): `offset + targetDelay`, eased toward it
+     * so the car never jumps forward or stops when either changes.
+     */
+    private lag: number | null = null;
+    private lastNow: number | null = null;
+
+    /** How far behind to draw for the jitter seen: enough that the next packet is nearly always already here. */
+    get targetDelay(): number {
+        return Math.min(MAX_INTERP_DELAY_MS, Math.max(INTERP_DELAY_MS, 60 + this.jitter * 2));
+    }
 
     get latest(): CarState | null { return this.snaps.length ? this.snaps[this.snaps.length - 1].s : null; }
     get empty(): boolean { return this.snaps.length === 0; }
@@ -27,6 +47,8 @@ export class SnapshotBuffer {
         const sample = now - ts;
         if (this.offset === null || sample < this.offset) this.offset = sample;
         else this.offset += (sample - this.offset) * 0.01;
+        const late = sample - this.offset;
+        this.jitter += (late - this.jitter) * (late > this.jitter ? 0.2 : 0.02);
         const last = this.snaps[this.snaps.length - 1];
         if (last && ts <= last.t) return;
         this.snaps.push({ t: ts, s });
@@ -36,7 +58,11 @@ export class SnapshotBuffer {
     /** Where the car is at `now` (our clock), into `out`; false if there's nothing yet. */
     sample(now: number, out: CarState): boolean {
         if (!this.snaps.length || this.offset === null) return false;
-        const t = Math.max(this.lastT, now - this.offset - INTERP_DELAY_MS);
+        const step = Math.max(0, now - (this.lastNow ?? now)) * DELAY_SLEW;
+        this.lastNow = now;
+        const goal = this.offset + this.targetDelay;
+        this.lag = this.lag === null ? goal : this.lag + Math.max(-step, Math.min(step, goal - this.lag));
+        const t = Math.max(this.lastT, now - this.lag);
         this.lastT = t;
         const snaps = this.snaps;
         // Drop snapshots we're fully past (keep one before t to interpolate from).

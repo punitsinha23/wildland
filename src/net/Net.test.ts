@@ -60,6 +60,35 @@ describe('snapshot interpolation', () => {
         expect(out.x).toBeCloseTo(2 + 10 * MAX_EXTRAPOLATE_MS / 1000, 3);
     });
 
+    it('keeps the short delay on a clean connection', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        for (let i = 0; i < 100; i++) { b.push(i * 50, car(i), i * 50 + 40 + (i % 2) * 5); b.sample(i * 50 + 45, out); }
+        expect(b.targetDelay).toBe(INTERP_DELAY_MS);
+    });
+
+    it('draws further behind on a bumpy connection, smoothly, instead of guessing ahead', () => {
+        // 20 updates a second, most quick, some held up 60–180 ms (TCP head-of-line blocking).
+        const b = new SnapshotBuffer(), out = emptyCar();
+        const arrivals: { at: number; i: number }[] = [];
+        for (let i = 0; i < 400; i++) arrivals.push({ at: i * 50 + 40 + (i % 7 === 3 ? 60 + (i * 53) % 120 : (i * 13) % 20), i });
+        arrivals.sort((a, b) => a.at - b.at);
+        let next = 0, guessed = 0, frames = 0, lastX = -Infinity, maxStep = 0;
+        for (let now = 0; now < 400 * 50; now += 16.7) {
+            while (next < arrivals.length && arrivals[next].at <= now) { const { i } = arrivals[next++]; b.push(i * 50, car(i * 0.5, 10), arrivals[next - 1].at); }
+            if (!b.sample(now, out)) continue;
+            if (now > 5000) {
+                frames++;
+                if (b.latest && out.x > b.latest.x + 1e-9) guessed++;
+                maxStep = Math.max(maxStep, out.x - lastX);
+                expect(out.x).toBeGreaterThanOrEqual(lastX - 1e-9);
+            }
+            lastX = out.x;
+        }
+        expect(b.targetDelay).toBeGreaterThan(INTERP_DELAY_MS);
+        expect(guessed / frames).toBeLessThan(0.02);
+        expect(maxStep).toBeLessThan(0.167 * 1.15 + 1e-6); // 10 m/s × 16.7 ms, at most ~10 % faster while catching up
+    });
+
     it('ignores old and duplicate snapshots', () => {
         const b = new SnapshotBuffer();
         b.push(100, car(1), 100);

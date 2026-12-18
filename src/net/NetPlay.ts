@@ -98,7 +98,8 @@ export class NetPlay {
         // Send own car.
         this.sendTimer -= dt > 0 ? dt : 1 / 60; // paused frames have dt = 0: keep a heartbeat anyway
         if (this.sendTimer <= 0) {
-            this.sendTimer = 1 / (active ? SEND_HZ : IDLE_SEND_HZ);
+            // Add, don't reset: resetting dropped the leftover time and sent 15×/s instead of 20 at 60 fps.
+            this.sendTimer = Math.max(this.sendTimer + 1 / (active ? SEND_HZ : IDLE_SEND_HZ), 0);
             this.sendCar(now, active);
         }
         // Host: the clock and the weather. (Guests take them from the host's 'env' messages.)
