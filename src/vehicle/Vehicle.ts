@@ -167,9 +167,9 @@ export class Vehicle {
     }
 
     /** 0 = off, 1 = full beam. Also brightens the lamp glass. */
-    setHeadlights(level: number): void {
+    setHeadlights(level: number, keepLight = false): void {
         this.headlight.intensity = 260 * level;
-        this.headlight.visible = level > 0.01;
+        this.headlight.visible = keepLight || level > 0.01; // kept: dark, but still counted (see Game's frame)
         for (const m of this.lampMaterials) m.emissiveIntensity = 0.8 + 2.5 * level;
     }
 

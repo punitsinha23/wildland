@@ -283,6 +283,7 @@ export class Game {
     private graphicsKey = '';
     private bearingDir = new THREE.Vector3();
     private loadingFrames = 0;
+    private warmedUp = false;
     /** Showcase camera angle around the parked car (menu). */
     private showcaseAngle = 2.4;
     private showcaseLook = new THREE.Vector3();
@@ -2427,13 +2428,16 @@ export class Game {
         // and in tunnels.
         this.audio?.setMusicDaylight(light * (1 - gloom), this._state === 'menu');
         this.sky.apply(this.dayNight, this.time.elapsedReal);
-        // While loading, draw some frames with headlights and some without: switching a light on
-        // recompiles shaders, which would otherwise stutter at the first tunnel.
-        const warmUp = this._state === 'loading' && this.loadingFrames % 30 < 15;
-        // On foot the car's lights go off and the torch takes over: one spotlight either way.
+        // Draw the blast and the blood once before they're needed (unseen: behind the menu, or else in
+        // the first frame), so their shaders are ready.
+        const hidden = this._state === 'loading' || this.worldCovered();
+        if (hidden || !this.warmedUp) { this.explosions.warmUp(); this.blood.warmUp(); }
+        // There is always exactly one spotlight, by day just a dark one: the car's, or on foot the torch.
+        // A different number of lights rebuilds every shader, which froze the game at dusk and in tunnels.
+        const onFoot = this.walker !== null && !ride; // (a passenger's headlight is on the car they're in)
         const lights = this.settings.lightsEnabled ? this.dayNight.state.headlights : 0;
-        this.vehicle.setHeadlights(warmUp ? 1 : this.walker && !ride ? 0 : lights); // (a passenger's is on the car they're in)
-        this.torch.visible = this.walker !== null && !ride && lights > 0.01;
+        this.vehicle.setHeadlights(onFoot ? 0 : lights, !onFoot);
+        this.torch.visible = onFoot;
         this.torch.intensity = 24 * lights;
         this.hands.setTorch(lights);
         this.sky.follow(this.me, this.fastAbout(ride));
@@ -2554,8 +2558,7 @@ export class Game {
         // Behind the loading screen nobody sees the frame: draw only now and then (compiles shaders,
         // uploads buffers) and give the rest of the time to building terrain.
         // Same behind the main menu's painting: the GPU goes to the backdrop instead.
-        const hidden = this._state === 'loading' || this.worldCovered();
-        if (!hidden || this.loadingFrames++ % 15 === 0) this.post.render();
+        if (!hidden || this.loadingFrames++ % 15 === 0) { this.post.render(); this.warmedUp = true; }
         // The readout is written before rendering, so it shows the frame before (counters reset each frame).
         this.lastDraw.calls = this.renderer.info.render.calls;
         this.lastDraw.triangles = this.renderer.info.render.triangles;

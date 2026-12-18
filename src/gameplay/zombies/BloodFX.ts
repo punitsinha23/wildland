@@ -71,6 +71,9 @@ export class BloodFX {
         scene.add(this.dropMesh, this.chunkMesh, this.markMesh);
     }
 
+    /** Behind the loading screen: have the shaders built before the first blood flows (there's none to draw yet). */
+    warmUp(): void { this.dropMesh.visible = this.chunkMesh.visible = this.markMesh.visible = true; }
+
     /** A body run down, blown up or shot dead at (x, y, z), thrown at (vx, vz) m/s: the harder, the messier. */
     hit(x: number, y: number, z: number, vx: number, vz: number): void {
         const speed = Math.hypot(vx, vz), fx = speed ? vx / speed : 0, fz = speed ? vz / speed : 0;

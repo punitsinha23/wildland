@@ -43,8 +43,15 @@ export class Explosions {
             fire.renderOrder = 3;
             this.pool.push({ active: false, t: 0, size: 1, x: 0, y: 0, z: 0, fire, smoke, ring: shock });
         }
-        this.light.visible = false;
+        // Always in the scene, dark until something blows up: switching a light on or off rebuilds
+        // the shaders of everything it could shine on, which froze the game at every first blast.
         scene.add(this.light);
+    }
+
+    /** Behind the loading screen: draw it all once, unseen, so its shaders are ready for the first blast. */
+    warmUp(): void {
+        const b = this.pool[0];
+        for (const m of [b.fire, b.smoke, b.ring]) { m.visible = true; m.material.opacity = 0; }
     }
 
     /** Set one off at (x, y, z). `size` ~1 for a crawler or grenade. */
@@ -58,9 +65,8 @@ export class Explosions {
     update(dt: number): void {
         this.flash = Math.max(0, this.flash - dt * 4);
         this.light.intensity = 900 * this.flash * this.flash;
-        this.light.visible = this.flash > 0.01;
         for (const b of this.pool) {
-            if (!b.active) continue;
+            if (!b.active) { b.fire.visible = b.smoke.visible = b.ring.visible = false; continue; }
             b.t += dt;
             const s = b.size;
             // Fireball: swells fast, then cools from yellow-white to red and fades.
