@@ -10,7 +10,8 @@ const REFRESH_STEP = 20;
 const LOAD_RANGE = 220;
 
 /**
- * The tree trunks near the truck, as circular obstacles for the zombies (RENDER space).
+ * The tree trunks near the truck, as circular obstacles for zombies and rivals. Everything here is
+ * in WORLD space, so floating-origin shifts don't touch it: callers in render space convert.
  *
  * Vegetation colliders only exist for the chunks next to the car (the ones physics needs),
  * but zombies roam up to ~190 m out, so they steer on this cheaper field instead. It is
@@ -47,15 +48,8 @@ export class TreeField {
         }
     }
 
-    /** Floating-origin shift: all trunk positions move with the rest of the world. */
-    shift(dx: number, dz: number): void {
-        this.centerX -= dx;
-        this.centerZ -= dz;
-        for (const cell of this.cells.values()) for (const o of cell) { o.x -= dx; o.z -= dz; }
-    }
-
     /**
-     * Trunks within `radius` of (x, z) RENDER space, appended to `out`. A trunk is a
+     * Trunks within `radius` of (x, z) WORLD space, appended to `out` (shared objects: don't change them). A trunk is a
      * circle, so it is stored as the same box shape houses use (hx = hz = radius).
      */
     near(x: number, z: number, radius: number, out: Obstacle[]): void {

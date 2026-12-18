@@ -5,6 +5,8 @@ export const SoldierConfig = {
     brightness: 1.7,
     /** How much he's lit up inside a car by day. */
     cabLight: 0.85,
+    /** Shooting from the passenger's seat: how far out of the window he goes (m, m, radians). */
+    leanOut: { hips: 0.2, up: 0.1, tilt: 0.5 },
     /** Arm bones (m) and the ankle's height: as in the model. */
     upperArm: 0.26,
     foreArm: 0.265,
@@ -52,6 +54,8 @@ export const SoldierConfig = {
         up: 0.12,
         back: 2.5,
         aimBack: 1.7,
+        /** The passenger in a car: over it, and back this many times half its length. */
+        ride: { right: 0, up: 1.3, back: 2.5, aimBack: 2.1 },
         /** Kept this far from walls. */
         margin: 0.22,
         /** How fast it comes back out after being pushed in by a wall (per second). */

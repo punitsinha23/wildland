@@ -95,6 +95,8 @@ export const OnFootConfig = {
     /** Looking through the scope: how much closer things are, the seconds it takes to raise, how fast you still walk, and how much steadier the gun is. */
     scope: { zoom: 2, hold: 0.35, slow: 1.35, seconds: 0.16, walk: 0.55, spread: 0.3, recoil: 0.6 },
     acceleration: 12,
+    /** Letting go of the keys stops you this fast (per second). */
+    stopping: 20,
     jumpSpeed: 4.6,
     gravity: 14,
     /** The body: a capsule this wide and tall (m), and the eyes above the feet. */

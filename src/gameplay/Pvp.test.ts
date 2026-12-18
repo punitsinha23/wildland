@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blastDamage, killCredit, pvpRespawnPoint, PvpConfig, ramDamage, ramming } from '@/gameplay/Pvp';
+import { blastDamage, killCredit, PvpConfig, ramDamage, ramming } from '@/gameplay/Pvp';
 
 describe('PvP', () => {
     it('blasts hurt most at the centre and nothing past the edge', () => {
@@ -33,8 +33,4 @@ describe('PvP', () => {
         expect(killCredit(null, 100)).toBeNull();
     });
 
-    it('respawns far from the fight', () => {
-        const p = pvpRespawnPoint({ x: 50, z: -20, yaw: 0 }, 0.3);
-        expect(Math.hypot(p.x - 50, p.z + 20)).toBeCloseTo(PvpConfig.respawnDistance);
-    });
 });

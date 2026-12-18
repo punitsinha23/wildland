@@ -1,22 +1,19 @@
-import type { RunStats } from '@/gameplay/RunStats';
-
 /**
- * Multiplayer: a wreck isn't the end of the match. The player waits a few seconds, then comes
- * back next to a friend (or where they went down) with a patched-up truck. Coins, kills,
- * weapons and the run clock are kept, and the shared world (time of day, weather, the horde,
- * pickups) is not touched at all: it never stopped for the others.
+ * Multiplayer (co-op): dying isn't the end of the match. The zombies have to wreck your car before
+ * they get to you; then you wait a few seconds and come back on foot, without a car, a bit away from
+ * the horde, which doesn't notice you for a moment. Coins, kills, weapons and the run clock are kept,
+ * and the shared world (time of day, weather, the horde, pickups) is not touched at all: it never
+ * stopped for the others.
  */
 export const RespawnConfig = {
-    /** Seconds between the wreck and coming back. */
+    /** Seconds between dying and coming back. */
     delay: 5,
-    /** Health and fuel to come back with (at least: a fuller tank is kept). */
-    health: 0.5,
-    fuel: 0.5,
-    /** Seconds after coming back during which nothing can hurt the truck. */
-    shield: 3,
-    /** Next to a friend: this far behind them (m), and to one side. */
-    behind: 10,
-    aside: 4,
+    /** Seconds after coming back during which zombies leave you alone and nothing can hurt you. */
+    shield: 12,
+    /** How far from where you died (m): the nearest of these with room and no zombies about. */
+    distances: [70, 100, 130, 160],
+    /** No zombie closer to the spot than this (m), if there is such a spot. */
+    clear: 55,
 };
 
 /** A place in the WORLD (x, z) and a heading (yaw, 0 = facing +Z). */
@@ -26,28 +23,24 @@ export interface SpawnPoint { x: number; z: number; yaw: number }
 export interface FriendPlace extends SpawnPoint { health: number }
 
 /**
- * Where to come back: just behind the nearest friend who's still driving, facing the same way,
- * so the team is together again. Nobody about (or everyone's wrecked): where we went down.
- * The caller still checks the spot for water.
+ * Where to come back: a spot around where we died that's clear of zombies, on the side of the nearest
+ * friend still alive if there is one. No clear one: the one furthest from any zombie. `free` says
+ * whether a person can stand there (not in a lake, a house, on a cliff); all in WORLD coordinates.
  */
-export function respawnPoint(wreck: SpawnPoint, friends: readonly FriendPlace[], cfg = RespawnConfig): SpawnPoint {
-    let best: FriendPlace | null = null, bestD = Infinity;
-    for (const f of friends) {
-        if (f.health <= 0) continue;
-        const d = Math.hypot(f.x - wreck.x, f.z - wreck.z);
-        if (d < bestD) { best = f; bestD = d; }
+export function respawnSpot(died: { x: number; z: number }, friends: readonly FriendPlace[], zombies: readonly { x: number; z: number }[],
+    free: (x: number, z: number) => boolean, turn = 0, cfg = RespawnConfig): SpawnPoint | null {
+    const from = (p: { x: number; z: number }, x: number, z: number) => Math.hypot(p.x - x, p.z - z);
+    const friend = friends.filter((f) => f.health > 0).sort((a, b) => from(a, died.x, died.z) - from(b, died.x, died.z))[0];
+    let best: SpawnPoint | null = null, bestClear = -1, bestCost = Infinity;
+    for (const r of cfg.distances) {
+        for (let i = 0; i < 16; i++) {
+            const yaw = turn + (i / 16) * Math.PI * 2; // looking away from where we died
+            const x = died.x + Math.sin(yaw) * r, z = died.z + Math.cos(yaw) * r;
+            if (!free(x, z)) continue;
+            const clear = Math.min(cfg.clear, ...zombies.map((o) => from(o, x, z)));
+            const cost = friend ? from(friend, x, z) : r;
+            if (clear > bestClear || (clear === bestClear && cost < bestCost)) { best = { x, z, yaw }; bestClear = clear; bestCost = cost; }
+        }
     }
-    if (!best) return { ...wreck };
-    const fx = Math.sin(best.yaw), fz = Math.cos(best.yaw); // their forward
-    return {
-        x: best.x - fx * cfg.behind - fz * cfg.aside,
-        z: best.z - fz * cfg.behind + fx * cfg.aside,
-        yaw: best.yaw,
-    };
-}
-
-/** Patch the truck up for the next life. Everything earned (coins, kills, distance) stays. */
-export function reviveStats(s: RunStats, cfg = RespawnConfig): void {
-    s.health = Math.max(s.health, cfg.health);
-    s.fuel = Math.max(s.fuel, cfg.fuel);
+    return best;
 }

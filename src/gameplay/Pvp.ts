@@ -1,4 +1,3 @@
-import type { SpawnPoint } from '@/gameplay/Respawn';
 
 /**
  * PvP rules (MP3): players can shoot, blast and ram each other. As planned, the attacker
@@ -29,8 +28,6 @@ export const PvpConfig = {
     creditSeconds: 10,
     /** Coins for wrecking a player. */
     killCoins: 50,
-    /** A wrecked player comes back this far (m) from where they went down, away from the fight. */
-    respawnDistance: 300,
 };
 
 /** Damage from a blast `dist` m from its centre. */
@@ -63,8 +60,3 @@ export function killCredit(last: LastHit | null, now: number, cfg = PvpConfig): 
     return last && now - last.at <= cfg.creditSeconds ? last : null;
 }
 
-/** PvP: come back `respawnDistance` away in a random direction (`rand` 0..1), facing away from the wreck. */
-export function pvpRespawnPoint(wreck: SpawnPoint, rand: number, cfg = PvpConfig): SpawnPoint {
-    const a = rand * Math.PI * 2;
-    return { x: wreck.x + Math.sin(a) * cfg.respawnDistance, z: wreck.z + Math.cos(a) * cfg.respawnDistance, yaw: a };
-}

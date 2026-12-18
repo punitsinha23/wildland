@@ -236,7 +236,7 @@ export class AudioManager {
             el.preload = preload;
             el.crossOrigin = 'anonymous';
             // Nature loops start somewhere in the middle, so two sessions (or two loops) never line up.
-            if (randomStart) el.addEventListener('loadedmetadata', () => { el.currentTime = Math.random() * el.duration; }, { once: true });
+            if (randomStart) el.addEventListener('loadedmetadata', () => { if (Number.isFinite(el.duration)) el.currentTime = Math.random() * el.duration; }, { once: true }); // (no length known yet: from the top)
             const gain = this.ctx.createGain();
             gain.gain.value = 0;
             this.ctx.createMediaElementSource(el).connect(gain).connect(out);

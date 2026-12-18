@@ -132,16 +132,53 @@ export function applyPreset(s: PlayerSettings, level: QualityLevel): void {
     Object.assign(s, QualityPresets[level]);
 }
 
+/** Auto mode's first step: fewer pixels, which costs the least to look at. */
+const REDUCED_RESOLUTION = 0.85;
+
 /**
- * One step down for auto mode when the game runs slowly: high → medium → low, then lower
- * render resolution down to half. Returns false when there's nothing left to lower.
+ * One step down for auto mode when the game runs slowly: first only the render resolution, then
+ * high → medium → low (never back up to more pixels), then lower resolution still, down to half.
+ * Returns false when there's nothing left to lower.
  */
 export function lowerQuality(s: PlayerSettings): boolean {
-    if (s.quality === 'high') applyPreset(s, 'medium');
-    else if (s.quality === 'medium' || s.quality === 'custom') applyPreset(s, 'low');
-    else if (s.resolutionScale > 0.5) s.resolutionScale = Math.max(0.5, Math.round((s.resolutionScale - 0.1) * 100) / 100);
+    const before = s.resolutionScale;
+    if (s.quality !== 'low' && before > REDUCED_RESOLUTION) s.resolutionScale = REDUCED_RESOLUTION;
+    else if (s.quality !== 'low') {
+        applyPreset(s, s.quality === 'high' ? 'medium' : 'low');
+        s.resolutionScale = Math.min(before, s.resolutionScale);
+    } else if (before > 0.5) s.resolutionScale = Math.max(0.5, Math.round((before - 0.1) * 100) / 100);
     else return false;
     return true;
+}
+
+/**
+ * Decides when auto mode lowers the graphics. Below `target` frames a second it goes down a step at
+ * a time. Between `fine` and `target` it also checks that this helps: some browsers hold the game
+ * at 30 (battery saver), and there lower graphics would be for nothing. Then it puts them back.
+ */
+export class AutoQuality {
+    static readonly target = 45;
+    static readonly fine = 28;
+    private steps: { fps: number; was: QualitySettings & { quality: PlayerSettings['quality'] } }[] = [];
+    private done = false;
+
+    /** The game has been running at `fps`. Returns what it did to the settings, if anything. */
+    judge(fps: number, s: PlayerSettings): 'lowered' | 'restored' | null {
+        if (fps >= AutoQuality.target) { this.steps = []; return null; }
+        if (fps >= AutoQuality.fine) {
+            if (this.done) return null;
+            if (this.steps.length === 2 && fps < this.steps[0].fps * 1.08) {
+                Object.assign(s, this.steps[0].was);
+                this.done = true;
+                return 'restored';
+            }
+        }
+        const was = { quality: s.quality } as (typeof this.steps)[number]['was'];
+        for (const k of Object.keys(QualityPresets.high) as (keyof QualitySettings)[]) (was as unknown as Record<string, unknown>)[k] = s[k];
+        if (!lowerQuality(s)) return null;
+        this.steps = [...this.steps, { fps, was }].slice(-2);
+        return 'lowered';
+    }
 }
 
 /** Load saved settings on top of the defaults (so new fields get their default value). */

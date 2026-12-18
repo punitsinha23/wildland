@@ -40,6 +40,7 @@ export class TouchControls {
     private jump: Btn;
     private scope: Btn;
     private onFoot: boolean | null = null;
+    private passenger = false;
     /** The finger on the shoot button, where it was last: on foot, dragging it aims. */
     private aim: { id: number; x: number; y: number } | null = null;
     private onLook: (dx: number, dy: number) => void;
@@ -105,15 +106,16 @@ export class TouchControls {
         this.el.hidden = !show;
     }
 
-    /** At the wheel: the arrows. On foot: the stick, a jump button, and guns to put away. The car button shows when you can get out, or in. */
-    setOnFoot(onFoot: boolean, canUseCar: boolean): void {
+    /** At the wheel: the arrows. On foot: the stick, a jump button, and guns to put away. A passenger only looks and shoots. The car button shows when you can get out, or in. */
+    setOnFoot(onFoot: boolean, canUseCar: boolean, passenger = false): void {
         this.show(this.useCar, canUseCar);
-        if (onFoot === this.onFoot) return;
+        if (onFoot === this.onFoot && passenger === this.passenger) return;
         this.onFoot = onFoot;
+        this.passenger = passenger;
         this.el.classList.toggle('on-foot', onFoot);
-        this.stick.setVisible(onFoot);
+        this.stick.setVisible(onFoot && !passenger);
         for (const b of this.driving) this.show(b, !onFoot);
-        this.show(this.jump, onFoot);
+        this.show(this.jump, onFoot && !passenger);
         this.show(this.holster, onFoot);
     }
 

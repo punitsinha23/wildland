@@ -205,6 +205,17 @@ export function carBox(car: Vehicle, config: Pick<VehicleConfigType, 'layout'>):
     return { x: p.x + sin * mid, z: p.z + cos * mid, cos, sin, hx: b.halfWidth, hz: (b.front - b.back) / 2 };
 }
 
+/** Do two footprints overlap by more than `slack` m on every side? (Separating axes of two turned boxes.) */
+export function boxesOverlap(a: Obstacle, b: Obstacle, slack = 0): boolean {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    // How far a box reaches along a direction: its own right is (cos, -sin), its forward (sin, cos).
+    const reach = (o: Obstacle, x: number, z: number) => Math.abs(x * o.cos - z * o.sin) * o.hx + Math.abs(x * o.sin + z * o.cos) * o.hz;
+    for (const [x, z] of [[a.cos, -a.sin], [a.sin, a.cos], [b.cos, -b.sin], [b.sin, b.cos]]) {
+        if (Math.abs(dx * x + dz * z) > reach(a, x, z) + reach(b, x, z) - slack) return false;
+    }
+    return true;
+}
+
 /** Distance (m) from a point to a footprint's edge (0 inside). */
 export function boxDistance(c: Obstacle, x: number, z: number): number {
     const dx = x - c.x, dz = z - c.z;

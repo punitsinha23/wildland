@@ -57,6 +57,27 @@ describe('guns on foot', () => {
     });
 });
 
+describe('standing on a slope', () => {
+    beforeAll(async () => { await RAPIER.init(); });
+    it.each([10, 30, 45, 60])('you stay where you stand, at %i°', (deg) => {
+        const physics = new PhysicsWorld(DT), a = THREE.MathUtils.degToRad(deg), t = Math.tan(a);
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(60, 1, 60).setTranslation(Math.sin(a), -Math.cos(a), 0).setRotation({ x: 0, y: 0, z: Math.sin(a / 2), w: Math.cos(a / 2) }));
+        physics.step();
+        const w = new Walker(physics, { ground: (x) => x * t, water: () => -Infinity }, 0, 0.35 * (1 / Math.cos(a) - 1) + 0.05, 0, 0);
+        const go = (seconds: number, right = 0) => {
+            for (let i = 0; i < seconds / DT; i++) { w.fixedUpdate({ forward: 0, right, run: false, jump: false }, DT); physics.step(); w.postPhysics(); }
+            return { ...w.body.translation() };
+        };
+        const from = go(1), to = go(5);
+        expect(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)).toBeLessThan(0.001);
+        // Still free to walk off, and it holds again after that.
+        const down = go(1, 1);
+        expect(down.x).toBeLessThan(to.x - 1);
+        const stopped = go(0.7);
+        expect(Math.abs(go(3).x - stopped.x)).toBeLessThan(0.001);
+    });
+});
+
 describe('guns away', () => {
     it('nothing fires or reloads until a gun is drawn again', () => {
         const g = new Firearms();

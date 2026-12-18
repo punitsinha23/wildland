@@ -4,6 +4,9 @@ import { SoldierConfig } from '@/config/SoldierConfig';
 /** How far something solid is from `from` along `dir`, if nearer than `reach`. */
 export type Cast = (from: THREE.Vector3, dir: THREE.Vector3, reach: number) => number | null;
 
+/** Where the camera goes from the eyes: right, up, and back (nearer while aiming). */
+export interface CameraArm { right: number; up: number; back: number; aimBack: number }
+
 /**
  * Third person on foot: takes the camera from the eyes (where the walker has just put it) back over
  * the right shoulder, looking the same way. Anything solid in between brings it nearer; raising the
@@ -30,7 +33,7 @@ export class ShoulderCam {
     }
 
     /** Per frame, right after the walker placed `camera` at the eyes. */
-    update(dt: number, camera: THREE.PerspectiveCamera, third: boolean, scope: number, aiming: boolean, cast: Cast): void {
+    update(dt: number, camera: THREE.PerspectiveCamera, third: boolean, scope: number, aiming: boolean, cast: Cast, arm: CameraArm = SoldierConfig.camera): void {
         const c = SoldierConfig.camera;
         this.eye.copy(camera.position);
         const step = Math.min(dt, 0.1);
@@ -38,7 +41,7 @@ export class ShoulderCam {
         this.aim += ((aiming ? 1 : 0) - this.aim) * (1 - Math.exp(-8 * step));
         const k = THREE.MathUtils.smootherstep(this.out, 0, 1) * (1 - THREE.MathUtils.smoothstep(scope, 0, 0.7));
         if (k <= 0.001) { this.distance = 0; this.room = 1; return; }
-        _arm.set(c.right, c.up, THREE.MathUtils.lerp(c.back, c.aimBack, this.aim)).multiplyScalar(k).applyQuaternion(camera.quaternion);
+        _arm.set(arm.right, arm.up, THREE.MathUtils.lerp(arm.back, arm.aimBack, this.aim)).multiplyScalar(k).applyQuaternion(camera.quaternion);
         const long = _arm.length();
         _arm.divideScalar(long);
         const hit = cast(this.eye, _arm, long + c.margin);

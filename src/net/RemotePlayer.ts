@@ -9,6 +9,7 @@ import { Vehicle } from '@/vehicle/Vehicle';
 import { loadVehicleModel } from '@/vehicle/VehicleModel';
 import type { Soldier } from '@/onfoot/Soldier';
 import { FOOT_COUNT, PLAYER_COLORS, type CarState, type PlayerInfo } from '@/net/Protocol';
+import { FriendBody } from '@/net/FriendBody';
 import { emptyCar, SnapshotBuffer } from '@/net/SnapshotBuffer';
 
 /** Further than this from where the body is (m) and the car jumps instead of sweeping (spawns, origin shifts). */
@@ -64,16 +65,24 @@ export class RemoteCars {
     }
 }
 
+/** Where the passenger's middle is (RENDER space). */
+export function seatOf(r: Ride, out: THREE.Vector3): THREE.Vector3 {
+    return out.set(-r.seat.x, r.seat.y + 0.3, r.seat.z).applyQuaternion(r.root.quaternion).add(r.root.position);
+}
+
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _muzzle = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 
+/** A car somebody may be a passenger in: where it's drawn, where its driver sits, how fast it goes. */
+export interface Ride { root: THREE.Object3D; body: Vehicle['body']; seat: DriverSeat; speed: number }
+
 /** What a friend's body is made from, and who hears their shots. */
 export interface RemoteBodies {
     create: () => Promise<Soldier>;
-    /** They fired on foot: the gun, where its muzzle is (RENDER space) and the way they're looking. */
-    onShot: (gun: FootGunId, muzzle: THREE.Vector3, yaw: number, pitch: number) => void;
+    /** They fired on foot: the gun, where its muzzle is (RENDER space) and the way they're looking; `car`: the one they shot from. */
+    onShot: (gun: FootGunId, muzzle: THREE.Vector3, yaw: number, pitch: number, car?: Vehicle['body']) => void;
 }
 
 /** A friend in the room: their car (and themselves, at the wheel or on foot), drawn ~0.1 s in the past from the states they send. */
@@ -83,6 +92,11 @@ export class RemotePlayer {
     seat: number;
     readonly buffer = new SnapshotBuffer();
     car: Vehicle | null = null;
+    private body: FriendBody | null = null;
+    /** The vehicle it is, its fuel (0..1), and how many times they've traded cars. */
+    vehicle: string;
+    fuel = 1;
+    private trades = 0;
     /** Interpolated state this frame (WORLD coordinates). */
     readonly state: CarState = emptyCar();
     /** Something to draw yet (a model and at least one state). */
@@ -106,13 +120,40 @@ export class RemotePlayer {
         this.seat = info.seat;
         this.cars = cars;
         this.bodies = bodies;
+        this.vehicle = info.vehicle;
         this.driver = vehicleDef(info.vehicle).driver;
         bodies.create().then((s) => { if (this.gone) s.remove(); else this.soldier = s; }, () => { /* no body, then: just the car */ });
-        void cars.create(info.vehicle).then((car) => {
-            if (this.gone) cars.remove(car);
-            else this.car = car;
+        this.fetch();
+    }
+
+    /** Load the car they have now, and put it in place of the one they had. */
+    private fetch(): void {
+        const wanted = this.vehicle;
+        void this.cars.create(wanted).then((car) => {
+            if (this.gone || wanted !== this.vehicle) { this.cars.remove(car); return; }
+            if (this.car) this.cars.remove(this.car);
+            this.car = car;
+            this.body = new FriendBody(car);
+            this.shown = false;
         });
     }
+
+    /** What their car message says about which car it is. */
+    carIs(vehicle: string, trades: number, fuel: number): void {
+        this.fuel = fuel;
+        if (trades !== this.trades) { this.trades = trades; this.buffer.clear(); }
+        if (vehicle === this.vehicle) return;
+        this.vehicle = vehicle;
+        this.driver = vehicleDef(vehicle).driver;
+        this.fetch();
+    }
+
+    /** Their car, for a passenger; null if it isn't on screen. */
+    get ride(): Ride | null { return this.car && this.shown ? { root: this.car.root, body: this.car.body, seat: this.driver, speed: this.onFoot ? 0 : this.state.speed } : null; }
+    /** Whose passenger they are (player id), or null. */
+    get rides(): number | null { return this.state.foot?.ride ?? null; }
+    /** Their car still goes. */
+    get carWorks(): boolean { return this.state.health > 0.0015; }
 
     /** Out of the car. */
     get onFoot(): boolean { return !!this.state.foot; }
@@ -123,29 +164,35 @@ export class RemotePlayer {
 
     get color(): string { return PLAYER_COLORS[this.seat % PLAYER_COLORS.length]; }
 
-    /** Once per frame: move the car to where the friend was a moment ago. */
-    update(now: number, dt: number, origin: FloatingOrigin, headlights: number, daylight: number): void {
+    /** Once per frame: move the car to where the friend was a moment ago. `own`: our car, which it mustn't end up inside. */
+    update(now: number, dt: number, own: Vehicle, origin: FloatingOrigin, headlights: number): void {
         const car = this.car;
-        if (!car || !this.buffer.sample(now, this.state)) { this.shown = false; if (this.soldier) this.soldier.root.visible = false; return; }
+        if (!car || !this.body || !this.buffer.sample(now, this.state)) { this.shown = false; if (this.soldier) this.soldier.root.visible = false; return; }
         const s = this.state;
         _pos.set(origin.toRenderX(s.x), s.y, origin.toRenderZ(s.z));
         _quat.set(s.qx, s.qy, s.qz, s.qw);
         const teleport = !this.shown || car.position.distanceTo(_pos) > TELEPORT_DISTANCE;
         if (!this.shown) car.body.setEnabled(true);
-        car.moveTo(_pos, _quat, s.steer, s.speed, dt, teleport);
+        this.body.moveTo(_pos, _quat, s.steer, s.speed, dt, teleport, own);
         car.setHeadlights(s.foot ? 0 : headlights);
         car.root.visible = true;
         this.shown = true;
         this.place.copy(_pos);
         this.turn.copy(_quat);
-        this.showBody(dt, origin, daylight);
     }
 
-    private showBody(dt: number, origin: FloatingOrigin, daylight: number): void {
+    /** After everyone's car has moved: the friend at the wheel, on foot, or in `rideOf(id)`'s other seat. */
+    showBody(dt: number, origin: FloatingOrigin, daylight: number, rideOf: (id: number) => Ride | null): void {
+        if (!this.shown) return;
         const s = this.state, f = s.foot, body = this.soldier;
         if (f) {
             this.place.set(origin.toRenderX(f.x), f.y + OnFootConfig.height / 2, origin.toRenderZ(f.z));
             this.turn.setFromAxisAngle(_up, f.yaw);
+        }
+        const ride = f?.ride ? rideOf(f.ride) : null;
+        if (ride) {
+            seatOf(ride, this.place);
+            this.turn.copy(ride.root.quaternion);
         }
         if (!body) return;
         body.root.visible = true;
@@ -163,17 +210,16 @@ export class RemotePlayer {
         if (threw) body.throw();
         this.shots = f.shots;
         this.throws = f.throws;
-        body.update(dt, {
-            x: this.place.x, y: f.y, z: this.place.z, yaw: f.yaw, pitch: f.pitch, vx: f.vx, vz: f.vz, grounded: f.grounded,
-            gun, aiming: f.aiming, reload: f.reload < 0 ? null : f.reload, dead: f.dead,
-        });
-        if (shot && shot < 50 && gun && body.muzzle(_muzzle, f.yaw)) this.bodies.onShot(gun, _muzzle, f.yaw, f.pitch);
+        const doing = { yaw: f.yaw, pitch: f.pitch, gun, aiming: f.aiming, reload: f.reload < 0 ? null : f.reload };
+        if (ride) body.drive(dt, ride.root, ride.seat, 0, ride.speed, 0.12 + 0.88 * daylight, doing);
+        else body.update(dt, { ...doing, x: this.place.x, y: f.y, z: this.place.z, vx: f.vx, vz: f.vz, grounded: f.grounded, dead: f.dead });
+        if (shot && shot < 50 && gun && body.muzzle(_muzzle, f.yaw)) this.bodies.onShot(gun, _muzzle, f.yaw, f.pitch, ride?.body);
     }
 
     remove(): void {
         this.gone = true;
         if (this.car) this.cars.remove(this.car);
-        this.car = null;
+        this.car = this.body = null;
         this.soldier?.remove();
         this.soldier = null;
     }

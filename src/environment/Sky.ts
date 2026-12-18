@@ -123,6 +123,7 @@ export class Sky {
         s.camera.bottom = -60;
         s.camera.near = 1;
         s.camera.far = 400;
+        s.autoUpdate = false; // see follow()
         s.bias = -0.0005;
         s.normalBias = 0.05;
         this.setShadowMapSize(1024);
@@ -176,6 +177,7 @@ export class Sky {
             this.sun.shadow.mapSize.set(size, size);
             this.sun.shadow.map?.dispose();
             this.sun.shadow.map = null; // re-created at the new size on the next render
+            this.sun.shadow.needsUpdate = true;
         }
     }
 
@@ -214,11 +216,19 @@ export class Sky {
     private rain = 0;
     private cloud = 0;
 
-    /** Keep the small, sharp shadow box centred on what the player is looking at. */
-    follow(target: THREE.Vector3) {
-        this.sun.target.position.copy(target);
-        this.sun.position.copy(target).addScaledVector(this.lightDirection, 150);
+    /**
+     * Keep the small, sharp shadow box centred on what the player is looking at. The shadows are
+     * redrawn every second frame, or every frame while something moves `fast`: its shadow would
+     * visibly lag behind it otherwise. In between, the old map stays right where it was drawn.
+     */
+    follow(target: THREE.Vector3, fast: boolean) {
+        const { sun } = this, jumped = sun.target.position.distanceToSquared(target) > 4; // a teleport, or the origin moved
+        sun.target.position.copy(target);
+        sun.position.copy(target).addScaledVector(this.lightDirection, 150);
+        this.shadowsSkipped = !(fast || jumped || this.shadowsSkipped);
+        if (!this.shadowsSkipped) sun.shadow.needsUpdate = true;
     }
+    private shadowsSkipped = false;
 
     /** Keep the sky box centred on the camera so the camera can never leave it. */
     centerOn(cameraPosition: THREE.Vector3) {

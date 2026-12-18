@@ -22,6 +22,31 @@ function setup() {
     return { zm, pool, put, ctx };
 }
 
+describe('a player who just came back (multiplayer)', () => {
+    it('is not chased, clawed or blown up until it wears off', () => {
+        const { zm, pool, put, ctx } = setup();
+        const at = put('woman', 0, 0.9, 'attack'), bomb = put('crawler', 1.5, 0, 'chase');
+        const c = { ...ctx(), onFoot: true, night: 1 };
+        for (let i = 0; i < 60; i++) {
+            const r = zm.update(1 / 60, { ...c, safe: true });
+            expect(r.attackers).toBe(0);
+            expect(r.explosions.length).toBe(0);
+        }
+        for (const i of [at, bomb]) expect(['wander', 'idle']).toContain(pool[i].state);
+        let hurt = 0;
+        for (let i = 0; i < 600; i++) hurt += zm.update(1 / 60, c).attackers;
+        expect(hurt).toBeGreaterThan(0);
+    });
+
+    it('a friend nearby is still fair game', () => {
+        const { zm, pool, put, ctx } = setup();
+        const i = put('woman', 0, 5, 'chase');
+        const friend = { x: 0, y: 0, z: 14, yaw: 0, vx: 0, vz: 0, foot: true };
+        for (let k = 0; k < 120; k++) zm.update(1 / 60, { ...ctx(), onFoot: true, night: 1, safe: true, others: [friend] });
+        expect(pool[i].z as number).toBeGreaterThan(5); // towards the friend, away from us
+    });
+});
+
 describe('zombie kinds, guns and blasts', () => {
     it('automatic aim picks the nearest zombie ahead, preferring crawlers, ignoring ones behind', () => {
         const { zm, put } = setup();

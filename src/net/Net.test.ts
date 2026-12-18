@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanCode, cleanName, packCar, unpackCar, type CarState, type FootState } from '@/net/Protocol';
+import { cleanCode, cleanName, packCar, readTrade, unpackCar, type CarState, type FootState } from '@/net/Protocol';
 import { emptyCar, INTERP_DELAY_MS, MAX_EXTRAPOLATE_MS, SnapshotBuffer } from '@/net/SnapshotBuffer';
 
 const car = (x: number, vx = 0): CarState => ({ ...emptyCar(), x, vx });
@@ -128,6 +128,27 @@ describe('a paused friend', () => {
             }
         }
         expect(max - min).toBeGreaterThan(0.5); // metres of jitter: why paused cars now send zero velocity
+    });
+});
+
+describe('sharing cars', () => {
+    it('a passenger says whose car they are in', () => {
+        const foot: FootState = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, vx: 0, vz: 0, grounded: true, aiming: false, dead: false, safe: true, gun: 0, reload: -1, shots: 0, throws: 0, ride: 3 };
+        expect(unpackCar(packCar({ ...emptyCar(), foot }))!.foot).toEqual(foot);
+    });
+    it('a traded car arrives whole, and a garbled one not at all', () => {
+        const car = { v: 'drifter', p: [1, 2, 3], q: [0, 0, 0, 1], h: 0.5, f: 0.25 };
+        expect(readTrade(JSON.parse(JSON.stringify(car)))).toEqual(car);
+        expect(readTrade({ ...car, h: 7 })!.h).toBe(1);
+        for (const bad of [null, {}, { ...car, p: [1, 2] }, { ...car, q: [0, 0, 0, 'x'] }, { ...car, f: null }]) expect(readTrade(bad)).toBeNull();
+    });
+    it('after a trade it is drawn where the new car is, not on the way there', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        for (let i = 0; i < 10; i++) b.push(i * 50, car(0), i * 50);
+        b.clear();
+        b.push(500, car(8), 500);
+        expect(b.sample(510, out)).toBe(true);
+        expect(out.x).toBe(8);
     });
 });
 

@@ -18,11 +18,12 @@ export const WorldConfig = {
     /** Chunks within this ring of the car get physics colliders (1 → 3×3). */
     colliderRing: 1,
     /**
-     * Chunks within this ring are drawn with the full-detail vegetation models. Beyond it the
-     * cheap far models omit bare trees, logs and small rocks — so those must also stop being
-     * solid there, or the car hits things that are not on screen.
+     * Logs and small rocks are drawn within this ring of chunks. Beyond it they must also stop
+     * being solid, or the car hits things that are not on screen.
      */
     vegetationDetailRing: 1,
+    /** Trees nearer than this (m) are full models; further away, flat pictures of them. */
+    fullTreeDistance: 90,
     /** When the car is this far from the render origin, shift the world back (metres). */
     originShiftDistance: 1024,
     /** Main-thread budget for adding finished chunk meshes, in ms per frame (plan: < 3 ms terrain work). */

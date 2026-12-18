@@ -329,6 +329,17 @@ kbd {
 .hud .refuel-track .fill { height: 100%; width: 0; background: #f0c040; transition: width 0.1s linear; }
 /* Full-screen button in the HUD, next to pause. */
 .hud .fullscreen-btn .icon { width: 20px; height: 20px; }
+/* iPhone: how to add the game to the Home Screen. Above the rotate cover (100). */
+.home-guide { position: fixed; inset: 0; z-index: 110; display: flex; overflow-y: auto; background: rgba(0, 0, 0, 0.75); color: #eef0ea; font-family: var(--ui-font);
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+.home-guide-card { box-sizing: border-box; width: min(420px, 100%); margin: auto; padding: 18px 22px; background: #161b18; border: 1px solid var(--ui-line); border-radius: 12px; text-align: left; }
+.home-guide h2 { margin: 0 0 6px; font-size: 21px; }
+.home-guide p { margin: 0; font-size: 15px; }
+.home-guide ol { margin: 10px 0; padding-left: 22px; font-size: 16px; line-height: 1.45; }
+.home-guide li + li { margin-top: 6px; }
+.home-guide li .icon { width: 20px; height: 20px; vertical-align: -4px; color: var(--ui-accent-hi); }
+.home-guide .home-guide-note { color: #a3aa9f; font-size: 13px; }
+.home-guide .btn { width: 100%; margin-top: 14px; justify-content: center; }
 
 /* Compact HUD around the controls (the rest is in hud.css). */
 .touch .hud .marker { top: 10px; }

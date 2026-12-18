@@ -64,7 +64,9 @@ interface Zombie {
 }
 
 /** A car the zombies go for (RENDER space): heading and horizontal velocity (m/s). */
-export interface ZombieTarget { x: number; y: number; z: number; yaw: number; vx: number; vz: number; foot?: boolean }
+export interface ZombieTarget { x: number; y: number; z: number; yaw: number; vx: number; vz: number; foot?: boolean;
+    /** Just came back (multiplayer): they don't see this one yet. */
+    safe?: boolean }
 
 /** What zombies did to one car this frame. The report itself holds the local truck's; `others` the rest. */
 export interface CarHits {
@@ -125,6 +127,8 @@ export interface ZombieContext {
     carVZ: number;
     /** The player is out of the car: `car` is a person, who is small and can't run anything over. */
     onFoot?: boolean;
+    /** The player just came back: the zombies don't see them yet. */
+    safe?: boolean;
     /** Where the camera looks (yaw, radians) so new zombies appear out of sight. */
     viewYaw: number;
     /** 0 = full day, 1 = night. */
@@ -398,9 +402,12 @@ export class ZombieManager {
             report.others.push({ damage: 0, slowdown: 0, attackers: 0, contacts: [] });
         }
         if (dt > 0) {
-            const spawnCar = this.cars[this.spawnTurn++ % this.cars.length];
-            this.spawn(dt, ctx, spawnCar);
-            this.spawnInTunnels(dt, ctx, spawnCar);
+            const seen = this.cars.filter((c) => !c.safe);
+            if (seen.length) {
+                const spawnCar = seen[this.spawnTurn++ % seen.length];
+                this.spawn(dt, ctx, spawnCar);
+                this.spawnInTunnels(dt, ctx, spawnCar);
+            }
             // Crawlers set off by an earlier blast.
             this.chained = this.chained.filter((c) => {
                 c.t -= dt;
@@ -411,29 +418,30 @@ export class ZombieManager {
             for (let i = 0; i < this.pool.length; i++) {
                 const z = this.pool[i];
                 if (!z.alive) continue;
-                // It goes for the nearest car (with one player, always the truck).
-                let ci = 0, dist = Infinity;
+                // It goes for the nearest car it can see (with one player, always the truck).
+                let ci = 0, dist = Infinity, near = Infinity;
                 for (let k = 0; k < this.cars.length; k++) {
                     const d = Math.hypot(z.x - this.cars[k].x, z.z - this.cars[k].z);
-                    if (d < dist) { dist = d; ci = k; }
+                    near = Math.min(near, d);
+                    if (d < dist && !this.cars[k].safe) { dist = d; ci = k; }
                 }
-                const car = this.cars[ci];
-                if (dist > this.cfg.despawnDistance) { z.alive = false; continue; }
+                const car = this.cars[ci]; // (none to see: `dist` stays Infinity, and it loses interest)
+                if (near > this.cfg.despawnDistance) { z.alive = false; continue; }
                 // Far zombies only think every 4th frame (with the time they missed).
                 z.pending += dt;
-                if (dist > 45 && (i + this.frame) % 4 !== 0 && z.state !== 'dying') continue;
+                if (near > 45 && (i + this.frame) % 4 !== 0 && z.state !== 'dying') continue;
                 const step = z.pending;
                 z.pending = 0;
                 this.think(z, step, ctx, car, dist, report);
                 if (!z.alive) continue; // a crawler that just went off
-                this.voice(z, step, dist, report);
+                this.voice(z, step, near, report);
                 if (z.justLanded) {
                     z.justLanded = false;
                     const at = z.headless ? this.headOf(z, _head, true) : z; // it runs out of the neck
                     report.landings.push({ x: at.x, z: at.z });
                 }
                 if (z.state === 'dying') continue;
-                this.hitTest(z, step, ctx, ci, report);
+                this.hitTest(z, step, ctx, ci, report, car.safe);
                 // Another car right here too (players driving together): it can hit this one as well.
                 for (let k = 0; k < this.cars.length && z.alive && (z.state as ZState) !== 'dying'; k++) {
                     if (k === ci) continue;
@@ -971,7 +979,7 @@ export class ZombieManager {
      * zombie thrown ahead of the truck (a crawler goes off under it). Slow contact → pushed
      * out; men and women start clawing, a crawler lights its fuse.
      */
-    /** `bystander`: not the car this zombie is after, just close by; it can be run down, but doesn't call off an attack. */
+    /** `bystander`: not (or not yet) the car this zombie is after, just close by; it can be run down, but doesn't call off an attack. */
     private hitTest(z: Zombie, dt: number, ctx: ZombieContext, ci: number, report: ZombieReport, bystander = false): void {
         const c = this.cfg, t = this.types[z.type];
         const car = this.cars[ci];
@@ -994,6 +1002,7 @@ export class ZombieManager {
 
         if (t.explodes) {
             if (z.state === 'fuse') return;
+            if (bystander && car.safe) return;
             const closing = car.foot ? 0 : (car.vx * dx + car.vz * dz) / (Math.hypot(dx, dz) || 1);
             if (gap <= 0 && closing > c.killSpeed) { this.explode(z, ctx, report, by); return; } // run over: boom, right under you
             if (gap < GameplayConfig.explosions.crawlerTrigger && z.state === 'chase') {
@@ -1229,7 +1238,7 @@ function unpackTint(n: number, out: THREE.Color): void {
 
 /** The local truck as a zombie target. */
 function carOf(ctx: ZombieContext): ZombieTarget {
-    return { x: ctx.car.x, y: ctx.car.y, z: ctx.car.z, yaw: ctx.carYaw, vx: ctx.carVX, vz: ctx.carVZ, foot: ctx.onFoot };
+    return { x: ctx.car.x, y: ctx.car.y, z: ctx.car.z, yaw: ctx.carYaw, vx: ctx.carVX, vz: ctx.carVZ, foot: ctx.onFoot, safe: ctx.safe };
 }
 
 /** Small seeded PRNG (spawns follow the seed, so a server could reproduce them). */

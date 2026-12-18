@@ -31,15 +31,15 @@ import { PostProcessing } from '@/render/PostProcessing';
 import { Birds } from '@/environment/Birds';
 import type { VegetationAsset } from '@/world/VegetationAssets';
 import { WorldProps } from '@/world/WorldProps';
-import { CameraModeNames, CameraModes, lowerQuality, saveSettings, type CameraMode, type PlayerSettings } from '@/config/Settings';
+import { CameraModeNames, CameraModes, AutoQuality, saveSettings, type CameraMode, type PlayerSettings } from '@/config/Settings';
 import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/PickupField';
 import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
-import { RespawnConfig, respawnPoint, reviveStats } from '@/gameplay/Respawn';
+import { RespawnConfig, respawnSpot } from '@/gameplay/Respawn';
 import { Battle, BattleConfig } from '@/gameplay/Battle';
-import { blastDamage, killCredit, PvpConfig, pvpRespawnPoint, ramDamage, ramming, type LastHit } from '@/gameplay/Pvp';
-import type { RemotePlayer } from '@/net/RemotePlayer';
+import { blastDamage, killCredit, PvpConfig, ramDamage, ramming, type LastHit } from '@/gameplay/Pvp';
+import { RemotePlayer, seatOf, type Ride } from '@/net/RemotePlayer';
 import { baseValue } from '@/gameplay/Progression';
 import { difficulty, toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
 import { Weather } from '@/environment/Weather';
@@ -66,7 +66,7 @@ import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { NetPlay } from '@/net/NetPlay';
-import { FOOT_COUNT, type FootState, type GameMode, type GameMsg } from '@/net/Protocol';
+import { FOOT_COUNT, type FootState, type GameMode, type GameMsg, readTrade, type CarTrade } from '@/net/Protocol';
 import type { NetSession } from '@/net/NetSession';
 import { FootGuns, OnFootConfig, type FootGunId } from '@/config/OnFootConfig';
 import { Firearms } from '@/onfoot/Firearms';
@@ -107,7 +107,7 @@ const DOWN = { x: 0, y: -1, z: 0 };
 const SEAT_OFFSETS = [0, 6, -6, 12];
 
 /**
- * `wrecked`: co-op, down for a few seconds before respawning (the match goes on).
+ * `wrecked`: co-op, dead for a few seconds before coming back (the match goes on).
  * `spectating`: out of a battle, watching the others until it's won.
  */
 export type RunState = 'menu' | 'loading' | 'playing' | 'paused' | 'wrecked' | 'spectating' | 'gameOver';
@@ -165,6 +165,7 @@ export class Game {
     private inWater = false;
     private splashTimer = 0;
     /** Frame-rate sampling for auto graphics (autoQuality). */
+    private tuner = new AutoQuality();
     private perf = { last: performance.now(), frames: 0, time: 0, grace: 5 };
     /** On-screen buttons, on phones and tablets only. */
     private touch: TouchControls | null = null;
@@ -201,6 +202,17 @@ export class Game {
     private broken = false;
     /** The car being driven is a copy that shares its model with parked ones: don't free it. */
     private sharedModel = false;
+    /** Co-op: whose passenger we are (player id); `walker` is then the person in the seat. */
+    private riding: number | null = null;
+    private rideWrecked = false;
+    /** Which way that car faced last frame: our view turns with it. Null: just got in. */
+    private rideYaw: number | null = null;
+    /** Cars traded with friends so far, and until when (real s) we're waiting for one's answer. */
+    private trades = 0;
+    private askedUntil = 0;
+    /** Harm in our car since our passenger last heard of it, and seconds until they do. */
+    private cabinHarm = 0;
+    private cabinTimer = 0;
     private smokeTimer = 0;
     /** Told the player (once) that they're out of fuel but not out of the game. */
     private strandedTold = false;
@@ -287,11 +299,11 @@ export class Game {
     /** Multiplayer host: friends' cars for the zombies this frame, and their player ids (same order). */
     private netTargets: ZombieTarget[] = [];
     private netTargetIds: number[] = [];
-    /** Multiplayer, while wrecked: seconds until we're back, and the last whole second shown. */
+    /** Multiplayer, while dead: seconds until we're back, and the last whole second shown. */
     private respawnIn = 0;
     private respawnShown = -1;
     private wreckReason = '';
-    /** Seconds left of the just-respawned shield (nothing hurts the truck). */
+    /** Seconds left of the just-respawned shield (nothing hurts us, zombies don't see us). */
     private shieldTime = 0;
     /** PvP: the last player who hurt us (for the kill credit), and per-player ram cooldowns. */
     private lastAttack: LastHit | null = null;
@@ -362,7 +374,7 @@ export class Game {
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
         this.renderer.shadowMap.enabled = true;
-        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.shadowMap.type = THREE.PCFShadowMap;
         document.body.prepend(this.renderer.domElement);
 
         this.sky = new Sky(this.scene, this.renderer);
@@ -378,8 +390,8 @@ export class Game {
         this.world.chunks.setViewRadius(this.settings.viewRadius);
         if (o.vegetationAssets) {
             const s = this.settings;
-            this.vegetation = new Vegetation(this.scene, o.vegetationAssets, this.world.origin, WorldConfig.chunkSize, {
-                treeRadius: s.treeRadius, detailRing: WorldConfig.vegetationDetailRing, treeDensity: s.treeDensity, castShadows: s.vegetationShadows,
+            this.vegetation = new Vegetation(this.scene, this.renderer, o.vegetationAssets, this.world.origin, WorldConfig.chunkSize, {
+                treeRadius: s.treeRadius, detailRing: WorldConfig.vegetationDetailRing, fullTrees: WorldConfig.fullTreeDistance, treeDensity: s.treeDensity, castShadows: s.vegetationShadows,
             });
             this.world.chunks.onVegetation = (cx, cz, data) => this.vegetation!.setChunk(cx, cz, data);
         }
@@ -417,7 +429,13 @@ export class Game {
                 // (`y`, the zombie's own height, keeps it on a floor that runs well below the car.)
                 { height: (x, z, y = Infinity) => gen.groundAt(x, Math.min(y + 1, this.me.y + 3), z),
                     tunnelAt: (x, z) => gen.tunnelAt(x, z), tunnelsNear: (x, z, r) => gen.tunnelsInRange(x, z, r, 1), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z), nearestRoad: (x, z, r) => gen.nearestRoad(x, z, r) }, gen.seedHash);
-            this.zombies.trees = (x, z, radius, out: Obstacle[]) => this.treeField?.near(x, z, radius, out);
+            // Zombies live in render space, the tree field in world space.
+            const origin = this.world.origin;
+            this.zombies.trees = (x, z, radius, out: Obstacle[]) => {
+                const first = out.length;
+                this.treeField?.near(origin.toWorldX(x), origin.toWorldZ(z), radius, out);
+                for (let i = first; i < out.length; i++) out[i] = { ...out[i], x: origin.toRenderX(out[i].x), z: origin.toRenderZ(out[i].z) };
+            };
         }
         this.explosions = new Explosions(this.scene);
         this.weapons = new Weapons(this.scene, this.vehicle.root, o.props?.grenade, weaponDef(o.weaponId));
@@ -512,11 +530,13 @@ export class Game {
         this.watching = -1;
         this.wasHost = session.isHost;
         this.rivals.clear();
-        this.found.enabled = false; // everyone keeps their own car; they can get out of it, but not into another
+        this.found.enabled = false; // everyone has their own car and no other: wrecked, you're on foot for good
         this.net = new NetPlay(session, match, {
             scene: this.scene, physics: this.physics, origin: this.world.origin, camera: this.camera,
             surfaceAt: (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y),
-            vehicle: () => this.vehicle, health: () => (this.footHealth <= 0 ? 0 : this.stats.health), foot: () => this.footState(),
+            vehicle: () => this.vehicle, health: () => this.lifeLeft, car: () => ({ v: this._vehicleId, n: this.trades, f: this.stats.fuel }),
+            ride: () => ({ root: this.vehicle.root, body: this.vehicle.body, seat: vehicleDef(this._vehicleId).driver, speed: this.walker ? 0 : this.vehicle.physics.speed }),
+            foot: () => this.footState(),
             bodies: {
                 create: async () => {
                     const s = this.newSoldier();
@@ -524,7 +544,7 @@ export class Game {
                     s.setGuns(this.hands.held);
                     return s;
                 },
-                onShot: (gun, muzzle, yaw, pitch) => this.friendShot(gun, muzzle, yaw, pitch),
+                onShot: (gun, muzzle, yaw, pitch, car) => this.friendShot(gun, muzzle, yaw, pitch, car),
             },
             dayNight: this.dayNight, weather: this.weather, zombies: () => this.zombies,
         });
@@ -547,6 +567,12 @@ export class Game {
         });
     }
 
+    /** What friends see of our health: 0 is out. In co-op a dead car isn't: we're still alive in it. */
+    private get lifeLeft(): number {
+        if (this.footHealth <= 0) return 0;
+        return this.battle ? this.stats.health : Math.max(0.001, this.stats.health);
+    }
+
     /** Ourselves on foot, for friends' screens (WORLD); null at the wheel. */
     private footState(): FootState | null {
         const w = this.walker;
@@ -554,16 +580,17 @@ export class Game {
         const o = this.world.origin, guns = this.firearms, v = w.going(new THREE.Vector3());
         return {
             x: o.toWorldX(w.position.x), y: w.feet, z: o.toWorldZ(w.position.z), yaw: w.yaw, pitch: w.pitch, vx: v.x, vz: v.z,
-            grounded: w.grounded, aiming: this.footAiming, dead: this.down,
+            grounded: w.grounded, aiming: this.footAiming, dead: this.down, safe: this.shielded || this.riding !== null, // a passenger: they go for the car
+            ...(this.riding !== null ? { ride: this.riding } : {}),
             gun: guns.holstered ? 0 : guns.gun.id === 'm4' ? 1 : 2, reload: guns.reloadProgress ?? -1, shots: this.footShots, throws: this.footThrows,
         };
     }
 
     /** A friend fired on foot: the sound and the tracer (what it hit is worked out on their side). */
-    private friendShot(gun: FootGunId, muzzle: THREE.Vector3, yaw: number, pitch: number): void {
+    private friendShot(gun: FootGunId, muzzle: THREE.Vector3, yaw: number, pitch: number, car?: Vehicle['body']): void {
         this.audio?.footShotAt(gun === 'm4' ? 'rifle' : 'pistol', muzzle.x, muzzle.y, muzzle.z);
         const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-        const reach = this.physics.castRay(muzzle, dir, FootGuns[gun].range)?.distance ?? FootGuns[gun].range;
+        const reach = this.physics.castRay(muzzle, dir, FootGuns[gun].range, car)?.distance ?? FootGuns[gun].range;
         this.weapons.addTracer(muzzle, _to.copy(muzzle).addScaledVector(dir, reach));
     }
 
@@ -621,10 +648,10 @@ export class Game {
                 }
                 this.netGrabsAt = performance.now();
                 this.netAttackers = Number.isFinite(m.att) ? Math.max(0, m.att) : 0;
-                if (!playing) return; // paused / wrecked: nothing more to take
-                if (this.walker) {
-                    // On foot it's us they're clawing at, for as long as these updates are apart.
-                    this.hurtPlayer(this.netAttackers * OnFootConfig.clawPerSecond * 0.1);
+                if (!playing) return; // paused / dead: nothing more to take
+                if (this.walker || this.broken) {
+                    // On foot, or in a car with nothing left to lose, it's us they're clawing at, for as long as these updates are apart.
+                    this.hurtPlayer(this.netAttackers * OnFootConfig.clawPerSecond * (this.walker ? 1 : OnFootConfig.deadCarShelter) * 0.1);
                     return;
                 }
                 const body = this.vehicle.body.linvel();
@@ -684,6 +711,23 @@ export class Game {
                 if (weapon === 'Ram') this.followCam.shake(0.8);
                 return;
             }
+            case 'ask':
+                void this.lendCar(from, m.x, m.z, readTrade(m.car));
+                return;
+            case 'give': {
+                const car = readTrade(m.car);
+                if (!this.askedUntil) return;
+                this.askedUntil = 0;
+                if (!car) { this.hud.toast('You can\'t drive that one right now', 1.8, 'car'); return; }
+                if (!this.walker) return;
+                this.stopRiding();
+                this.tradeCar(car);
+                if (!this.down && this._state !== 'wrecked') this.takeWheel();
+                return;
+            }
+            case 'cabin':
+                if (this.riding === from && Number.isFinite(m.dmg)) this.hurtPlayer(Math.min(1, Math.max(0, m.dmg)), true);
+                return;
             case 'down': {
                 // Someone went down: the kill feed, and the coins if it was our kill.
                 this.feedDown(from, typeof m.by === 'number' ? m.by : -1, typeof m.w === 'string' ? m.w.slice(0, 24) : '');
@@ -731,6 +775,7 @@ export class Game {
 
     /** Back to single-player (left the match). */
     stopNet(): void {
+        if (this.riding !== null) this.leaveRide(true);
         this.net?.dispose();
         this.net = null;
         this.found.enabled = true;
@@ -799,7 +844,7 @@ export class Game {
         this.graphicsKey = key;
         this.renderer.setPixelRatio(this.pixelRatio());
         this.renderer.setSize(innerWidth, innerHeight);
-        this.post.enabled = s.postEffects;
+        this.post.setEnabled(s.postEffects);
         this.post.glare = s.glare;
         this.post.setSize(innerWidth, innerHeight, this.pixelRatio());
         this.world.chunks.setViewRadius(s.viewRadius);
@@ -1035,8 +1080,8 @@ export class Game {
         }
         this.firearms.reset(this.weapons.rifleAmmoCount);
         this.resetVehicle(this.world.origin.toRenderX(wx), this.world.origin.toRenderZ(wz), yaw);
-        this.broken = !this.net && this.stats.health <= 0; // saved with a dead car
-        if (saved?.foot && !this.net) {
+        this.broken = !this.battle && this.stats.health <= 0; // saved with a dead car
+        if (saved?.foot && !this.battle) {
             // Saved on foot: the car stands where it was left, and so do you.
             this.settle(wx, wz, yaw);
             const x = this.world.origin.toRenderX(saved.foot.x), z = this.world.origin.toRenderZ(saved.foot.z);
@@ -1077,9 +1122,10 @@ export class Game {
         this.weapons.reset();
     }
 
-    private swapVehicle(model: THREE.Group | undefined): void {
-        this.stopWalking();
+    private swapVehicle(model: THREE.Group | undefined, walkOn = false): void {
+        if (!walkOn) this.stopWalking();
         const old = this.vehicle;
+        old.lendHeadlight(null);
         const p = old.position.clone();
         const yaw = old.yaw;
 
@@ -1098,7 +1144,7 @@ export class Game {
         this.resetVehicle(p.x, p.z, yaw);
     }
 
-    /** Just respawned: nothing can hurt the truck for a moment. */
+    /** Just respawned: nothing can hurt us for a moment. */
     private get shielded(): boolean { return this.shieldTime > 0; }
 
     /** Kill feed: player `who` went down, wrecked by player `by` (-1: nobody) with `how`. */
@@ -1190,9 +1236,9 @@ export class Game {
     }
 
     /**
-     * Wrecked or stranded. Alone, that's the end of the run. In a match it isn't: the world goes
-     * on for the others (host included: it keeps the clock and the horde), and after a few
-     * seconds we come back next to a friend. Nothing about the shared world is reset.
+     * Killed (in a battle also: wrecked or stranded). Alone, that's the end of the run. In a match it
+     * isn't: the world goes on for the others (host included: it keeps the clock and the horde), and
+     * in co-op we come back on foot after a few seconds. Nothing about the shared world is reset.
      */
     private wreck(reason: string): void {
         if (!this.net) { this.endRun(reason); return; }
@@ -1286,7 +1332,7 @@ export class Game {
         this.hud.toast('The host left — the world runs on your device now', 3.5, 'car');
     }
 
-    /** While wrecked (every frame): the countdown, then back in. */
+    /** While dead (every frame): the countdown, then back. */
     private tickRespawn(dt: number): void {
         this.respawnIn -= dt;
         const left = Math.ceil(Math.max(0, this.respawnIn));
@@ -1298,30 +1344,42 @@ export class Game {
     }
 
     /**
-     * Back in after a wreck: next to the nearest friend still driving (or where we went down),
-     * patched up, with a short shield. Coins, kills, weapons and the clock carry on.
+     * Back after dying (co-op): on foot, a bit away from the horde, which doesn't see us for a moment.
+     * Our car stays where it is, as it is. Coins, kills, weapons and the clock carry on.
      */
     private respawn(): void {
-        const o = this.world.origin, gen = this.world.generator;
-        const p = this.me;
-        const here = { x: o.toWorldX(p.x), z: o.toWorldZ(p.z), yaw: this.vehicle.yaw };
-        // Co-op: back with the team. PvP: away from the fight (next to the one who wrecked you would be no fun).
-        let spot = this.net?.battle ? pvpRespawnPoint(here, Math.random()) : respawnPoint(here, this.net?.friendPlaces() ?? []);
-        if (gen.isUnderwater(spot.x, spot.z)) spot = { ...gen.dryNear(spot.x, spot.z), yaw: spot.yaw };
+        const o = this.world.origin, gen = this.world.generator, p = this.me;
+        const here = { x: o.toWorldX(p.x), z: o.toWorldZ(p.z) };
+        const zombies: { x: number; z: number }[] = [];
+        this.zombies?.blips(p.x, p.z, 300, this.blips);
+        for (let i = 0; i < this.blips.length; i += 3) zombies.push({ x: here.x + this.blips[i], z: here.z + this.blips[i + 1] });
+        const trunks: Obstacle[] = [];
+        const free = (x: number, z: number) => {
+            if (gen.isUnderwater(x, z) || gen.slope(x, z) > 25) return false;
+            trunks.length = 0;
+            this.treeField?.near(x, z, 1.5, trunks);
+            const rx = o.toRenderX(x), rz = o.toRenderZ(z);
+            return !trunks.length && this.obstacles.every((b) => boxDistance(b, rx, rz) > 1.5);
+        };
+        const spot = respawnSpot(here, this.net?.friendPlaces() ?? [], zombies, free, Math.random() * Math.PI * 2)
+            ?? { ...gen.dryNear(here.x, here.z), yaw: this.walker?.yaw ?? this.vehicle.yaw };
+        const x = o.toRenderX(spot.x), z = o.toRenderZ(spot.z);
         this.stopWalking();
         this.footHealth = 1;
         this.falling = 0;
-        reviveStats(this.stats);
+        this.calmDown();
+        this.stamina.reset();
         this.horde = [];
+        this.netGrabs = [];
+        this.netAttackers = 0;
         this.refuel = null;
-        this.clawDamage = 0;
+        this.clawDamage = this.unhurtTime = 0;
         this.emptyTime = this.stalledTime = 0;
-        this.vehicle.physics.engineOn = true;
-        this.controller.state.throttle = this.controller.state.brake = this.controller.state.steer = 0;
-        this.resetVehicle(o.toRenderX(spot.x), o.toRenderZ(spot.z), spot.yaw);
+        this.world.prepare(x, z);
+        this.stepOut(x, this.world.heightAt(x, z), z, spot.yaw);
         this.shieldTime = RespawnConfig.shield;
         this.setState('playing');
-        this.hud.banner('Back in', `Shielded for ${RespawnConfig.shield} seconds`, 2.5, 'shield');
+        this.hud.banner('Back on your feet', `The zombies won't notice you for ${RespawnConfig.shield} seconds`, 4, 'shield');
     }
 
     /** End the run (out of fuel, wrecked, …). */
@@ -1337,8 +1395,9 @@ export class Game {
         const controls = this.controller.update(this.input, dt);
         const v = this.vehicle.physics;
         if (this.cheats.infiniteFuel) this.stats.fuel = 1;
-        v.engineOn = this.stats.fuel > 0 && !this.broken;
-        if (this.broken) {
+        const dead = this.broken || this._state === 'wrecked'; // the car, or whoever was driving it
+        v.engineOn = this.stats.fuel > 0 && !dead;
+        if (dead) {
             // Dead: it rolls to a stop and stays there.
             controls.throttle = v.speed < -0.5 ? 1 : 0;
             controls.brake = Math.max(controls.brake, v.speed > 0.5 ? 0.25 : 0);
@@ -1426,7 +1485,7 @@ export class Game {
             hit.open = false;
             hit.cooldown = 0.25; // the 0.2 s history still remembers this crash; don't count it twice
         }
-        const total = this.cheats.invincible || this.shielded ? 0 : crashDamage(hit.crash, hit.landing, d);
+        const total = this.cheats.invincible || this.shielded || this._state !== 'playing' ? 0 : crashDamage(hit.crash, hit.landing, d);
         const damage = Math.max(0, total - hit.charged);
         hit.charged = Math.max(hit.charged, total);
         this.lastHit = { crash: hit.crash, landing: hit.landing, damage: hit.charged };
@@ -1446,7 +1505,7 @@ export class Game {
         const o = this.world.origin;
         this.camera.getWorldDirection(this.bearingDir);
         this.zctx = {
-            car: this.me, carYaw: walker?.yaw ?? this.vehicle.yaw, carVX: body.x, carVZ: body.z, onFoot: walker !== null,
+            car: this.me, carYaw: walker?.yaw ?? this.vehicle.yaw, carVX: body.x, carVZ: body.z, onFoot: walker !== null, safe: this.shielded || this.riding !== null,
             viewYaw: Math.atan2(this.bearingDir.x, this.bearingDir.z),
             night: 1 - this.dayNight.state.daylight, runTime: this.stats.time,
             ...difficulty(this.stats.nights),
@@ -1540,7 +1599,8 @@ export class Game {
         for (const e of r.explosions) this.detonate(e.x, e.y, e.z, 'crawler');
         // Claws tick every frame; the screen flashes in visible steps, not 60 tiny ones.
         this.hurtLocal(r.damage, r.kills.length > 0);
-        if (!this.walker && !this.broken && !this.shielded && r.damage > 0) this.hurtPlayer(r.damage * OnFootConfig.vehicleInjuryFactor, true); // they're at the car, not at you
+        // In a match the car takes it all until it's wrecked; then it's the driver's turn.
+        if (!this.net && !this.walker && !this.broken && !this.shielded && r.damage > 0) this.hurtPlayer(r.damage * OnFootConfig.vehicleInjuryFactor, true); // they're at the car, not at you
     }
 
     /**
@@ -1552,8 +1612,8 @@ export class Game {
         for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
         const fresh = performance.now() - this.netGrabsAt < 300;
         this.horde = dt > 0 && fresh && !this.walker && this._state === 'playing' ? this.netGrabs : [];
-        this.attackers = !fresh ? 0 : this.walker ? this.netAttackers : this.netGrabs.filter((c) => c.grab).length;
-        this.clawing = this.attackers * (this.walker ? 1 : 0.25);
+        this.attackers = !fresh ? 0 : this.walker || this.broken ? this.netAttackers : this.netGrabs.filter((c) => c.grab).length;
+        this.clawing = this.attackers * (this.walker ? 1 : this.broken ? 0.6 : 0.25);
     }
 
     /**
@@ -1595,7 +1655,8 @@ export class Game {
             this.handleZombieReport(r, by);
             if (this.net && (kind === 'grenade' || kind === 'rocket')) this.net.queueBlast(x, y, z, by ?? this.net.session.myId);
         }
-        if (kind === 'crawler' && d < radius && this.walker) {
+        if (this.riding !== null) { /* the driver's car takes it, and passes on what comes through */ }
+        else if (kind === 'crawler' && d < radius && this.walker) {
             const k = 1 - d / radius, nx = d > 0.1 ? (car.x - x) / d : 0, nz = d > 0.1 ? (car.z - z) / d : 0;
             this.hurtPlayer(OnFootConfig.crawlerDamage * k);
             this.walker.shove(nx * 8 * k, 4 * k, nz * 8 * k);
@@ -1605,7 +1666,7 @@ export class Game {
             else if (!this.cheats.invincible && !this.shielded) {
                 const lost = applyDamage(this.stats, ex.crawlerDamage * k * VehicleConfig.durability.damageTaken);
                 if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
-                this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor, true);
+                if (!this.net) this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor, true);
             }
             // Shove: away from the blast and a little up, at a point offset towards the blast (it rocks the truck).
             const nx = d > 0.1 ? (car.x - x) / d : 0, nz = d > 0.1 ? (car.z - z) / d : 0;
@@ -1720,6 +1781,7 @@ export class Game {
 
     /** Aim (auto or manual), fire while F is held, throw grenades with G, fly grenades. */
     private updateWeapons(dt: number): void {
+        if (this.riding !== null) this.input.consumePressed('aim'); // no scope from a car
         if (this.walker) { this.updateFootGuns(this.walker, dt); return; }
         const w = GameplayConfig.weapons;
         this.weapons.prepare();
@@ -1874,9 +1936,17 @@ export class Game {
 
     /** Low fuel / health (below usePromptBelow): use a carried can / kit now, or go find one. */
     private lowPrompts(): HudPrompt[] {
+        const use = (after: string): HudPrompt[] => [this.touch ? { icon: 'car', before: `Tap the car button ${after}` }
+            : { icon: 'car', before: 'Press', key: keyLabel(this.input.bindings.enterExit[0]), after }];
+        if (this.riding !== null) return Math.abs(this.ridden?.ride?.speed ?? 0) < 1 ? use('to get out') : [];
         if (this.walker) {
             const at = this.reachableCar();
             if (!at) return [];
+            if (at instanceof RemotePlayer) {
+                if (!at.carWorks) return [{ icon: 'car', before: 'This car is wrecked' }];
+                if (at.onFoot) return use(`to drive ${at.name}'s car`);
+                return this.net?.passengerOf(at.id) ? [{ icon: 'car', before: `${at.name}'s car is full` }] : use(`to ride with ${at.name}`);
+            }
             if (at === 'own' ? this.broken : isDead(at.spot)) return [{ icon: 'car', before: 'This car is dead — find another one' }];
             const pct = (v: number) => `${Math.round(v * 100)}%`;
             const car = at === 'own' ? null : `${vehicleDef(at.spot.vehicle).name} · condition ${pct(at.spot.health)} · fuel ${pct(at.spot.fuel)}`;
@@ -2040,7 +2110,8 @@ export class Game {
             : t === 'grenade' ? this.weapons.canTakeGrenade
                 : t === 'fuel' ? inv.fuel < cfg.pickups.maxCarried // cans are poured by hand (it takes time)
                     : !full(t) || inv[t] < cfg.pickups.maxCarried;
-        const got = this.pickups.update(dt, this.me, true, accept);
+        // A passenger leaves them to the driver: both would get the same one.
+        const got = this.pickups.update(dt, this.me, this.riding === null, accept);
         // Multiplayer: what we picked up is gone for everyone else too.
         if (got.length && this.net) this.net.session.send({ k: 'taken', ids: got.map((p) => p.id) });
         for (const p of got) {
@@ -2072,7 +2143,7 @@ export class Game {
         // Away from the zombies the player mends (in the car too).
         this.unhurtTime += dt;
         const hunted = !!this.zombies?.nearestThreat(this.me.x, this.me.z, OnFootConfig.healSafeDistance);
-        if (!this.walker) this.stamina.update(dt, false, 0, true);
+        if (!this.walker || this.riding !== null) this.stamina.update(dt, false, 0, true);
         if (!hunted && !this.down && this.unhurtTime > OnFootConfig.healDelay) this.footHealth = Math.min(1, this.footHealth + OnFootConfig.healPerSecond * dt);
 
         // Low fuel: beep every few seconds, and point the compass at the nearest can.
@@ -2086,7 +2157,7 @@ export class Game {
         }
         if (fuel >= cfg.run.lowFuel) this.lowWarned = false;
         this.guideTimer -= dt;
-        if (this.walker || this.broken || (fuel <= 0 && !this.net)) {
+        if (this.walker || this.broken || (fuel <= 0 && !this.battle)) {
             this.guide = this.guideOnFoot(carWX, carWZ);
         } else if (fuel < cfg.run.guideFuel && this.guideTimer <= 0) {
             this.guideTimer = 0.5;
@@ -2101,6 +2172,7 @@ export class Game {
 
         // How a run ends.
         if (this.footHealth <= 0) {
+            if (this.riding !== null) this.leaveRide(true);
             if (this.falling === 0 && (this.walker || this.broken)) this.audio?.agony(); // no cry in a crash
             // On foot you see yourself go down first.
             this.falling += dt;
@@ -2116,12 +2188,12 @@ export class Game {
             return;
         }
         if (this.stats.health <= 0) {
-            if (this.net) this.wreck('Your truck is wrecked');
+            if (this.battle) this.wreck('Your truck is wrecked');
             else this.breakDown();
             return;
         }
-        // Alone, an empty tank isn't the end: you can walk to a can, or to another car.
-        if (!this.net) {
+        // Except in a battle, an empty tank isn't the end: you can walk to a can.
+        if (!this.battle) {
             if (fuel > 0) this.strandedTold = false;
             else if (!this.refuel && !this.strandedTold && Math.abs(this.vehicle.physics.speed) < 0.8) { this.strandedTold = true; this.tip('stranded'); }
             return;
@@ -2135,9 +2207,16 @@ export class Game {
         }
     }
 
+    /** Is anything with a shadow near us moving faster than a walk: our car, a friend's, a rival? */
+    private fastAbout(ride: Ride | null): boolean {
+        const fast = (speed: number) => Math.abs(speed) > 4;
+        if (ride ? fast(ride.speed) : this.walker ? this.walker.speed > 4 : fast(this.vehicle.physics.speed)) return true;
+        return (this.net?.friends().some((r) => !r.onFoot && fast(r.state.speed)) ?? false) || this.rivals.rivals.length > 0;
+    }
+
     /**
-     * Auto graphics: if the game keeps running below ~28 FPS while playing, step quality down
-     * (see lowerQuality) so it stays smooth on this device. Only measured while playing, and not
+     * Auto graphics: if the game keeps running below ~45 FPS while playing, step quality down
+     * (see AutoQuality) so it stays smooth on this device. Only measured while playing, and not
      * for a few seconds after starting or after a change, while the terrain is still building.
      */
     private autoQuality(): void {
@@ -2154,12 +2233,13 @@ export class Game {
         const fps = p.frames / p.time;
         p.frames = 0;
         p.time = 0;
-        if (fps >= 28 || !lowerQuality(s)) return;
+        const change = this.tuner.judge(fps, s);
+        if (!change) return;
         s.qualityAutoTuned = true;
         p.grace = 6;
         this.applySettings();
         saveSettings(s);
-        this.hud.toast('Graphics lowered to keep the game smooth', 2.4);
+        if (change === 'lowered') this.hud.toast('Graphics lowered to keep the game smooth', 2.4);
     }
 
     /** Runs once per rendered frame. */
@@ -2180,7 +2260,7 @@ export class Game {
         if (playing) this.feelHealth(this.time.realDt);
         this.time.scale = playing && !this.net ? this.nearDeath.scale : 1;
         const steps = this.time.tick();
-        if (playing) {
+        if (playing || this._state === 'wrecked') { // dead: the car still rolls to a stop (or comes down again)
             for (let i = 0; i < steps; i++) this.fixedUpdate(this.time.fixedDt);
         } else {
             this.time.discard();
@@ -2202,7 +2282,6 @@ export class Game {
             this.followCam.shift(shift.dx, shift.dz);
             this.vegetation?.shift(shift.dx, shift.dz);
             this.worldProps?.shift(shift.dx, shift.dz);
-            this.treeField?.shift(shift.dx, shift.dz);
             this.grass?.shift(shift.dx, shift.dz);
             this.water?.shift(shift.dx, shift.dz);
             this.dust.shift(shift.dx, shift.dz);
@@ -2239,7 +2318,8 @@ export class Game {
         }
 
         this.vehicle.render(this.time.alpha);
-        this.net?.update(this.time.frameDt, playing, this._state !== 'menu' && this._state !== 'loading' && !this.hud.el.hidden);
+        this.net?.update(this.time.frameDt, playing || this._state === 'wrecked', this._state !== 'menu' && this._state !== 'loading' && !this.hud.el.hidden);
+        if (this.net) this.shareCar(this.time.frameDt);
         if (this._state === 'wrecked') this.tickRespawn(this.time.frameDt);
         if (this.net) {
             const host = this.net.isHost;
@@ -2256,9 +2336,13 @@ export class Game {
             watched = this.spectateTarget();
             if (this.watching !== before) this.hud.setSpectating(this.watchingLabel());
         }
+        const ride = this.ridden?.ride ?? null;
         if (this._state === 'menu') this.showcaseCamera(this.time.frameDt);
         else if (watched?.car) this.followCam.update(this.time.frameDt, watched.place, watched.turn, watched.onFoot ? 0 : watched.state.speed);
-        else if (this.walker) {
+        else if (ride) {
+            this.showPassenger(this.walker!, ride, dt);
+            this.followCam.applyShake(dt);
+        } else if (this.walker) {
             this.scope += Math.max(-1, Math.min(1, (this.scoping ? 1 : 0) - this.scope)) * Math.min(1, this.time.realDt / OnFootConfig.scope.seconds * 2);
             if (Math.abs(this.scope - (this.scoping ? 1 : 0)) < 0.01) this.scope = this.scoping ? 1 : 0;
             this.hud.setScope(this.scope);
@@ -2294,7 +2378,7 @@ export class Game {
         if (playing && !this.walker) this.tireTracks(simDt);
         this.blood.update(simDt, this.camera);
         this.explosions.update(simDt);
-        this.vegetation?.update(dt, carWX, carWZ);
+        this.vegetation?.update(dt, carWX, carWZ, this.camera);
         this.grass?.update(dt, carWX, carWZ);
         this.water?.update(dt, carWX, carWZ);
         this.carSmoke(simDt);
@@ -2348,11 +2432,11 @@ export class Game {
         const warmUp = this._state === 'loading' && this.loadingFrames % 30 < 15;
         // On foot the car's lights go off and the torch takes over: one spotlight either way.
         const lights = this.settings.lightsEnabled ? this.dayNight.state.headlights : 0;
-        this.vehicle.setHeadlights(warmUp ? 1 : this.walker ? 0 : lights);
-        this.torch.visible = this.walker !== null && lights > 0.01;
+        this.vehicle.setHeadlights(warmUp ? 1 : this.walker && !ride ? 0 : lights); // (a passenger's is on the car they're in)
+        this.torch.visible = this.walker !== null && !ride && lights > 0.01;
         this.torch.intensity = 24 * lights;
         this.hands.setTorch(lights);
-        this.sky.follow(this.me);
+        this.sky.follow(this.me, this.fastAbout(ride));
         this.sky.centerOn(this.camera.position);
         this.camera.getWorldDirection(this.bearingDir);
         const c = this.camera.position, f = this.bearingDir;
@@ -2364,20 +2448,22 @@ export class Game {
             let slip = 0;
             for (const w of v.wheels) if (w.grounded) slip = Math.max(slip, w.slip);
             this.audio?.update({
-                rpm: v.drivetrain.rpm,
+                // A passenger only knows how fast it goes: near enough for the sound.
+                rpm: ride ? THREE.MathUtils.lerp(VehicleConfig.engine.idleRpm, VehicleConfig.engine.redlineRpm, Math.min(0.75, Math.abs(ride.speed) / 35)) : v.drivetrain.rpm,
                 idleRpm: VehicleConfig.engine.idleRpm,
                 redlineRpm: VehicleConfig.engine.redlineRpm,
-                throttle: v.drivetrain.gear < 0 ? pedals.brake : pedals.throttle,
-                speed: this.walker ? 0 : Math.abs(v.speed),
-                grounded: v.groundedWheels > 0,
+                throttle: ride ? Math.min(0.6, Math.abs(ride.speed) / 10) : v.drivetrain.gear < 0 ? pedals.brake : pedals.throttle,
+                speed: ride ? Math.abs(ride.speed) : this.walker ? 0 : Math.abs(v.speed),
+                grounded: ride !== null || v.groundedWheels > 0,
                 skid: this.walker ? 0 : Math.min(1, Math.max(0, (slip - 1.5) / 6)),
-                engineOn: v.engineOn && !this.walker,
-                engine: VehicleConfig.sound,
+                engineOn: ride ? !!this.ridden?.carWorks : v.engineOn && !this.walker,
+                engine: ride ? this.ridden!.car!.config.sound : VehicleConfig.sound,
             });
         }
 
-        const gear = v.drivetrain.gear < 0 ? 'R' : Math.abs(v.speed) < 0.3 && this.controller.state.throttle < 0.05 ? 'N' : String(v.drivetrain.gear);
-        const guns = this.walker ? this.firearms : null;
+        const speed = ride ? ride.speed : v.speed;
+        const gear = ride ? (speed < -0.3 ? 'R' : speed < 0.3 ? 'N' : 'D') : v.drivetrain.gear < 0 ? 'R' : Math.abs(v.speed) < 0.3 && this.controller.state.throttle < 0.05 ? 'N' : String(v.drivetrain.gear);
+        const guns = this.walker ? this.firearms : null, afoot = guns !== null && !ride;
         if (guns) this.touch?.setWeapons(1, this.weapons.rifleAmmoCount, guns.holstered ? null : 1, this.weapons.grenades);
         else this.touch?.setWeapons(
             this.weapons.hasGun ? this.weapons.ammo : 0,
@@ -2385,9 +2471,9 @@ export class Game {
             this.weapons.hasEquippedWeapon ? this.weapons.equippedAmmoCount : null,
             this.weapons.grenades,
         );
-        this.touch?.setOnFoot(guns !== null, guns ? this.reachableCar() !== null : Math.abs(v.speed) < OnFootConfig.maxExitSpeed);
-        this.hud.el.classList.toggle('on-foot', guns !== null);
-        this.touch?.setScope(guns !== null && !guns.holstered, this.scoping);
+        this.touch?.setOnFoot(guns !== null, afoot ? this.reachableCar() !== null : Math.abs(speed) < OnFootConfig.maxExitSpeed, ride !== null);
+        this.hud.el.classList.toggle('on-foot', afoot);
+        this.touch?.setScope(afoot && !guns.holstered, this.scoping);
         this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
         if (this.hud.el.hidden === false) {
             this.camera.getWorldDirection(this.bearingDir);
@@ -2396,13 +2482,13 @@ export class Game {
             if (playing && hurt && !this.wasHurt) this.speak('hurt');
             this.wasHurt = hurt;
             this.hud.update({
-                speedKmh: Math.abs(v.speed) * 3.6,
+                speedKmh: Math.abs(speed) * 3.6,
                 gear,
                 boost: v.boostTank,
-                fuel: this.stats.fuel,
-                health: this.stats.health,
+                fuel: ride ? this.ridden!.fuel : this.stats.fuel,
+                health: ride ? (this.ridden!.carWorks ? this.ridden!.state.health : 0) : this.stats.health,
                 playerHealth: this.footHealth,
-                stamina: this.walker ? this.stamina.level : null,
+                stamina: afoot ? this.stamina.level : null,
                 winded: this.stamina.winded,
                 coins: this.stats.coins,
                 kills: this.stats.kills,
@@ -2417,7 +2503,7 @@ export class Game {
                 fireKey: keyLabel(this.input.bindings.fire[0]),
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
                 reticle: playing ? this.reticle : null,
-                manualAim: guns ? !guns.holstered && this.scope < 0.6 : (this.settings.aimMode === 'manual' && !this.touch),
+                manualAim: guns ? !guns.holstered && this.scope < 0.6 : this.settings.aimMode === 'manual' && !this.touch,
                 spread: guns && this.walker ? this.spreadPixels(guns.spread(this.footMotion(this.walker), this.scope)) : null,
                 prompts: this.refuel ? [] : this.lowPrompts(),
                 refuel: this.refuel ? 1 - this.refuel.left / GameplayConfig.pickups.refuelSeconds : null,
@@ -2497,16 +2583,17 @@ export class Game {
     /** Edge-triggered keys while driving. */
     private handleKeys(): void {
         if (this.input.consumePressed('enterExit')) {
-            if (this.walker) this.getIn();
+            if (this.riding !== null) this.leaveRide();
+            else if (this.walker) this.getIn();
             else this.getOut();
         }
         if (this.walker) {
             if (this.input.consumePressed('holster')) this.toggleHolster();
             if (this.input.consumePressed('reset') && this.firearms.reload(this.weapons.rifleAmmoCount)) this.hands.reload();
-            if (this.input.consumePressed('camera')) this.switchFootView();
+            if (this.input.consumePressed('camera') && this.riding === null) this.switchFootView();
         }
         this.input.consumePressed('holster'); // on foot only
-        if (this.input.consumePressed('reset')) this.resetVehicle();
+        if (this.input.consumePressed('reset') && !this.walker) this.resetVehicle();
         if (this.input.consumePressed('useFuel')) this.useItem('fuel');
         if (this.input.consumePressed('useRepair')) this.useItem('repair');
         if (this.input.consumePressed('camera')) {
@@ -2536,17 +2623,18 @@ export class Game {
     /** The parked car as something to walk round (RENDER space). */
     private parkedCar(): Obstacle { return carBox(this.vehicle, VehicleConfig); }
 
-    /** The car we're standing next to: our own, or one of those standing about. */
-    private reachableCar(): 'own' | ParkedCar | null {
-        if (!this.walker) return null;
+    /** The car we're standing next to: our own, one of those standing about, or (co-op) a friend's. */
+    private reachableCar(): 'own' | ParkedCar | RemotePlayer | null {
+        if (!this.walker || this.riding !== null) return null;
         const p = this.walker.position;
-        let best: 'own' | ParkedCar | null = null, bestD = OnFootConfig.enterDistance;
-        const look = (which: 'own' | ParkedCar, box: Obstacle, y: number) => {
+        let best: 'own' | ParkedCar | RemotePlayer | null = null, bestD = OnFootConfig.enterDistance;
+        const look = (which: 'own' | ParkedCar | RemotePlayer, box: Obstacle, y: number) => {
             const d = boxDistance(box, p.x, p.z);
             if (d < bestD && Math.abs(p.y - y) < 3) { best = which; bestD = d; }
         };
         look('own', this.parkedCar(), this.vehicle.root.position.y);
         for (const c of this.found.shown.values()) look(c, carBox(c.car, c.config), c.car.root.position.y);
+        if (this.net && !this.battle) for (const r of this.net.friends()) look(r, carBox(r.car!, r.car!.config), r.car!.root.position.y);
         return best;
     }
 
@@ -2563,7 +2651,7 @@ export class Game {
         return car && { x: car.x, z: car.z, icon: 'car' };
     }
 
-    /** Single-player: the car has taken all it can. It's finished, you aren't. */
+    /** The car has taken all it can. It's finished, you aren't (in a battle you are: see `wreck`). */
     private breakDown(): void {
         this.broken = true;
         this.refuel = null;
@@ -2572,6 +2660,7 @@ export class Game {
         this.followCam.shake(0.6);
         const p = this.vehicle.root.position;
         for (let i = 0; i < 14; i++) this.dust.smoke(_from.set(p.x, p.y + 0.8, p.z), 1);
+        if (this.net) { this.hud.banner('Your car is wrecked', 'Now they\'re after you. Get out and run!', 5, 'warning'); return; }
         this.hud.banner('Your car is dead', 'It won\'t start again. Get out and find another one.', 5, 'warning');
         this.tip('deadCar');
     }
@@ -2586,7 +2675,7 @@ export class Game {
             if (level <= 0 || Math.random() > 0.25 + 0.75 * level) return;
             this.dust.smoke(_from.set(0, 0.45, front * 0.7).applyQuaternion(car.root.quaternion).add(car.root.position), level);
         };
-        if (!this.net) puff(this.vehicle, VehicleConfig.layout.hitBox.front, this.stats.health);
+        puff(this.vehicle, VehicleConfig.layout.hitBox.front, this.stats.health);
         for (const p of this.found.shown.values()) if (isDead(p.spot)) puff(p.car, p.config.layout.hitBox.front, 0);
     }
 
@@ -2626,7 +2715,23 @@ export class Game {
         s.drive(dt, this.vehicle.root, vehicleDef(this._vehicleId).driver, this.controller.state.steer, this.vehicle.physics.speed, 0.12 + 0.88 * this.dayNight.state.daylight);
     }
 
-    private castOnFoot = (from: THREE.Vector3, dir: THREE.Vector3, reach: number): number | null => this.physics.castRay(from, dir, reach, this.walker?.body)?.distance ?? null;
+    /** A friend's passenger: the camera over the car, looking where we aim, and the soldier at the window. */
+    private showPassenger(w: Walker, ride: Ride, dt: number): void {
+        const guns = this.firearms, box = this.ridden!.car!.config.layout.hitBox, half = (box.front - box.back) / 2, c = SoldierConfig.camera.ride;
+        this.sinceFootShot += dt;
+        this.footAiming = !guns.holstered && (this.sinceFootShot < SoldierConfig.aimAfterShot || this.input.isDown('fire'));
+        w.render(1, dt, this.camera);
+        this.shoulder.update(this.time.realDt, this.camera, true, 0, this.footAiming, this.castOnFoot, { right: c.right, up: c.up, back: c.back * half, aimBack: c.aimBack * half });
+        this.hands.hide();
+        this.soldier.root.visible = this.soldier.ready;
+        this.soldier.drive(dt, ride.root, ride.seat, 0, ride.speed, 0.12 + 0.88 * this.dayNight.state.daylight,
+            { yaw: w.yaw, pitch: w.pitch, gun: guns.holstered ? null : guns.gun.id, aiming: this.footAiming, reload: guns.reloadProgress });
+    }
+
+    /** What our own shots and view go through: ourselves, or the car we're a passenger in. */
+    private get ownBody(): Vehicle['body'] | undefined { return this.ridden?.car?.body ?? this.walker?.body; }
+
+    private castOnFoot = (from: THREE.Vector3, dir: THREE.Vector3, reach: number): number | null => this.physics.castRay(from, dir, reach, this.ownBody)?.distance ?? null;
 
     /** Where bullets and grenades start (the eyes), and the way to what the crosshair is on. */
     private footAim(eye: THREE.Vector3, dir: THREE.Vector3): void {
@@ -2699,18 +2804,24 @@ export class Game {
         const v = this.vehicle.body.linvel();
         if (Math.hypot(v.x, v.y, v.z) > OnFootConfig.maxExitSpeed) { this.hud.toast('Stop the car to get out', 1.6, 'car'); return; }
         if (this.refuel) { this.hud.toast('Wait until the can is empty', 1.6, 'fuel'); return; }
-        const c = this.parkedCar(), yaw = this.vehicle.yaw, y = this.vehicle.position.y;
+        const at = this.besideCar(this.parkedCar(), this.vehicle.position.y);
+        if (at) this.stepOut(at.x, at.feet, at.z, this.vehicle.yaw);
+        else this.hud.toast('No room to get out here', 1.8, 'car');
+    }
+
+    /** Where there's room to stand beside a car (RENDER space; `y`: its height), or null. */
+    private besideCar(c: Obstacle, y: number, firstSide = 1): { x: number; feet: number; z: number } | null {
         const side = c.hx + OnFootConfig.radius + 0.35, end = c.hz + OnFootConfig.radius + 0.35;
         const spots = [[side, 0], [-side, 0], [side, -c.hz * 0.7], [-side, -c.hz * 0.7], [0, -end], [0, end]] as const;
-        for (const [lx, lz] of spots) {
+        for (const [across, lz] of spots) {
+            const lx = across * firstSide;
             const x = c.x + lx * c.cos + lz * c.sin, z = c.z - lx * c.sin + lz * c.cos;
             const feet = this.world.groundAt(x, y + 1, z);
             const deep = this.world.generator.waterLevel(this.world.origin.toWorldX(x), this.world.origin.toWorldZ(z)) - feet;
             if (Math.abs(feet - y) > 2.5 || deep > OnFootConfig.wadeDepth || !Walker.fits(this.physics, x, feet, z)) continue;
-            this.stepOut(x, feet, z, yaw);
-            return;
+            return { x, feet, z };
         }
-        this.hud.toast('No room to get out here', 1.8, 'car');
+        return null;
     }
 
     /** Leave the car standing where it is and put the player on their feet at (x, z) (RENDER space). */
@@ -2736,14 +2847,21 @@ export class Game {
 
     /** Behind the wheel: of our own car, or of one we've found. */
     private getIn(): void {
+        if (this.askedUntil) return; // a friend may be about to give us theirs for ours
         const at = this.reachableCar();
         if (!at) { this.hud.toast('Stand next to a car to get in', 1.6, 'car'); return; }
+        if (at instanceof RemotePlayer) { this.getInFriends(at); return; }
         if (at === 'own' ? this.broken : isDead(at.spot)) {
             this.audio?.warning();
-            this.hud.toast('It won\'t start — find another car', 1.8, 'car');
+            this.hud.toast(this.net ? 'It\'s wrecked' : 'It won\'t start — find another car', 1.8, 'car');
             return;
         }
         if (at !== 'own') { this.takeCar(at); return; }
+        this.takeWheel();
+    }
+
+    /** Behind the wheel of our own car. */
+    private takeWheel(): void {
         const p = this.vehicle.position;
         this.stopWalking();
         this.world.prepare(p.x, p.z); // ground under the wheels again before it's let go
@@ -2754,9 +2872,152 @@ export class Game {
         this.velFilled = 0;
     }
 
+    // --- sharing cars (co-op) ----------------------------------------------------------------
+
+    /** The friend whose passenger we are, while their car is there. */
+    private get ridden(): RemotePlayer | null { return this.riding === null ? null : this.net?.friend(this.riding) ?? null; }
+
+    /** A friend's car: the other seat if they're driving, the wheel if they've left it. */
+    private getInFriends(r: RemotePlayer): void {
+        if (!r.carWorks) { this.audio?.warning(); this.hud.toast('It\'s wrecked', 1.8, 'car'); return; }
+        if (r.onFoot) { this.askForCar(r); return; }
+        if (this.net!.passengerOf(r.id)) { this.hud.toast('No free seat', 1.8, 'car'); return; }
+        if (Math.abs(r.state.speed) > OnFootConfig.maxExitSpeed) { this.hud.toast('It has to stop first', 1.8, 'car'); return; }
+        if (this.time.elapsedReal < this.askedUntil) return;
+        this.lowerScope();
+        this.audio?.setBreathing(0);
+        this.hands.hide();
+        this.reticle = null;
+        this.riding = r.id;
+        this.rideWrecked = false;
+        this.rideYaw = null;
+        this.shoulder.snap(true);
+        this.hud.toast(`Riding with ${r.name}`, 2, 'car');
+        this.net!.sendNow();
+    }
+
+    /** No longer in their seat (the walker is put on their feet, or behind a wheel, by the caller). */
+    private stopRiding(): void {
+        if (this.riding === null) return;
+        this.riding = null;
+        this.vehicle.lendHeadlight(null);
+    }
+
+    /** Get out of a friend's car. `thrown`: whether it's a good moment or not. */
+    private leaveRide(thrown = false): void {
+        const car = this.ridden?.car, w = this.walker!;
+        if (!thrown && Math.abs(this.ridden?.ride?.speed ?? 0) > OnFootConfig.maxExitSpeed) { this.hud.toast('The car has to stop first', 1.6, 'car'); return; }
+        const at = car && this.besideCar(carBox(car, car.config), car.root.position.y, -1); // the passenger's side first
+        if (!at && !thrown) { this.hud.toast('No room to get out here', 1.8, 'car'); return; }
+        const { x, z } = at ?? w.position, feet = at?.feet ?? this.world.groundAt(x, w.position.y + 1, z), yaw = w.yaw;
+        this.stopWalking();
+        this.stepOut(x, feet, z, yaw);
+        this.net?.sendNow();
+    }
+
+    /** Every frame in a match: our place in a friend's car, and what our own passenger has to know. */
+    private shareCar(dt: number): void {
+        this.cabinTimer -= dt;
+        if (this.cabinHarm > 0 && this.cabinTimer <= 0) {
+            const id = this.net!.passengerOf(this.net!.session.myId)?.id;
+            if (id !== undefined) this.net!.session.send({ k: 'cabin', dmg: Math.round(this.cabinHarm * 1000) / 1000 }, id);
+            this.cabinHarm = 0;
+            this.cabinTimer = 0.15;
+        }
+        if (this.askedUntil && this.time.elapsedReal >= this.askedUntil) {
+            this.askedUntil = 0;
+            if (this.riding !== null && this.ridden?.onFoot) this.leaveRide(true); // nobody to drive it
+        }
+        if (this.riding === null || !this.walker) return;
+        const r = this.ridden, ride = r?.ride;
+        if (!r || !ride) { this.leaveRide(true); return; } // they've left the match
+        const other = this.net!.passengerOf(r.id);
+        if (other && other.id < this.net!.session.myId) { this.hud.toast('No free seat', 1.8, 'car'); this.leaveRide(true); return; } // both got in at once
+        this.walker.sit(seatOf(ride, _to));
+        // The view turns with the car; on getting in, it looks ahead.
+        _to.set(0, 0, 1).applyQuaternion(ride.root.quaternion);
+        const yaw = Math.atan2(_to.x, _to.z);
+        if (this.rideYaw === null) this.walker.look(yaw - this.walker.yaw, -0.08 - this.walker.pitch);
+        else this.walker.look(yaw - this.rideYaw, 0);
+        this.rideYaw = yaw;
+        this.vehicle.lendHeadlight(ride.root);
+        if (!r.carWorks && !this.rideWrecked) {
+            this.rideWrecked = true;
+            this.hud.banner('The car is wrecked', 'Now they\'re after you. Get out and run!', 5, 'warning');
+        }
+        if (!r.alive) this.leaveRide(true); // the driver is dead
+        else if (r.onFoot && !this.askedUntil) {
+            // The driver got out: the wheel is ours, if the car still goes.
+            if (r.carWorks && this._state === 'playing') this.askForCar(r);
+            else if (!r.carWorks) this.leaveRide(true);
+        }
+    }
+
+    /** Our car as it stands, to hand over. */
+    private carToTrade(): CarTrade {
+        const o = this.world.origin, p = this.vehicle.position, q = this.vehicle.quaternion;
+        return { v: this._vehicleId, p: [o.toWorldX(p.x), p.y, o.toWorldZ(p.z)], q: [q.x, q.y, q.z, q.w], h: this.broken ? 0 : this.stats.health, f: this.stats.fuel };
+    }
+
+    /** Ask a friend for the wheel of the car they've left standing. Their answer is the `give` message. */
+    private askForCar(r: RemotePlayer): void {
+        const net = this.net!;
+        if (this.time.elapsedReal < this.askedUntil) return;
+        if (!net.online(r.id)) {
+            this.hud.toast(`${r.name} is reconnecting — try again in a moment`, 2, 'car');
+            if (this.riding !== null) this.leaveRide(true);
+            return;
+        }
+        this.askedUntil = this.time.elapsedReal + 5;
+        // Its model first, so the trade itself takes no time.
+        void this.cars.ensure(vehicleDef(r.vehicle).id).then(() => {
+            if (this.net !== net || !this.askedUntil) return;
+            this.askedUntil = this.time.elapsedReal + 8; // well over the lender's 3 s: a late yes would leave the same car twice
+            net.session.send({ k: 'ask', x: r.state.x, z: r.state.z, car: this.carToTrade() }, r.id);
+        });
+    }
+
+    /** A friend wants to drive our car: theirs for ours, unless we're in it, it's dead, or it's already another one. */
+    private async lendCar(to: number, x: number, z: number, theirs: CarTrade | null): Promise<void> {
+        const net = this.net;
+        if (!net || !theirs) return;
+        const asked = performance.now();
+        await this.cars.ensure(vehicleDef(theirs.v).id);
+        if (this.net !== net) return;
+        const mine = this.carToTrade();
+        const ok = !this.battle && this.walker !== null && !this.broken && !this.askedUntil && performance.now() - asked < 3000
+            && Math.hypot(mine.p[0] - x, mine.p[2] - z) < 10;
+        net.session.send({ k: 'give', car: ok ? mine : null }, to);
+        if (!ok) return;
+        this.tradeCar(theirs);
+        this.hud.toast(`${net.who(to).name} is driving your car`, 2.4, 'car');
+    }
+
+    /** From now on our car is this one, standing where it stands (we stay on our feet, or in our seat). */
+    private tradeCar(c: CarTrade): void {
+        const def = vehicleDef(c.v), o = this.world.origin;
+        this.refuel = null;
+        activateVehicle(structuredClone(this.cars.config(def.id)!));
+        this.swapVehicle(this.cars.model(def.id), true);
+        this.sharedModel = true;
+        this.nowDriving(def.id);
+        this.stats.health = c.h;
+        this.stats.fuel = c.f;
+        this.broken = c.h <= 0;
+        this.strandedTold = this.lowWarned = false;
+        this.emptyTime = this.stalledTime = 0;
+        this.guide = null;
+        this.vehicle.setParked(true);
+        this.vehicle.moveTo(new THREE.Vector3(o.toRenderX(c.p[0]), c.p[1], o.toRenderZ(c.p[2])), new THREE.Quaternion(...c.q).normalize(), 0, 0, 0, true);
+        this.markPosition();
+        this.trades++;
+        this.net?.sendNow();
+    }
+
     /** Take the walker out of the world and give the car back its weight (getting in, or a new run). */
     private stopWalking(): void {
         if (!this.walker) return;
+        this.stopRiding();
         this.lowerScope();
         this.audio?.setBreathing(0);
         this.walker.dispose();
@@ -2778,6 +3039,7 @@ export class Game {
 
     /** One physics step on foot: the car stands still, everything else goes on. */
     private walkStep(w: Walker, dt: number): void {
+        if (this.riding !== null) { this.physics.step(); this.vehicle.postPhysics(); return; }
         if (this.down) { w.fixedUpdate({ forward: 0, right: 0, run: false, jump: false }, dt); return; }
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
         const wasGrounded = w.grounded;
@@ -2864,6 +3126,7 @@ export class Game {
     /** Hurt the player on foot (0..1), flashing the screen in visible steps. `crash`: by the car hitting something. */
     private hurtPlayer(amount: number, crash = false): void {
         if (amount <= 0 || this.down || this.shielded || this.cheats.invincible || this._state !== 'playing') return;
+        if (!this.walker && this.net) this.cabinHarm += amount; // our passenger feels it too
         amount *= this.nearDeath.harm;
         this.footHealth = Math.max(0, this.footHealth - amount);
         this.unhurtTime = 0;
@@ -2931,7 +3194,7 @@ export class Game {
                 this.footAim(eye, dir);
                 this.soldier.throw();
                 this.footThrows = (this.footThrows + 1) % FOOT_COUNT;
-                const hit = this.physics.castRay(eye, dir, reach, w.body);
+                const hit = this.physics.castRay(eye, dir, reach, this.ownBody);
                 const to = new THREE.Vector3().copy(eye).addScaledVector(dir, Math.max(1, (hit?.distance ?? reach) - 0.4));
                 this.weapons.throw(to, _from.copy(eye).addScaledVector(dir, 0.4));
             }
@@ -2963,7 +3226,7 @@ export class Game {
         this.footAim(eye, dir);
         // Not every bullet goes dead centre: a cone that grows with a burst, walking, running or jumping.
         spreadDir(dir, this.firearms.spread(this.footMotion(w), this.scope));
-        const wall = this.physics.castRay(eye, dir, gun.range, w.body);
+        const wall = this.physics.castRay(eye, dir, gun.range, this.ownBody);
         let reach = wall?.distance ?? gun.range;
         let target = this.zombies?.rayTarget(eye, dir, reach) ?? null;
         if (!target && this.touch && this.zombies) {
@@ -2975,7 +3238,7 @@ export class Game {
                 const up = this.zombies.headPoint(near, new THREE.Vector3())!, off = (p: THREE.Vector3) => p.clone().sub(eye).angleTo(dir);
                 const head = off(up) < off(chest), to = (head ? up : chest.clone()).sub(eye), distance = to.length();
                 to.divideScalar(distance);
-                if (to.angleTo(dir) < OnFootConfig.touchAimAssist * 2 && !this.physics.castRay(eye, to, distance, w.body)) {
+                if (to.angleTo(dir) < OnFootConfig.touchAimAssist * 2 && !this.physics.castRay(eye, to, distance, this.ownBody)) {
                     target = { handle: near, distance, head };
                     dir.copy(to);
                 }
@@ -3025,6 +3288,7 @@ export class Game {
 
     /** For the guns' spread: 0 standing, 1 walking, more running; in the air counts as 2. */
     private footMotion(w: Walker): number {
+        if (this.riding !== null) return Math.min(2, Math.abs(this.ridden?.ride?.speed ?? 0) / 10); // a moving car shakes
         return w.grounded ? w.speed / OnFootConfig.walkSpeed : 2;
     }
 

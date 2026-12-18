@@ -21,13 +21,13 @@ export const REJOIN_GRACE_SECONDS = 45;
 export const PLAYER_COLORS = ['#ffb43c', '#4fc3ff', '#7be36a', '#ff6fb1'] as const;
 
 /**
- * co-op: survive together; a wreck is a respawn next to a friend; it never ends (save it, come back).
+ * co-op: survive together; a wrecked car stays wrecked, a player who dies comes back on foot; it never ends (save it, come back).
  * battle: everyone against everyone (zombies too), one life each; the last one driving wins.
  */
 export type GameMode = 'coop' | 'battle';
 export const GAME_MODES: readonly GameMode[] = ['coop', 'battle'];
 export const MODE_INFO: Record<GameMode, { name: string; hint: string }> = {
-    coop: { name: 'Co-op', hint: 'Survive the zombies together. Wrecked? You\'re back next to a friend. Save the world and carry on later.' },
+    coop: { name: 'Co-op', hint: 'Survive the zombies together. If your car is wrecked, fight on on foot. If you die, you come back on foot, away from the horde. Save the world and carry on later.' },
     battle: { name: 'Battle', hint: 'Shoot, blast and ram each other — the zombies are still about. One life each: the last one driving wins.' },
 };
 /** Seconds a dropped host has to come back before another player takes over the world. */
@@ -92,7 +92,8 @@ export type ServerMsg =
 /** Player ↔ player, through the relay. */
 export type GameMsg =
     /** Own car, ~20×/s. `ts` is the sender's clock (ms); `s` is a packed CarState. */
-    | { k: 'car'; ts: number; s: number[] }
+    /** `v`: which vehicle it is, `n`: how often we've traded cars (a change: it's another car now), `f`: fuel 0..1. */
+    | { k: 'car'; ts: number; s: number[]; v?: string; n?: number; f?: number }
     /** Host → guests, 1×/s: time of day (hours), game minutes per second, rain 0..1, cloud cover 0..1 (optional: older hosts don't send it). */
     | { k: 'env'; hour: number; timeScale: number; rain: number; cloud?: number }
     // --- the shared horde (MP2): the host runs it, guests draw it ---
@@ -121,6 +122,16 @@ export type GameMsg =
     | { k: 'drop'; id: string; type: string; x: number; y: number; z: number; v: number; a: number }
     /** Anyone → everyone: these pickups were taken (gone for all). */
     | { k: 'taken'; ids: string[] }
+    // --- sharing cars (co-op) ---
+    /**
+     * Let me drive your car, the one at (x, z) WORLD. Everyone simulates exactly one car, the one they
+     * drove last, so we trade: `car` is mine, which becomes yours where it stands.
+     */
+    | { k: 'ask'; x: number; z: number; car: CarTrade }
+    /** The answer: here it is, or null (you're driving it yourself, it's wrecked…). */
+    | { k: 'give'; car: CarTrade | null }
+    /** Driver → passenger: what just hurt me in here hurts you too (share of health). */
+    | { k: 'cabin'; dmg: number }
     // --- fighting each other (MP3, PvP mode only) ---
     /**
      * Attacker → victim: you lost `dmg` health (0..1) to my `w` (weapon name, or 'Ram').
@@ -146,6 +157,18 @@ export interface CarState {
     foot?: FootState | null;
 }
 
+/** A standing car that changes hands (WORLD position, turn, condition and fuel 0..1). */
+export interface CarTrade { v: string; p: [number, number, number]; q: [number, number, number, number]; h: number; f: number }
+
+/** A car trade from the network, or null if it's garbled. */
+export function readTrade(m: unknown): CarTrade | null {
+    const c = m as CarTrade | null;
+    const nums = (a: unknown, n: number) => Array.isArray(a) && a.length === n && a.every((x) => Number.isFinite(x));
+    if (!c || typeof c.v !== 'string' || !nums(c.p, 3) || !nums(c.q, 4) || !nums([c.h, c.f], 2)) return null;
+    const share = (x: number) => Math.min(1, Math.max(0, x));
+    return { v: c.v, p: c.p, q: c.q, h: share(c.h), f: share(c.f) };
+}
+
 /** A player on foot as they go over the wire (WORLD coordinates). */
 export interface FootState {
     /** Feet. */
@@ -154,12 +177,16 @@ export interface FootState {
     yaw: number; pitch: number;
     vx: number; vz: number;
     grounded: boolean; aiming: boolean; dead: boolean;
+    /** Just came back: the zombies leave them alone for now. */
+    safe?: boolean;
     /** 0 none, 1 M4, 2 pistol. */
     gun: number;
     /** 0..1, or -1 when not reloading. */
     reload: number;
     /** Shots fired and grenades thrown so far (they wrap round at FOOT_COUNT): a change means one just now. */
     shots: number; throws: number;
+    /** Not on foot but the passenger in this player's car. */
+    ride?: number;
 }
 export const FOOT_COUNT = 1000;
 
@@ -176,7 +203,7 @@ export function packCar(c: CarState): number[] {
         // On foot: more numbers after the car's (an older page just ignores them).
         ...(f ? [
             round(f.x, 2), round(f.y, 2), round(f.z, 2), round(f.yaw, 3), round(f.pitch, 3), round(f.vx, 2), round(f.vz, 2),
-            (f.grounded ? 1 : 0) + (f.aiming ? 2 : 0) + (f.dead ? 4 : 0), f.gun, round(f.reload, 2), f.shots, f.throws,
+            (f.grounded ? 1 : 0) + (f.aiming ? 2 : 0) + (f.dead ? 4 : 0) + (f.safe ? 8 : 0), f.gun, round(f.reload, 2), f.shots, f.throws, f.ride ?? 0,
         ] : []),
     ];
 }
@@ -187,7 +214,7 @@ export function unpackCar(s: unknown): CarState | null {
     const [x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health, ...f] = s as number[];
     const foot = f.length < 12 ? null : {
         x: f[0], y: f[1], z: f[2], yaw: f[3], pitch: f[4], vx: f[5], vz: f[6],
-        grounded: (f[7] & 1) > 0, aiming: (f[7] & 2) > 0, dead: (f[7] & 4) > 0, gun: f[8], reload: f[9], shots: f[10], throws: f[11],
+        grounded: (f[7] & 1) > 0, aiming: (f[7] & 2) > 0, dead: (f[7] & 4) > 0, ...((f[7] & 8) > 0 ? { safe: true } : {}), gun: f[8], reload: f[9], shots: f[10], throws: f[11], ...(f[12] > 0 ? { ride: f[12] } : {}),
     };
     return { x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health, foot };
 }

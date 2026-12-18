@@ -8,7 +8,7 @@ import type { Vehicle } from '@/vehicle/Vehicle';
 import type { SurfaceQuery } from '@/vehicle/VehiclePhysics';
 import type { NetSession } from '@/net/NetSession';
 import { packCar, PLAYER_COLORS, unpackCar, type FootState, type GameMsg, type MatchInfo } from '@/net/Protocol';
-import { RemoteCars, RemotePlayer, type RemoteBodies } from '@/net/RemotePlayer';
+import { RemoteCars, RemotePlayer, type RemoteBodies, type Ride } from '@/net/RemotePlayer';
 import type { CarHits, ZombieManager, ZombieReport, ZombieTarget } from '@/gameplay/zombies/ZombieManager';
 import type { FriendPlace } from '@/gameplay/Respawn';
 
@@ -35,6 +35,10 @@ export interface NetPlayDeps {
     /** The local player's car. */
     vehicle: () => Vehicle;
     health: () => number;
+    /** Which vehicle it is, how often we've traded cars, and its fuel. */
+    car: () => { v: string; n: number; f: number };
+    /** The same car, for friends who are passengers in it. */
+    ride: () => Ride;
     /** Ourselves out of the car (WORLD), or null at the wheel. */
     foot: () => FootState | null;
     /** Friends' soldiers. */
@@ -91,7 +95,7 @@ export class NetPlay {
 
     get isHost(): boolean { return this.session.isHost; }
 
-    /** Every rendered frame. `active` = playing (full send rate); `showTags` = the HUD is up. */
+    /** Every rendered frame. `active` = playing, or down but still falling / rolling (full send rate); `showTags` = the HUD is up. */
     update(dt: number, active: boolean, showTags: boolean): void {
         this.syncPlayers();
         const now = performance.now();
@@ -116,7 +120,9 @@ export class NetPlay {
         if (this.isHost) this.sendHorde(dt);
         // Friends' cars.
         const headlights = this.deps.dayNight.state.headlights;
-        for (const r of this.remotes.values()) r.update(now, Math.max(dt, 1 / 120), this.deps.origin, headlights, this.deps.dayNight.state.daylight);
+        for (const r of this.remotes.values()) r.update(now, Math.max(dt, 1 / 120), this.deps.vehicle(), this.deps.origin, headlights);
+        const rideOf = (id: number) => id === this.session.myId ? this.deps.ride() : this.remotes.get(id)?.ride ?? null;
+        for (const r of this.remotes.values()) r.showBody(Math.max(dt, 1 / 120), this.deps.origin, this.deps.dayNight.state.daylight, rideOf);
         this.updateTags(showTags);
     }
 
@@ -133,7 +139,7 @@ export class NetPlay {
             const p = r.place, f = r.state.foot;
             _fwd.set(0, 0, 1).applyQuaternion(r.turn);
             ids.push(r.id);
-            out.push({ x: p.x, y: p.y, z: p.z, yaw: Math.atan2(_fwd.x, _fwd.z), vx: (f ?? r.state).vx, vz: (f ?? r.state).vz, foot: !!f });
+            out.push({ x: p.x, y: p.y, z: p.z, yaw: Math.atan2(_fwd.x, _fwd.z), vx: (f ?? r.state).vx, vz: (f ?? r.state).vz, foot: !!f, safe: !!f?.safe });
         }
     }
 
@@ -181,6 +187,18 @@ export class NetPlay {
         const r = this.remotes.get(id);
         return r && r.shown && r.car ? r : null;
     }
+
+    /** Friends on screen. */
+    friends(): RemotePlayer[] { return [...this.remotes.values()].filter((r) => r.shown && r.car); }
+
+    /** The friend sitting in player `id`'s other seat, or null. */
+    passengerOf(id: number): RemotePlayer | null { return this.friends().find((r) => r.rides === id) ?? null; }
+
+    /** Connected right now (not dropped out and perhaps coming back). */
+    online(id: number): boolean { return this.session.players.some((p) => p.id === id && p.connected); }
+
+    /** Something changed that friends should see at once. */
+    sendNow(): void { this.sendTimer = 0; }
 
     /** A player's name and colour (for the kill feed); ourselves included. */
     who(id: number): { name: string; color: string } {
@@ -246,7 +264,7 @@ export class NetPlay {
     }
 
     /**
-     * `moving` false (paused, wrecked): the car is standing still, whatever velocity its frozen
+     * `moving` false (paused): the car is standing still, whatever velocity its frozen
      * body still holds. Sending that velocity made friends' screens run the car on ahead between
      * updates and snap it back at each one (a jittery parked car with spinning wheels).
      */
@@ -256,7 +274,8 @@ export class NetPlay {
         const front = v.physics.wheels.find((w) => w.isFront);
         const foot = this.deps.foot();
         if (foot && !moving) foot.vx = foot.vz = 0;
-        this.session.send({ k: 'car', ts: Math.round(now), s: packCar({
+        const car = this.deps.car();
+        this.session.send({ k: 'car', v: car.v, n: car.n, f: r2(car.f), ts: Math.round(now), s: packCar({
             x: this.deps.origin.toWorldX(p.x), y: p.y, z: this.deps.origin.toWorldZ(p.z),
             qx: q.x, qy: q.y, qz: q.z, qw: q.w,
             vx: moving ? lv.x : 0, vy: moving ? lv.y : 0, vz: moving ? lv.z : 0,
@@ -268,7 +287,10 @@ export class NetPlay {
         switch (m.k) {
             case 'car': {
                 const s = unpackCar(m.s);
-                if (s && typeof m.ts === 'number') this.remotes.get(from)?.buffer.push(m.ts, s, performance.now());
+                const r = this.remotes.get(from);
+                if (!s || !r || typeof m.ts !== 'number') return;
+                if (typeof m.v === 'string' && typeof m.n === 'number') r.carIs(m.v, m.n, typeof m.f === 'number' ? m.f : 1);
+                r.buffer.push(m.ts, s, performance.now());
                 return;
             }
             case 'env': {

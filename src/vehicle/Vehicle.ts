@@ -15,7 +15,7 @@ export class Vehicle {
     readonly physics: VehiclePhysics;
     readonly root = new THREE.Group();
 
-    private config: VehicleConfigType;
+    readonly config: VehicleConfigType;
     private headlight: THREE.SpotLight;
     private lampMaterials: THREE.MeshStandardMaterial[] = [];
     private wheelPivots: THREE.Group[] = [];
@@ -171,6 +171,12 @@ export class Vehicle {
         this.headlight.intensity = 260 * level;
         this.headlight.visible = level > 0.01;
         for (const m of this.lampMaterials) m.emissiveIntensity = 0.8 + 2.5 * level;
+    }
+
+    /** Our headlight on the car we're a passenger in (`root`), so it lights the road too; null: back on this one. */
+    lendHeadlight(root: THREE.Object3D | null): void {
+        const on = root ?? this.root;
+        if (this.headlight.parent !== on) on.add(this.headlight, this.headlight.target);
     }
 
     /** Floating-origin shift: move the car (body and interpolation state) back by (dx, dz). */

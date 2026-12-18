@@ -174,13 +174,14 @@ export const VehicleConfig = {
     durability: {
         /**
          * A crash is measured by how much speed it took off the truck (m/s; 1 m/s = 3.6 km/h).
-         * Below this nothing happens: bumps, kerbs, brushing a bush. ~15 km/h.
+         * Below this nothing happens: bumps, kerbs, brushing a bush. ~9 km/h.
          */
         safeCrashSpeed: 2.5,
         /** Landings are softened by the suspension: falling slower than this is free (~2.5 m drop). */
         safeLandingSpeed: 7,
         /**
-         * Health (0..1) lost per m/s above the safe speed. Hard impacts can wreck a car in a few hits.
+         * Health (0..1) lost per m/s above the safe speed. Hard impacts can wreck a car in a few hits:
+         * a tree at 50 km/h ≈ 14%, at 100 km/h ≈ 30%, a 10 m drop ≈ 8%.
          */
         damagePerSpeed: 0.012,
         /** No single crash takes more than this. */

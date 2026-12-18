@@ -90,7 +90,7 @@ the clip the host says. Effects (blood, sounds) run locally from the events.
 | | Co-op | Battle |
 |---|---|---|
 | Friendly fire | Off | On: bullets, grenades, rockets, ramming |
-| Wrecked / out of fuel | Respawn after 5 s next to a friend (half health, 3 s shield) | **Out**: watch the others (◀ ▶ to switch) |
+| Wrecked / out of fuel | Car wrecked: on foot. Killed: back on foot after 5 s, away from the horde, 12 s unnoticed | **Out**: watch the others (◀ ▶ to switch) |
 | Ends | Never. Any player can **Save this world** (pause menu) and later **Continue co-op world** from the lobby: their truck where it was. The save remembers its room: Continue rejoins that room if friends are still playing it (the live world), else reopens it **under the same code** (if free) so friends use the code they know | When one player is left: "You win" (+100 coins), results for everyone, room back to the lobby |
 | Host leaves | A friend takes over (immediately, or 8 s after the host drops) and runs the world | Same; leaving counts as being out |
 | Joining | Any time | Not while a battle is on; needs 2+ players to start |
@@ -169,13 +169,27 @@ Host decides pickups. The boss is shared.
 In a match a wreck (or running dry) never ends the run and never resets the world. Before, it went
 through single-player Game Over → `restart()`, which put the host's clock (everyone's clock) back to
 the start time, reset the weather and the horde's growth, and sent the player to the start line.
-Now (`gameplay/Respawn.ts`, `Game.wreck` / `respawn`):
-- state `wrecked` for 5 s ("Back in 3…"), then back **next to the nearest friend still driving**
-  (co-op), or where you went down if nobody is; PvP: 300 m away from the fight.
-- half health, at least half a tank, 3 s shield; coins, kills, weapons and run time are kept.
+Now (`gameplay/Respawn.ts`, `Game.wreck` / `respawn`), co-op, as changed 2026-12-18:
+- zombies wreck the **car first**; only then do they hurt the driver. A wrecked car stays where it is.
+- killed: state `wrecked` for 5 s ("Back in 3…"), then back **on foot, without a car**, 70–160 m away
+  where no zombie is within 55 m (if there is such a spot), on the side of the nearest living friend.
+- for 12 s zombies don't notice you (`safe` in `FootState` tells the host) and nothing hurts you.
+- an empty tank no longer counts as a wreck in co-op: get out and walk to a can.
+- coins, kills, weapons and run time are kept. Battles are unchanged (one life; a wrecked car is out).
+- a friend's car that ends up inside ours isn't solid until they're clear (`net/FriendBody.ts`):
+  with some lag the two used to throw each other into the air.
 - the clock and weather keep running while you're paused or wrecked (they used to freeze the
   host's clock for everyone); "Restart run" is hidden in a match (it reset the world too).
 - every wreck goes in the kill feed for everyone.
+
+### Sharing cars (done 2026-12-18, co-op only)
+- **Passenger:** E at a friend's standing car with them at the wheel. One seat. `ride` in `FootState` says
+  whose car; a passenger is `safe` to zombies (they go for the car) and the driver's client passes on
+  what hurts the driver (`cabin`). They aim and shoot their own guns (M4, pistol, grenades) all round, but leave pickups to the driver.
+- **Driving a friend's car:** E at the car they've left. Each client simulates exactly one car, so the two
+  players **trade**: `ask` carries mine, `give` answers with theirs (or null: occupied, wrecked, too late).
+  The `car` message says which vehicle it is (`v`) and counts trades (`n`), so nobody sees one slide to the other.
+- The driver gets out: the passenger takes the wheel. The car is wrecked or the driver dies: they're put out.
 
 ### MP3: Fighting each other (done 2026-12-10)
 Aim at a player's car (auto-aim includes them in PvP); `hitPlayer` damage; ramming damage between

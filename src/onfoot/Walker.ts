@@ -68,6 +68,16 @@ export class Walker {
         this.physics.world.removeRigidBody(this.body);
     }
 
+    /** In somebody's car: goes where the car goes (RENDER space), and is in nobody's way. */
+    sit(at: THREE.Vector3): void {
+        if (this.body.isEnabled()) this.body.setEnabled(false);
+        this.body.setTranslation(at, false);
+        for (const v of [this.prev, this.curr, this.position]) v.copy(at);
+        this.vel.set(0, 0, 0);
+        this.moved = 0;
+        this.grounded = true;
+    }
+
     /** Is there room for a person standing at (x, z) with feet at height `feet`? `ignore`: nothing is left out if absent. */
     static fits(physics: PhysicsWorld, x: number, feet: number, z: number): boolean {
         const shape = new RAPIER.Capsule(CENTRE - C.radius, C.radius);
@@ -125,7 +135,8 @@ export class Walker {
         const speed = (input.run ? C.runSpeed + (C.sprintSpeed - C.runSpeed) * this._sprint : C.walkSpeed) / len * (input.quick ?? 1);
         const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
         const wantX = (s * input.forward - c * input.right) * speed, wantZ = (c * input.forward + s * input.right) * speed;
-        const k = 1 - Math.exp(-(this.grounded ? C.acceleration : C.acceleration * 0.25) * dt);
+        const still = input.forward === 0 && input.right === 0 && !input.jump;
+        const k = 1 - Math.exp(-(this.grounded ? (still ? C.stopping : C.acceleration) : C.acceleration * 0.25) * dt);
         this.vel.x += (wantX - this.vel.x) * k;
         this.vel.z += (wantZ - this.vel.z) * k;
         this.push.multiplyScalar(Math.exp(-3 * dt));
@@ -137,8 +148,13 @@ export class Walker {
         this.controller.computeColliderMovement(this.collider, {
             x: (this.vel.x + this.push.x) * dt, y: this.vel.y * dt, z: (this.vel.z + this.push.z) * dt,
         }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS);
-        const m = this.controller.computedMovement();
+        const m = this.controller.computedMovement(), stood = this.grounded;
         this.grounded = this.controller.computedGrounded();
+        // Standing, you stand: the controller would creep down any slope, and slide down a steep one.
+        if (still && stood && this.grounded && Math.hypot(this.vel.x + this.push.x, this.vel.z + this.push.z) < 0.25) {
+            this.vel.x = this.vel.z = 0;
+            m.x = m.y = m.z = 0;
+        }
         if (this.vel.y > 0 && m.y < this.vel.y * dt * 0.5) this.vel.y = 0; // bumped the head
         let x = from.x + m.x, y = from.y + m.y, z = from.z + m.z;
         // Too deep to wade: stay where we were.

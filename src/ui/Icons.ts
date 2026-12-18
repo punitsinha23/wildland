@@ -86,6 +86,8 @@ const PATHS = {
                 <path d="M5 21h14" stroke="${SHADE}" stroke-width="2.4" stroke-linecap="round"/>`,
     // Full screen: corners pointing out / in.
     expand: `<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    /** The iPhone's Share button: a box with an arrow coming out of the top. */
+    share: `<path d="M8 9H5.5v11.5h13V9H16M12 15V3M8 6.5L12 2.8l4 3.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
     shrink: `<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
     // Phone on its side (the "turn your phone" cover).
     phone: `<rect x="2.5" y="6.5" width="19" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/>

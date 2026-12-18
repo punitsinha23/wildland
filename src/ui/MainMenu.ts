@@ -1,6 +1,6 @@
 import { confirmButton, h, Layer } from '@/ui/dom';
 import { icon, type IconName } from '@/ui/Icons';
-import { fullscreenButton } from '@/ui/Screen';
+import { fullscreenButton, homeScreenButton } from '@/ui/Screen';
 import { APP_VERSION } from '@/config/Version';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { DIFFICULTY_LEVELS, type DifficultyLevel } from '@/gameplay/Difficulty';
@@ -90,7 +90,7 @@ export class MainMenu extends Layer {
                     h('div', { class: 'mm-hint' }, 'Same seed, same world. Share it with friends.'))),
             h('div', { class: 'mm-top' },
                 h('div', { class: 'mm-bank', title: 'Coins in the bank' }, icon('coin'), this.bankAmount),
-                fullscreenButton('mm-fullscreen') ?? ''),
+                fullscreenButton('mm-fullscreen') ?? homeScreenButton('mm-fullscreen') ?? ''),
             h('aside', { class: 'mm-news' },
                 h('h2', {}, NEWS.title),
                 h('ul', {}, ...NEWS.lines.map((l) => h('li', {}, l))),

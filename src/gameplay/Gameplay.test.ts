@@ -85,16 +85,15 @@ describe('survival rules', () => {
         expect(s.fuel).toBe(0);
     });
 
-    it('crashes only scratch the truck: zombies are the real danger', () => {
+    it('bumps are free, and hard crashes wreck the truck in a few hits', () => {
         const d = VehicleConfig.durability;
         const kmh = (v: number) => v / 3.6;
-        expect(crashDamage(kmh(12), 0, d)).toBe(0);                 // bump at walking-ish pace: nothing
-        expect(crashDamage(kmh(50), 0, d)).toBeGreaterThan(0);      // 50 km/h into a tree: a scratch…
-        expect(crashDamage(kmh(50), 0, d)).toBeLessThan(0.02);
-        expect(crashDamage(kmh(100), 0, d)).toBeLessThan(0.06);     // flat out: still minor
+        expect(crashDamage(kmh(8), 0, d)).toBe(0);                  // bump at walking-ish pace: nothing
+        expect(crashDamage(kmh(50), 0, d)).toBeCloseTo(0.137, 2);   // 50 km/h into a tree hurts…
+        expect(crashDamage(kmh(100), 0, d)).toBeCloseTo(0.303, 2);  // …flat out, three or four wreck it
         expect(crashDamage(kmh(300), 0, d)).toBe(d.maxDamagePerHit);
         expect(crashDamage(0, 6, d)).toBe(0);                       // ~2 m drop: free
-        expect(crashDamage(0, Math.sqrt(2 * 9.81 * 10), d)).toBeLessThan(0.03); // 10 m drop
+        expect(crashDamage(0, Math.sqrt(2 * 9.81 * 10), d)).toBeCloseTo(0.084, 2); // 10 m drop
         const s = newRunStats();
         expect(applyDamage(s, 2)).toBe(1);
         expect(s.health).toBe(0);

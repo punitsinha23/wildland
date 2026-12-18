@@ -28,6 +28,9 @@ export interface SoldierState {
     dead: boolean;
 }
 
+/** A passenger: where they look (world yaw and pitch) and what they do with their gun. */
+export type PassengerState = Pick<SoldierState, 'yaw' | 'pitch' | 'gun' | 'aiming' | 'reload'>;
+
 /**
  * The player as others would see them: the body in third person. There are no recorded moves: each
  * frame the whole pose is worked out from what the player is doing. The feet step where the body is
@@ -82,6 +85,9 @@ export class Soldier {
     private gunAt = new THREE.Vector3();
     private gunTurn = new THREE.Quaternion();
     private held: FootGunId | null = null;
+    /** In a car: which way the gun is turned from the way the car faces. */
+    private gunYaw = 0;
+    private seated = false;
 
     /** `groundY`: the ground under a RENDER-space point, for someone at height y. */
     constructor(scene: THREE.Scene, flash: THREE.Texture, groundY: (x: number, y: number, z: number) => number) {
@@ -166,14 +172,17 @@ export class Soldier {
     /** Where the muzzle is (RENDER space) once the body has turned to face `yaw`. Null without a gun. */
     muzzle(out: THREE.Vector3, yaw: number): THREE.Vector3 | null {
         const g = this.held && this.guns.get(this.held);
-        return g ? out.copy(g.muzzle).applyQuaternion(this.gunTurn).add(this.gunAt).applyAxisAngle(UP, yaw).add(this.root.position) : null;
+        if (!g) return null;
+        out.copy(g.muzzle).applyQuaternion(this.gunTurn).add(this.gunAt);
+        return (this.seated ? out.applyQuaternion(this.root.quaternion) : out.applyAxisAngle(UP, yaw)).add(this.root.position);
     }
 
     update(dt: number, s: SoldierState): void {
         if (!this.ready || !this.root.visible) { this.lastYaw = this.facing = s.yaw; return; }
         dt = Math.min(dt, 0.1);
         this.time += dt;
-        this.cloth!.emissiveIntensity = 0;
+        this.cloth!.emissiveIntensity = this.gunYaw = 0;
+        this.seated = false;
         const ease = (from: number, to: number, rate: number) => from + (to - from) * (1 - Math.exp(-rate * dt));
 
         // --- Which way it faces ------------------------------------------------------
@@ -312,12 +321,15 @@ export class Soldier {
         this.root.position.set(s.x, s.y, s.z);
         this.root.rotation.set(0, yaw, 0);
         this.apply();
+        this.showFlash(dt, gun);
+    }
+
+    private showFlash(dt: number, gun: HeldGun | null): void {
         this.flash.visible = this.flashTime > 0 && gun !== null;
         this.flashTime -= dt;
-        if (gun) {
-            this.flash.position.copy(gun.muzzle).applyQuaternion(this.gunTurn).add(this.gunAt);
-            this.flash.quaternion.copy(this.gunTurn).multiply(_q.setFromAxisAngle(FRONT, this.time * 40));
-        }
+        if (!gun) return;
+        this.flash.position.copy(gun.muzzle).applyQuaternion(this.gunTurn).add(this.gunAt);
+        this.flash.quaternion.copy(this.gunTurn).multiply(_q.setFromAxisAngle(FRONT, this.time * 40));
     }
 
     // --- At the wheel ------------------------------------------------------------------------
@@ -325,9 +337,11 @@ export class Soldier {
     /**
      * Sitting in `car` (its root) with both hands on the wheel. `steer`: 1 is full left; `speed` in m/s;
      * `light`: 1 by day … 0 in the dark.
-     * The pose is in the car's own space.
+     * The pose is in the car's own space. `passenger`: in the other front seat, hands on his knees, or
+     * holding a gun: to shoot he turns that way and leans out of the window.
      */
-    drive(dt: number, car: THREE.Object3D, seat: DriverSeat, steer: number, speed: number, light = 1): void {
+    drive(dt: number, car: THREE.Object3D, seat: DriverSeat, steer: number, speed: number, light = 1, passenger: PassengerState | null = null): void {
+        if (passenger) { seat = { ...seat, x: -seat.x }; steer = 0; }
         if (!this.ready || !this.root.visible) return;
         this.cloth!.emissiveIntensity = C.cabLight * light; // a cab is so dark you'd never see him
         dt = Math.min(dt, 0.1);
@@ -337,18 +351,57 @@ export class Soldier {
         const turn = this.wheelTurn, { P } = this, breath = Math.sin(this.time * 1.7) * 0.01;
         const side = 0.1 * turn * Math.min(1, Math.abs(speed) / 12), recline = seat.recline ?? 0.16;
         P.get('hips')!.set(seat.x, seat.y, seat.z);
-        this.turn('hips', -recline, 0, side * 0.3);
-        this.turn('spine', -recline * 0.9 + breath, 0, side * 0.7);
-        this.turn('chest', -recline * 0.5 + breath, turn * 0.06, side);
-        this.turn('neck', 0.05, turn * 0.15, side * 0.5);
-        this.turn('head', 0.06, turn * 0.35, side * 0.2);
+        const gun = passenger?.gun ? this.guns.get(passenger.gun) ?? null : null;
+        this.held = gun ? passenger!.gun : null;
+        this.seated = true;
+        this.kick *= Math.exp(-15 * dt);
+        this.throwing = Math.max(0, this.throwing - dt / C.throwSeconds);
+        this.run = 0;
+        this.aim = passenger ? ease(this.aim, gun && (passenger.aiming || passenger.reload !== null) ? 1 : 0, passenger.aiming ? 16 : 6) : 0;
+        let pitch = 0;
+        if (passenger) {
+            // Where he's looking, as the car sees it.
+            const c = Math.cos(passenger.pitch), out = Math.sign(seat.x), a = this.aim;
+            _v.set(Math.sin(passenger.yaw) * c, Math.sin(passenger.pitch), Math.cos(passenger.yaw) * c).applyQuaternion(_q.copy(car.quaternion).invert());
+            const yaw = Math.atan2(_v.x, _v.z);
+            pitch = -Math.asin(THREE.MathUtils.clamp(_v.y, -1, 1));
+            this.gunYaw = turnTo(this.gunYaw, yaw, 1 - Math.exp(-18 * dt));
+            const chest = THREE.MathUtils.clamp(this.gunYaw, -2.5, 2.5) * a - (passenger.gun === 'm4' ? C.rifleStance : 0) * a, back = -recline * (1 - a);
+            const head = THREE.MathUtils.lerp(THREE.MathUtils.clamp(yaw, -1.1, 1.1), this.gunYaw, a), bow = pitch * a;
+            P.get('hips')!.add(_v.set(out * C.leanOut.hips * a, C.leanOut.up * a, 0));
+            this.turn('hips', back, chest * 0.2, 0);
+            this.turn('spine', back * 0.9 + breath + bow * 0.16, chest * 0.6, 0);
+            this.turn('chest', back * 0.5 + breath + bow * 0.4, chest, 0);
+            this.turn('neck', 0.05 + pitch * 0.5, THREE.MathUtils.lerp(head * 0.5, (chest + head) / 2, a), 0);
+            this.turn('head', 0.06 + pitch * 0.8, head, 0);
+            _q.setFromAxisAngle(FRONT, -out * C.leanOut.tilt * a);
+            for (const [b, share] of [['spine', 0.7], ['chest', 1], ['neck', 0.7], ['head', 0.3]] as const) this.Q.get(b)!.premultiply(_q2.copy(IDENTITY).slerp(_q, share));
+        } else {
+            this.turn('hips', -recline, 0, side * 0.3);
+            this.turn('spine', -recline * 0.9 + breath, 0, side * 0.7);
+            this.turn('chest', -recline * 0.5 + breath, turn * 0.06, side);
+            this.turn('neck', 0.05, turn * 0.15, side * 0.5);
+            this.turn('head', 0.06, turn * 0.35, side * 0.2);
+        }
         this.place(['spine', 'chest', 'neck', 'head', 'clavL', 'clavR', 'armL', 'armR', 'thighL', 'thighR']);
+        if (gun) this.holdGun(gun, passenger!, 0, 0, pitch);
         for (const k of ['L', 'R'] as const) {
             const sign = k === 'L' ? 1 : -1;
             this.turn(`foot${k}`, -0.55, sign * 0.12, 0);
             this.turn(`toe${k}`, -0.55, sign * 0.12, 0);
             this.limb(`thigh${k}`, `shin${k}`, `foot${k}`, P.get('hips')!.clone().add(_v.set(sign * 0.12, seat.feet ?? -0.24, 0.66)), _pole.set(sign * 0.25, 1, 0.2), FRONT);
             this.place([`toe${k}`]);
+            if (passenger) {
+                const ahead = new THREE.Vector3(-sign * 0.15, -0.25, 0.95).normalize();
+                let hand: Hand = gun ? this.gripped(gun, k) : {
+                    at: new THREE.Vector3(seat.x + sign * 0.15, seat.y + 0.13, seat.z + 0.3), curl: 0.5, pole: new THREE.Vector3(sign * 0.6, -0.6, -0.6),
+                    turn: basis(ahead, _v.set(-sign, 0, 0), new THREE.Quaternion()).multiply(basis(_v.set(sign, 0, 0), FRONT, _q).invert()),
+                };
+                if (gun && k === 'L' && passenger.reload !== null) hand = this.reloading(hand, passenger.reload);
+                if (k === 'L' && this.throwing > 0) hand = this.throwingHand(hand);
+                this.arm(k, hand);
+                continue;
+            }
             // Hands at ten to two, going round with the wheel (its top leans away from you).
             const a = (k === 'L' ? 0.3 : Math.PI - 0.3) - turn * 0.9, c = Math.cos(a), s = Math.sin(a), r = C.wheelRadius;
             const rim = new THREE.Vector3(seat.x + c * r, seat.wheel.y + s * r * 0.9, seat.wheel.z + s * r * 0.43);
@@ -359,9 +412,8 @@ export class Soldier {
                 turn: basis(along, thumb, new THREE.Quaternion()).multiply(basis(_v.set(sign, 0, 0), FRONT, _q).invert()),
             });
         }
-        this.held = null;
-        for (const o of this.guns.values()) o.object.visible = false;
-        this.flash.visible = false;
+        for (const [id, o] of this.guns) o.object.visible = id === this.held;
+        this.showFlash(dt, gun);
         this.body.position.set(0, 0, 0);
         this.body.rotation.set(0, 0, 0);
         this.root.position.copy(car.position);
@@ -372,15 +424,15 @@ export class Soldier {
     // --- The gun ---------------------------------------------------------------------------
 
     /** Where the gun is: at the shoulder when aiming, low across the body otherwise, up across the chest on the run. */
-    private holdGun(gun: HeldGun, s: SoldierState, swing: number, moving: number, look: number): void {
+    private holdGun(gun: HeldGun, s: Pick<SoldierState, 'gun' | 'reload'>, swing: number, moving: number, look: number): void {
         const pose = C.hold[s.gun!], shoulder = this.P.get('armR')!, steady = 1 - 0.75 * this.aim;
         const sway = swing * moving * steady;
-        const at = (p: { turn: readonly number[]; at: readonly number[] }, pitch: number) => {
-            const turn = new THREE.Quaternion().setFromEuler(_e.set(p.turn[0] + pitch, p.turn[1], p.turn[2], 'YXZ'));
+        const at = (p: { turn: readonly number[]; at: readonly number[] }, pitch: number, yaw = 0) => {
+            const turn = new THREE.Quaternion().setFromEuler(_e.set(p.turn[0] + pitch, p.turn[1] + yaw, p.turn[2], 'YXZ'));
             // `at`: where the back of the gun goes, from the right shoulder.
-            return { turn, at: new THREE.Vector3(p.at[0], p.at[1], p.at[2]).applyEuler(_e.set(pitch, 0, 0)).add(shoulder) };
+            return { turn, at: new THREE.Vector3(p.at[0], p.at[1], p.at[2]).applyEuler(_e.set(pitch, yaw, 0, 'YXZ')).add(shoulder) };
         };
-        const aim = at(pose.aim, look), low = at(pose.low, look * 0.35), run = at(pose.run, this.lean.x * 0.6);
+        const aim = at(pose.aim, look, this.gunYaw), low = at(pose.low, look * 0.35), run = at(pose.run, this.lean.x * 0.6);
         low.turn.slerp(run.turn, this.run); low.at.lerp(run.at, this.run);
         low.turn.slerp(aim.turn, this.aim); low.at.lerp(aim.at, this.aim);
         low.at.x += sway * 0.02; low.at.y += Math.abs(sway) * 0.018 - 0.009 * moving;
@@ -394,7 +446,7 @@ export class Soldier {
         const grip: Grip = k === 'L' ? gun.left : gun.right, sign = k === 'L' ? 1 : -1;
         const turn = basis(_v.copy(grip.along).applyQuaternion(this.gunTurn), _w.copy(grip.thumb).applyQuaternion(this.gunTurn), new THREE.Quaternion())
             .multiply(basis(_v.set(sign, 0, 0), FRONT, _q).invert());
-        return { at: grip.at.clone().applyQuaternion(this.gunTurn).add(this.gunAt), turn, curl: grip.curl, pole: new THREE.Vector3(sign * (k === 'R' ? 0.75 : 0.35), -1, -0.15) };
+        return { at: grip.at.clone().applyQuaternion(this.gunTurn).add(this.gunAt), turn, curl: grip.curl, pole: new THREE.Vector3(sign * (k === 'R' ? 0.75 : 0.35), -1, -0.15).applyAxisAngle(UP, this.gunYaw * this.aim) };
     }
 
     /** Reloading: the left hand goes down to the belt for a magazine, up to the gun with it, and back to where it was. */

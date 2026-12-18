@@ -9,6 +9,9 @@ const DELAY_SLEW = 0.1;
 /** Past the newest snapshot, keep going on its velocity this long (ms), then stop and wait. */
 export const MAX_EXTRAPOLATE_MS = 250;
 
+/** Further than this between two snapshots (m) and they came back somewhere else: jump, don't fly across. */
+const JUMP = 60;
+
 interface Snap { t: number; s: CarState }
 
 /**
@@ -41,6 +44,9 @@ export class SnapshotBuffer {
 
     get latest(): CarState | null { return this.snaps.length ? this.snaps[this.snaps.length - 1].s : null; }
     get empty(): boolean { return this.snaps.length === 0; }
+
+    /** Forget where it was: it's another car from here on. */
+    clear(): void { this.snaps.length = 0; }
 
     /** A snapshot sent at `ts` (their clock) arrived at `now` (ours). Old or repeated ones are ignored. */
     push(ts: number, s: CarState, now: number): void {
@@ -89,7 +95,13 @@ export class SnapshotBuffer {
 
 /** a → b by k (0..1); rotation by normalised quaternion lerp (short way round). */
 export function lerpCar(a: CarState, b: CarState, k: number, out: CarState): void {
+    const there = k < 1 ? 0 : 1;
     const l = (p: number, q: number) => p + (q - p) * k;
+    if (Math.hypot(b.x - a.x, b.z - a.z) > JUMP) a = b = there ? b : a;
+    if (a.foot && b.foot && Math.hypot(b.foot.x - a.foot.x, b.foot.z - a.foot.z) > JUMP) {
+        const foot = there ? b.foot : a.foot;
+        a = { ...a, foot }; b = { ...b, foot };
+    }
     out.x = l(a.x, b.x); out.y = l(a.y, b.y); out.z = l(a.z, b.z);
     out.vx = l(a.vx, b.vx); out.vy = l(a.vy, b.vy); out.vz = l(a.vz, b.vz);
     out.steer = l(a.steer, b.steer); out.speed = l(a.speed, b.speed); out.health = b.health;
