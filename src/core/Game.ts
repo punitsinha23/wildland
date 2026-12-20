@@ -7,7 +7,6 @@ import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { World } from '@/world/World';
 import { TunnelEntrances } from '@/world/TunnelEntrances';
 import { MountainTunnels } from '@/world/MountainTunnels';
-import { Badges } from '@/config/Badges';
 import { isTouchDevice, keyLabel, type ControlState, type InputManager } from '@/input/InputManager';
 import { VehicleController } from '@/vehicle/VehicleController';
 import { Vehicle } from '@/vehicle/Vehicle';
@@ -32,6 +31,7 @@ import { Birds } from '@/environment/Birds';
 import type { VegetationAsset } from '@/world/VegetationAssets';
 import { WorldProps } from '@/world/WorldProps';
 import { CameraModeNames, CameraModes, AutoQuality, saveSettings, type CameraMode, type PlayerSettings } from '@/config/Settings';
+import { runXp } from '@/gameplay/Career';
 import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/PickupField';
@@ -348,6 +348,8 @@ export class Game {
     private footShots = 0;
     private footThrows = 0;
     private footAiming = false;
+    /** When the view was last turned by mouse or finger (real seconds). */
+    private lookedAt = -Infinity;
     /** Multiplayer guest: how many zombies the host last said are clawing at us. */
     private netAttackers = 0;
     private shoulder = new ShoulderCam();
@@ -951,11 +953,7 @@ export class Game {
             if (e.player) this.feelWound(e.amount, e.crash);
             else this.followCam.jolt(0, Math.min(0.5, 0.12 + e.amount * 3)); // the car took it: you're thrown about a little
         });
-        this.events.on('zombieKilled', (e) => {
-            this.audio?.squish();
-            const badge = Badges.find((b) => b.kills === e.total);
-            if (badge) this.hud.award(badge);
-        });
+        this.events.on('zombieKilled', () => this.audio?.squish());
         this.events.on('coins', () => this.audio?.coin());
         this.events.on('fuelEmpty', () => {
             this.hud.toast(this.net || this.stats.inventory.fuel > 0 ? 'Out of fuel!' : 'Out of fuel! Find a can on foot, or another car', 3.5, 'fuel');
@@ -2347,6 +2345,7 @@ export class Game {
             this.scope += Math.max(-1, Math.min(1, (this.scoping ? 1 : 0) - this.scope)) * Math.min(1, this.time.realDt / OnFootConfig.scope.seconds * 2);
             if (Math.abs(this.scope - (this.scoping ? 1 : 0)) < 0.01) this.scope = this.scoping ? 1 : 0;
             this.hud.setScope(this.scope);
+            if (playing && !this.down) this.walker.steer(this.runSteer(), dt);
             this.walker.render(this.time.alpha, dt, this.camera, 1 + (OnFootConfig.scope.zoom - 1) * this.scope);
             this.audio?.setBreathing(this.stamina.breathing);
             this.showSoldier(this.walker, dt);
@@ -2400,9 +2399,7 @@ export class Game {
             const tonight = this.stats.kills - this.killsAtDusk;
             this.killsAtDusk = -1;
             const dawn = `Dawn — ${tonight} ${tonight === 1 ? 'kill' : 'kills'} tonight. Stock up before dark.`;
-            const badge = Badges.find((b) => b.nights === this.stats.nights);
-            if (badge) this.hud.award(badge, dawn);
-            else this.hud.banner(`Night ${this.stats.nights} survived`, dawn, 5, 'moon');
+            this.hud.banner(`Night ${this.stats.nights} survived`, dawn, 5, 'moon');
             this.speak('dawn');
         }
         this.lastDaylight = light;
@@ -2495,6 +2492,7 @@ export class Game {
                 stamina: afoot ? this.stamina.level : null,
                 winded: this.stamina.winded,
                 coins: this.stats.coins,
+                xp: runXp(this.stats, this.difficulty) + this.stats.badgeXp,
                 kills: this.stats.kills,
                 distance: this.stats.distance,
                 nights: this.stats.nights,
@@ -3036,8 +3034,20 @@ export class Game {
     private lookBy(dx: number, dy: number): void {
         if (this.down) return;
         const k = 0.0022 * this.settings.mouseSensitivity * (this.touch ? 2 : 1);
+        if (dx) this.lookedAt = this.time.elapsedReal;
         const near = 1 + (OnFootConfig.scope.slow - 1) * this.scope; // finer aim through the scope
         this.walker?.look(-dx * k / near, -dy * k / near * (this.settings.invertCameraY ? -1 : 1));
+    }
+
+    /** Run held, with the wind for it. */
+    private get wantsRun(): boolean { return !this.scoping && (this.input.isDown('boost') || this.input.stick.run) && this.stamina.canRun; }
+
+    /** How much the run itself turns the view (−1 left … 1 right): not while aiming, backing off, or looking around yourself. */
+    private runSteer(): number {
+        const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
+        if (this.settings.footView !== 'third' || this.footAiming || !this.wantsRun) return 0;
+        if (on('forward') - on('back') + i.stick.y < -0.2 || this.time.elapsedReal - this.lookedAt < OnFootConfig.turnRest) return 0;
+        return on('right') - on('left') + i.stick.x;
     }
 
     /** One physics step on foot: the car stands still, everything else goes on. */
@@ -3047,7 +3057,7 @@ export class Game {
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
         const wasGrounded = w.grounded;
         const { stick } = i;
-        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: !this.scoping && (i.isDown('boost') || stick.run) && this.stamina.canRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, turns: this.settings.footView === 'third', quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) }, dt);
+        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: this.wantsRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, turns: this.settings.footView === 'third', quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) }, dt);
         // In the air counts too, so hopping along doesn't rest you.
         const fast = w.speed > OnFootConfig.walkSpeed * 1.35 * this.nearDeath.quick;
         this.stamina.update(dt, fast, w.sprint, w.speed < 0.5);

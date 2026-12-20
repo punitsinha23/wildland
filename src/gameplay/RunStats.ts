@@ -11,6 +11,18 @@ export interface RunStats {
     kills: number;
     /** Rival survivors killed. */
     rivals: number;
+    /** Zombies killed by a shot to the head, by running them over, and the most with one blast. */
+    headshots: number;
+    roadkills: number;
+    bestBlast: number;
+    /** Farthest from the spawn point, in a straight line (metres). */
+    farthest: number;
+    /** Cars found in the world and driven off. */
+    foundCars: number;
+    /** Multiplayer battles won (0 or 1). */
+    battles: number;
+    /** XP from badges earned in this run. */
+    badgeXp: number;
     /** Nights survived (counted at dawn). */
     nights: number;
     /** 0..1: fraction of the tank / of full health. */
@@ -21,7 +33,7 @@ export interface RunStats {
 }
 
 export function newRunStats(): RunStats {
-    return { distance: 0, time: 0, coins: 0, kills: 0, rivals: 0, nights: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
+    return { distance: 0, time: 0, coins: 0, kills: 0, rivals: 0, headshots: 0, roadkills: 0, bestBlast: 0, farthest: 0, foundCars: 0, battles: 0, badgeXp: 0, nights: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
 }
 
 /** Add one frame of driving. Teleports (resets, origin shifts) are passed as 0 movement by the caller. */

@@ -90,6 +90,12 @@ export const OnFootConfig = {
     sprintBuild: 3.5,
     /** Stop, turn back or take a gun out and the sprint is gone this fast (s). */
     sprintFade: 0.4,
+    /**
+     * Third person: running to a side turns the view that way (radians per second), so a run can be
+     * steered without the mouse. Not for `turnRest` seconds after you've looked around yourself.
+     */
+    runTurn: 1.6,
+    turnRest: 0.6,
     /** How much wider the view gets at full sprint (degrees). */
     sprintFov: 10,
     /** Looking through the scope: how much closer things are, the seconds it takes to raise, how fast you still walk, and how much steadier the gun is. */

@@ -848,6 +848,26 @@ export class AudioManager {
         this.blip(1980, t + 0.05, 0.1, 0.08, 'sine');
     }
 
+    /** A badge pinned on: a heavy stamp, ringing metal, the click of the clasp and a short rising chord (`big`: longer and fuller). Heard in the menus too. */
+    badge(big = false): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.setValueAtTime(130, t);
+        o.frequency.exponentialRampToValueAtTime(42, t + 0.16);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.6, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+        o.connect(g).connect(this.uiGain);
+        o.start(t);
+        o.stop(t + 0.32);
+        // Partials that don't line up sound like struck steel.
+        [[740, 0.1], [1117, 0.08], [2043, 0.06], [2890, 0.04]].forEach(([f, v], i) => this.blip(f, t, 0.5 - i * 0.09, v, 'triangle', this.uiGain));
+        this.blip(3100, t + 0.11, 0.03, 0.07, 'square', this.uiGain);
+        this.blip(2300, t + 0.14, 0.04, 0.07, 'square', this.uiGain);
+        const chord = big ? [392, 523, 659, 784, 1047] : [392, 523, 784];
+        chord.forEach((f, i) => this.blip(f, t + 0.2 + i * 0.07, big ? 1.5 : 0.9, 0.13, 'triangle', this.uiGain));
+    }
+
     /** The ears are at the camera: call each frame so zombie voices come from the right side. */
     setListener(x: number, y: number, z: number, fx: number, fy: number, fz: number): void {
         const l = this.ctx.listener;
@@ -1069,7 +1089,7 @@ export class AudioManager {
         this.blip(440, t + 0.2, 0.12, 0.16, 'square');
     }
 
-    private blip(freq: number, at: number, length: number, volume: number, type: OscillatorType): void {
+    private blip(freq: number, at: number, length: number, volume: number, type: OscillatorType, out: AudioNode = this.fxBus): void {
         const o = this.ctx.createOscillator();
         o.type = type;
         o.frequency.value = freq;
@@ -1077,7 +1097,7 @@ export class AudioManager {
         g.gain.setValueAtTime(0.0001, at);
         g.gain.exponentialRampToValueAtTime(volume, at + 0.01);
         g.gain.exponentialRampToValueAtTime(0.0001, at + length);
-        o.connect(g).connect(this.fxBus);
+        o.connect(g).connect(out);
         o.start(at);
         o.stop(at + length + 0.05);
     }

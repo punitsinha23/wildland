@@ -5,6 +5,7 @@ import { GameplayConfig } from '@/config/GameplayConfig';
 import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
 import { sanitizeFoundCars, type FoundCarsSave } from '@/gameplay/FoundCars';
 import { newRunStats, type RunStats } from '@/gameplay/RunStats';
+import { creditPlay } from '@/gameplay/Career';
 import {
     creditRunCoins,
     loadProgress,
@@ -92,6 +93,13 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         coins: nonNegInt(rs.coins),
         kills: nonNegInt(rs.kills),
         rivals: nonNegInt(rs.rivals),
+        headshots: nonNegInt(rs.headshots),
+        roadkills: nonNegInt(rs.roadkills),
+        bestBlast: nonNegInt(rs.bestBlast),
+        farthest: nonNegNum(rs.farthest),
+        foundCars: nonNegInt(rs.foundCars),
+        battles: nonNegInt(rs.battles),
+        badgeXp: nonNegInt(rs.badgeXp),
         nights: nonNegInt(rs.nights),
         fuel: clamp01(rs.fuel, base.fuel),
         health: clamp01(rs.health, base.health),
@@ -175,6 +183,13 @@ export function writeSavedRun(
         coins: nonNegInt(snap.stats.coins),
         kills: nonNegInt(snap.stats.kills),
         rivals: nonNegInt(snap.stats.rivals),
+        headshots: nonNegInt(snap.stats.headshots),
+        roadkills: nonNegInt(snap.stats.roadkills),
+        bestBlast: nonNegInt(snap.stats.bestBlast),
+        farthest: nonNegNum(snap.stats.farthest),
+        foundCars: nonNegInt(snap.stats.foundCars),
+        battles: nonNegInt(snap.stats.battles),
+        badgeXp: nonNegInt(snap.stats.badgeXp),
         nights: nonNegInt(snap.stats.nights),
         fuel: clamp01(snap.stats.fuel, 1),
         health: clamp01(snap.stats.health, 1),
@@ -212,7 +227,7 @@ export function clearSavedRun(store: SaveService = saves): boolean {
 }
 
 /**
- * Save the current run snapshot AND immediately bank any newly earned coins from this run
+ * Save the current run snapshot AND immediately bank any newly earned coins (and XP) from this run
  * into `Progress.bank`. Rolls back the run save if persisting `Progress` fails so the two
  * never go out of sync.
  */
@@ -226,20 +241,22 @@ export function saveRunAndBank(
     const latest = loadProgress(store);
     const added = creditRunCoins(latest, runId, snap.stats.coins);
     const bankedCoins = latest.credited[runId] ?? 0;
+    creditPlay(latest, runId, snap.stats, toDifficultyLevel(snap.difficulty));
 
     const { saved, ok: runOk } = writeSavedRun(seed, snap, runId, bankedCoins, store);
     if (!runOk) {
         return { ok: false, progress: loadProgress(store), saved: previous, added: 0 };
     }
 
-    if (added > 0 && !saveProgress(latest, store)) {
+    const banked = saveProgress(latest, store);
+    if (!banked && added > 0) {
         // Roll back the run save so bankedCoins doesn't claim coins that failed to persist.
         if (previous) store.save(SAVED_RUN_KEY, previous);
         else store.remove(SAVED_RUN_KEY);
         return { ok: false, progress: loadProgress(store), saved: previous, added: 0 };
     }
 
-    return { ok: true, progress: latest, saved, added };
+    return { ok: true, progress: banked ? latest : loadProgress(store), saved, added };
 }
 
 /** "Hard · Night 3 · 143 zombies · 210 coins" for the Continue button. */
