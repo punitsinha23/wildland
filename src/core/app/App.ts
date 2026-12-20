@@ -5,7 +5,7 @@ import { saves } from '@/core/SaveService';
 import { Badges, type Badge } from '@/config/Badges';
 import { creditPlay } from '@/gameplay/Career';
 import { BadgePopup } from '@/ui/BadgePopup';
-import { clearSavedRun, describeRun, loadCoopWorld, loadSavedRun, SAVED_RUN_KEY, saveCoopWorld, saveRunAndBank, type SavedRun } from '@/gameplay/SaveGame';
+import { clearSavedRun, describeRun, loadCoopWorld, loadSavedRun, SAVED_RUN_KEY, saveCoopWorld, saveRunAndBank, type CoopWorld, type SavedRun } from '@/gameplay/SaveGame';
 import { MatchResults } from '@/ui/MatchResults';
 import {
     applyUpgrades, equipVehicleAndSave, equipWeaponAndSave, finalizeAndSaveRun, recordPlay, recordSkipped, loadProgress, newRunId, PROGRESS_KEY,
@@ -30,6 +30,8 @@ import { PauseMenu } from '@/ui/PauseMenu';
 import { CreditsScreen } from '@/ui/CreditsScreen';
 import { SettingsMenu } from '@/ui/SettingsMenu';
 import { GameOverScreen } from '@/ui/GameOver';
+import { ReviveScreen } from '@/ui/ReviveScreen';
+import { carryWorld, coopWorldKey, markDown, payReviveAndSave, reviveOffer, worldMark } from '@/gameplay/Revive';
 import { BestScreen } from '@/ui/BestScreen';
 import { GuideScreen } from '@/ui/GuideScreen';
 import { keyLabel } from '@/input/InputManager';
@@ -94,8 +96,12 @@ export class App {
     private settingsMenu: SettingsMenu;
     private gameOver: GameOverScreen;
     private results: MatchResults;
-    /** What the pause menu interrupted (playing, wrecked or spectating), to go back to on Resume. */
-    private pausedFrom: 'playing' | 'wrecked' | 'spectating' = 'playing';
+    /** What the pause menu interrupted, to go back to on Resume. */
+    private pausedFrom: 'playing' | 'spectating' = 'playing';
+    private revive = new ReviveScreen(() => this.comeBack(), () => this.giveUp());
+    /** Why we're dead (the revive screen is up), and the world whose comebacks count. */
+    private diedOf = '';
+    private world = '';
     private bestScreen = new BestScreen();
     readonly badgePopup = new BadgePopup(
         () => document.hidden || this.game?.state === 'loading' || (this.game?.state === 'playing' && this.game.hud.announcing),
@@ -229,6 +235,7 @@ export class App {
             this.mainMenu.setStatus(msg);
             return;
         }
+        this.game.events.on('died', ({ reason }) => this.died(reason));
         this.game.events.on('runOver', ({ reason }) => {
             const kept = this.savedCoins(), lost = this.unsavedCoins();
             const res = this.finalizeCurrentRun();
@@ -240,7 +247,9 @@ export class App {
                 lost,
                 records: res.records,
                 savedOk: res.ok,
+                note: this.tooPoor,
             });
+            this.tooPoor = undefined;
         });
         this.game.events.on('battleOver', ({ standings, won, prize }) => {
             this.finalizeCurrentRun(); // multiplayer banks everything collected, the prize included
@@ -249,7 +258,10 @@ export class App {
         });
         this.game.setState('menu');
         this.game.start();
-        setInterval(() => this.trackPlay(), 1000);
+        setInterval(() => {
+            this.trackPlay();
+            if (this.revive.visible) this.revive.update(this.offer());
+        }, 1000);
         document.body.classList.add('world-ready'); // fades the menu backdrop from solid to see-through
         this.mainMenu.setStatus('');
         const pending = this.pending;
@@ -394,6 +406,58 @@ export class App {
         for (const b of badges) this.badgePopup.add(b, `+${b.xp.toLocaleString('en')} XP`);
     }
 
+    /** For the game-over screen: what coming back would have cost. */
+    private tooPoor: string | undefined;
+
+    private offer() { return reviveOffer(this.progress, this.world, this.runId, this.game!.stats.coins); }
+
+    /** Dead: offer the comeback. Alone and without the coins for it, the run is simply over. */
+    private died(reason: string): void {
+        const game = this.game!, coop = game.multiplayer;
+        this.trackPlay(true); // a rank reached just now can pay for it
+        this.diedOf = reason;
+        if (coop) this.progress = markDown(this.world);
+        else {
+            this.world = this.runId;
+            const { price, coins, missing } = this.offer();
+            if (missing > 0) {
+                this.tooPoor = `Coming back costs ${price} coins, you had ${coins}.`;
+                game.endRun(reason);
+                return;
+            }
+            // The save comes back when it's paid: closing the page now must not bring us back for free.
+            clearSavedRun();
+        }
+        this.revive.open(reason, this.offer(), coop);
+    }
+
+    /** "Come back" pressed: pay, and on with the same run. */
+    private comeBack(): void {
+        const game = this.game;
+        if (!game || game.state !== 'wrecked') return;
+        if (this.runFinished) { this.giveUp(); return; } // counted as over when the page was put away
+        const res = payReviveAndSave(this.world, this.runId, game.stats.coins);
+        this.progress = res.progress;
+        this.mainMenu.setBank(this.progress.bank);
+        if (res.fromRun === null) {
+            this.revive.update(this.offer());
+            if (!res.ok) this.revive.failed();
+            return;
+        }
+        game.stats.coins -= res.fromRun;
+        if (!game.multiplayer && this.runSaved && this.saved) saves.save(SAVED_RUN_KEY, this.saved);
+        this.revive.hide();
+        this.audio?.coin();
+        game.revive();
+    }
+
+    /** Not paying: the run is over (alone), or out of the match. Dead stays dead there. */
+    private giveUp(): void {
+        this.revive.hide();
+        if (this.game?.multiplayer) this.toMenu();
+        else this.game?.endRun(this.diedOf);
+    }
+
     /** Coins of the current run that are safe in the bank: those in its last save. */
     private savedCoins(): number {
         return this.runSaved && this.saved ? this.saved.stats.coins : 0;
@@ -471,7 +535,7 @@ export class App {
     }
 
     /** Show terrain-building progress until the area around the car is ready, then start driving. */
-    private waitForWorld(): void {
+    private waitForWorld(then?: () => void): void {
         const game = this.game!;
         // Already built (the menu sat on top of it for a while)? Straight in, no loading screen.
         const ready = game.loadProgress().done;
@@ -490,6 +554,7 @@ export class App {
                 game.hud.showHelp(
                     `${keyLabel(b.forward[0])}${keyLabel(b.left[0])}${keyLabel(b.back[0])}${keyLabel(b.right[0])} drive · ` +
                     `${keyLabel(b.boost[0])} boost · ${keyLabel(b.handbrake[0])} handbrake · ${keyLabel(b.camera[0])} camera · Esc pause`);
+                then?.();
                 return;
             }
             requestAnimationFrame(tick);
@@ -504,13 +569,13 @@ export class App {
         if (this.credits.visible) { this.credits.close(); return; }
         if (this.guide.visible) { this.guide.hide(); return; } // Esc: back without starting
         const state = this.game?.state;
-        if (state === 'playing' || state === 'wrecked' || state === 'spectating') this.pause();
+        if (state === 'playing' || state === 'spectating') this.pause();
         else if (state === 'paused') this.resume();
     }
 
     private pause(): void {
         const st = this.game?.state;
-        if (st !== 'playing' && st !== 'wrecked' && st !== 'spectating') return;
+        if (st !== 'playing' && st !== 'spectating') return; // (dead: the revive screen is up)
         this.pausedFrom = st;
         this.game!.setState('paused');
         const g = this.game!;
@@ -563,6 +628,11 @@ export class App {
         if (!this.game || this.runFinished) return;
         this.trackPlay(true);
         if (this.game.multiplayer) return; // a reload mid-match rejoins it: the run isn't over
+        if (this.game.state === 'wrecked') { // closed instead of paying: over
+            this.finalizeCurrentRun();
+            this.discardSave();
+            return;
+        }
         if (this.game.state !== 'playing' && this.game.state !== 'paused') return;
         if (this.runSaved && this.saved) return;
         this.finalizeCurrentRun();
@@ -785,7 +855,7 @@ export class App {
         game.difficulty = toDifficultyLevel(match.difficulty);
         // Carrying on a saved co-op world (a room opened from it, or back into the room where friends
         // are still playing it): our truck comes back where it was. The clock is the host's either way.
-        let resume: SavedRun | null = null;
+        let resume: CoopWorld | null = null;
         try {
             if (sessionStorage.getItem(COOP_RESUME)) {
                 sessionStorage.removeItem(COOP_RESUME);
@@ -793,9 +863,12 @@ export class App {
                 if (s && match.mode === 'coop' && s.seed === match.seed) resume = { ...s, vehicleId: this.progress.equipped };
             }
         } catch { /* storage blocked */ }
+        this.world = coopWorldKey(session.room?.code, match.seed);
+        if (resume) this.progress = carryWorld(coopWorldKey(resume.room, match.seed), this.world);
+        const dead = match.mode === 'coop' && worldMark(this.progress, this.world).down;
         game.restart('loading', resume ?? undefined);
         if (resume) this.progress = recordSkipped(this.runId, resume.stats);
-        this.waitForWorld();
+        this.waitForWorld(dead ? () => game.layDown() : undefined);
         const others = session.players.length - 1;
         game.hud.toast(others > 0 ? `${others} ${others === 1 ? 'friend' : 'friends'} in the match` : 'Waiting for friends…', 3, 'car');
     }
@@ -822,6 +895,7 @@ export class App {
             this.finalizeCurrentRun(); // bank what was collected
             this.game.stopNet();
             this.pauseMenu.hide();
+            this.revive.hide();
             this.gameOver.hide();
             this.game.restart('menu');
             this.mainMenu.setBank(this.progress.bank);

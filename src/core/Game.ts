@@ -301,9 +301,6 @@ export class Game {
     private netTargets: ZombieTarget[] = [];
     private netTargetIds: number[] = [];
     /** Multiplayer, while dead: seconds until we're back, and the last whole second shown. */
-    private respawnIn = 0;
-    private respawnShown = -1;
-    private wreckReason = '';
     /** Seconds left of the just-respawned shield (nothing hurts us, zombies don't see us). */
     private shieldTime = 0;
     /** PvP: the last player who hurt us (for the kill credit), and per-player ram cooldowns. */
@@ -1046,7 +1043,7 @@ export class Game {
         this.bloodyTires = 0;
         this.horde = [];
         this.clawDamage = 0;
-        this.shieldTime = this.respawnIn = 0;
+        this.shieldTime = 0;
         this.lastAttack = null;
         this.ramCooldown.clear();
         this.emptyTime = this.stalledTime = this.warnTimer = 0;
@@ -1235,13 +1232,17 @@ export class Game {
     }
 
     /**
-     * Killed (in a battle also: wrecked or stranded). Alone, that's the end of the run. In a match it
-     * isn't: the world goes on for the others (host included: it keeps the clock and the horde), and
-     * in co-op we come back on foot after a few seconds. Nothing about the shared world is reset.
+     * Killed (in a battle also: wrecked or stranded). Alone and in co-op you can pay to come back
+     * (App answers `died`): alone the game stands still until you choose, in a match the world goes on
+     * for the others (host included: it keeps the clock and the horde). Nothing in the world is reset.
      */
     private wreck(reason: string): void {
-        if (!this.net) { this.endRun(reason); return; }
         if (this._state !== 'playing') return;
+        if (!this.net) {
+            this.setState('wrecked');
+            this.events.emit('died', { reason });
+            return;
+        }
         // Tell everyone (kill feed); in PvP the last player to hurt us recently gets the kill.
         const killed = this.footHealth <= 0;
         const credit = this.net.battle && (killed || this.stats.health <= 0) ? killCredit(this.lastAttack, this.time.elapsedReal) : null;
@@ -1265,10 +1266,8 @@ export class Game {
             this.hud.banner(`${reason} — you're out`, left > 1 ? `${left} still fighting. Watching…` : 'Watching…', 4, 'skull');
             return;
         }
-        this.wreckReason = reason;
-        this.respawnIn = RespawnConfig.delay;
-        this.respawnShown = -1;
         this.setState('wrecked');
+        this.events.emit('died', { reason });
     }
 
     /** Battle: the host calls it once one player is left (any player can be host, so all keep the book). */
@@ -1331,19 +1330,26 @@ export class Game {
         this.hud.toast('The host left — the world runs on your device now', 3.5, 'car');
     }
 
-    /** While dead (every frame): the countdown, then back. */
-    private tickRespawn(dt: number): void {
-        this.respawnIn -= dt;
-        const left = Math.ceil(Math.max(0, this.respawnIn));
-        if (left !== this.respawnShown && left > 0) {
-            this.respawnShown = left;
-            this.hud.banner(this.wreckReason, `Back in ${left}…`, 1.5, 'warning');
+    /** Paid for: back on our feet. */
+    revive(): void {
+        if (this._state === 'wrecked') this.respawn();
+    }
+
+    /** Co-op: we left this world dead and haven't paid since, so we're still dead when we come back to it. */
+    layDown(): void {
+        if (this._state !== 'playing' || !this.net || this.battle) return;
+        if (!this.walker) {
+            const p = this.vehicle.position, x = p.x + 3;
+            this.stepOut(x, this.world.heightAt(x, p.z), p.z, this.vehicle.yaw);
         }
-        if (this.respawnIn <= 0) this.respawn();
+        this.footHealth = 0;
+        this.falling = SoldierConfig.fallSeconds;
+        this.setState('wrecked');
+        this.events.emit('died', { reason: 'You died here before' });
     }
 
     /**
-     * Back after dying (co-op): on foot, a bit away from the horde, which doesn't see us for a moment.
+     * Back after dying: on foot, a bit away from the horde, which doesn't see us for a moment.
      * Our car stays where it is, as it is. Coins, kills, weapons and the clock carry on.
      */
     private respawn(): void {
@@ -1383,7 +1389,7 @@ export class Game {
 
     /** End the run (out of fuel, wrecked, …). */
     endRun(reason: string): void {
-        if (this._state !== 'playing') return;
+        if (this._state !== 'playing' && this._state !== 'wrecked') return;
         this.setState('gameOver');
         this.events.emit('runOver', { reason });
     }
@@ -2259,7 +2265,7 @@ export class Game {
         if (playing) this.feelHealth(this.time.realDt);
         this.time.scale = playing && !this.net ? this.nearDeath.scale : 1;
         const steps = this.time.tick();
-        if (playing || this._state === 'wrecked') { // dead: the car still rolls to a stop (or comes down again)
+        if (playing || (this._state === 'wrecked' && this.net)) { // dead in co-op: the car still rolls to a stop (or comes down again)
             for (let i = 0; i < steps; i++) this.fixedUpdate(this.time.fixedDt);
         } else {
             this.time.discard();
@@ -2319,7 +2325,6 @@ export class Game {
         this.vehicle.render(this.time.alpha);
         this.net?.update(this.time.frameDt, playing || this._state === 'wrecked', this._state !== 'menu' && this._state !== 'loading' && !this.hud.el.hidden);
         if (this.net) this.shareCar(this.time.frameDt);
-        if (this._state === 'wrecked') this.tickRespawn(this.time.frameDt);
         if (this.net) {
             const host = this.net.isHost;
             if (host && !this.wasHost) this.becameHost();

@@ -123,6 +123,12 @@ kbd {
 /* ---------- pause / game over ---------- */
 .pause .panel, .game-over .panel { width: 360px; text-align: center; }
 .game-over .reason { color: var(--ui-bad); font-weight: 600; margin: -8px 0 18px; }
+/* Died: the world stays in view behind the choice. */
+.layer.revive { background: radial-gradient(ellipse at 50% 45%, rgba(40, 6, 4, 0.35), rgba(8, 3, 2, 0.75)); }
+.revive .panel:focus { outline: none; }
+.revive .hint { margin: 14px 0 0; }
+.game-over .reason + .hint { margin: -10px 0 16px; }
+.revive .btn[disabled] { opacity: 0.5; cursor: default; filter: grayscale(0.7); }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 22px; }
 .stat { background: rgba(255, 255, 255, 0.05); border-radius: 9px; padding: 10px; }
 .stat b { display: block; font-size: 22px; }
@@ -703,12 +709,6 @@ kbd {
 .best-badge img { width: calc(100% * clamp(0.7, var(--shape) * 0.78, 1)); height: 100%; object-fit: contain; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.6)); }
 .best-badge.locked img, .best-badge.locked .badge-plate { filter: grayscale(1) brightness(0.85); opacity: 0.5; }
 .best-badge.earned > span { color: #ffd27a; }
-.best-badge .badge-plate { width: 100%; height: auto; max-height: 100%; font-size: 10px; padding: 8px 4px; }
-.best-total { grid-column: span 2; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px; border: 1px solid rgba(255, 210, 122, 0.3); background: rgba(255, 210, 122, 0.05); }
-.best-total b { font-size: 30px; line-height: 1.1; color: #ffd27a; }
-.best-total span { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ui-dim); }
-.best-panel .settings-footer { align-items: center; margin: 0; }
-.best-info { min-width: 0; font-size: 14px; color: var(--ui-dim); }
 /* Hover: the badge lifts towards you, an earned one glows, a locked one shows some of its colour. */
 .best-badge, .best-badge img, .best-group, .best-panel .stat { transition: transform 0.18s ease-out, filter 0.18s, opacity 0.18s, background 0.18s, border-color 0.18s; }
 .best-badge { position: relative; }
@@ -724,6 +724,12 @@ kbd {
     .best-badge.locked:hover > span { color: var(--ui-text); }
 }
 @media (prefers-reduced-motion: reduce) { .best-badge img, .best-panel .stat { transition: none; transform: none !important; } }
+.best-badge .badge-plate { width: 100%; height: auto; max-height: 100%; font-size: 10px; padding: 8px 4px; }
+.best-total { grid-column: span 2; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 4px; border: 1px solid rgba(255, 210, 122, 0.3); background: rgba(255, 210, 122, 0.05); }
+.best-total b { font-size: 30px; line-height: 1.1; color: #ffd27a; }
+.best-total span { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ui-dim); }
+.best-panel .settings-footer { align-items: center; margin: 0; }
+.best-info { min-width: 0; font-size: 14px; color: var(--ui-dim); }
 .best-info b { color: var(--ui-text); }
 /* Too small for all of it: the same groups in a column you swipe or wheel through, without a scroll bar. */
 @media (max-width: 1000px), (max-height: 560px) {

@@ -1,13 +1,10 @@
 /**
- * Multiplayer (co-op): dying isn't the end of the match. The zombies have to wreck your car before
- * they get to you; then you wait a few seconds and come back on foot, without a car, a bit away from
- * the horde, which doesn't notice you for a moment. Coins, kills, weapons and the run clock are kept,
- * and the shared world (time of day, weather, the horde, pickups) is not touched at all: it never
- * stopped for the others.
+ * Coming back after dying, alone or in co-op, once it's paid for (gameplay/Revive.ts): on foot, a bit
+ * away from the horde, which doesn't notice you for a moment. Kills, weapons and the run clock are
+ * kept, and the world (time of day, weather, the horde, pickups) is not touched at all: in co-op it
+ * never stopped for the others.
  */
 export const RespawnConfig = {
-    /** Seconds between dying and coming back. */
-    delay: 5,
     /** Seconds after coming back during which zombies leave you alone and nothing can hurt you. */
     shield: 12,
     /** How far from where you died (m): the nearest of these with room and no zombies about. */

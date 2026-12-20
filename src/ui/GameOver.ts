@@ -4,11 +4,12 @@ import { formatDistance, formatTime, type RunStats } from '@/gameplay/RunStats';
 import type { BestKey } from '@/gameplay/Progression';
 
 /** What the run was worth: coins kept (saved) and lost (not), the bank total and any personal bests broken. */
-export interface RunResult { bank: number; kept: number; lost: number; records: BestKey[]; savedOk?: boolean }
+export interface RunResult { bank: number; kept: number; lost: number; records: BestKey[]; savedOk?: boolean; /** Why there was no coming back. */ note?: string }
 
 /** End-of-run screen: why it ended, the run's numbers, and what to do next. */
 export class GameOverScreen extends Layer {
     private reason = h('p', { class: 'reason' });
+    private note = h('p', { class: 'hint' });
     private stats = h('div', { class: 'stats' });
     private earned = h('p', { class: 'earned' });
 
@@ -17,6 +18,7 @@ export class GameOverScreen extends Layer {
         this.el.append(h('div', { class: 'panel' },
             h('h2', {}, 'Run over'),
             this.reason,
+            this.note,
             this.stats,
             this.earned,
             h('div', { class: 'stack' },
@@ -29,6 +31,8 @@ export class GameOverScreen extends Layer {
 
     open(reason: string, s: RunStats, result: RunResult): void {
         this.reason.textContent = reason;
+        this.note.textContent = result.note ?? '';
+        this.note.hidden = !result.note;
         const best = new Set(result.records);
         const stat = (key: BestKey | null, value: string, label: string) => h('div', { class: `stat${key && best.has(key) ? ' record' : ''}` },
             h('b', {}, value), h('span', {}, label), ...(key && best.has(key) ? [h('em', {}, 'New best!')] : []));

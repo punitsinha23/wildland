@@ -24,7 +24,7 @@ interface Rule { icon: IconName; title: string; text: string }
 /** The rule that costs players the most: it gets its own box. */
 const SAVE_RULES: Rule[] = [
     { icon: 'save', title: 'Save to keep your coins', text: 'Pause and press Save game. Saved coins are yours for good.' },
-    { icon: 'skull', title: 'Die and you lose the rest', text: 'All coins since your last save are gone. Restarting or quitting loses them too.' },
+    { icon: 'skull', title: 'Die and you lose the rest', text: 'Unless you pay coins to come back: 50 the first time, then twice as much each time in the same world. Restarting or quitting loses unsaved coins too.' },
     { icon: 'warning', title: 'No saving while chased', text: 'If zombies are after you, get away from them first.' },
 ];
 

@@ -171,7 +171,8 @@ through single-player Game Over → `restart()`, which put the host's clock (eve
 the start time, reset the weather and the horde's growth, and sent the player to the start line.
 Now (`gameplay/Respawn.ts`, `Game.wreck` / `respawn`), co-op, as changed 2026-12-18:
 - zombies wreck the **car first**; only then do they hurt the driver. A wrecked car stays where it is.
-- killed: state `wrecked` for 5 s ("Back in 3…"), then back **on foot, without a car**, 70–160 m away
+- killed: state `wrecked` until you pay coins to come back (since 2026-12-20, see `RevivePlan.md`;
+  before, it was free after 5 s), then back **on foot, without a car**, 70–160 m away
   where no zombie is within 55 m (if there is such a spot), on the side of the nearest living friend.
 - for 12 s zombies don't notice you (`safe` in `FootState` tells the host) and nothing hurts you.
 - an empty tank no longer counts as a wreck in co-op: get out and walk to a can.

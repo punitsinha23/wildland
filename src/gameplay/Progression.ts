@@ -12,6 +12,7 @@ import { TESTING, TESTING_COINS } from '@/config/Testing';
 /** What the Drifter cost before it was removed: refunded to anyone who bought it. */
 const REMOVED_DRIFTER_PRICE = 500;
 import { newRunStats, type RunStats } from '@/gameplay/RunStats';
+import type { WorldMark } from '@/gameplay/Revive';
 
 /**
  * Progress kept between runs (M8): banked coins, upgrade levels and personal bests.
@@ -58,6 +59,8 @@ export interface Progress {
     career: Career;
     /** How much of each recent run is already in `career` and `xp` (keyed by runId, like `credited`). */
     played: Record<string, Career>;
+    /** Paid comebacks per world (gameplay/Revive.ts). */
+    worlds: Record<string, WorldMark>;
 }
 
 export const PROGRESS_KEY = 'progress.v1';
@@ -81,6 +84,7 @@ export function newProgress(): Progress {
         badges: [],
         career: newCareer(),
         played: {},
+        worlds: {},
     };
 }
 
@@ -162,6 +166,12 @@ export function sanitizeProgress(raw: unknown): Progress {
         }
         if (p.finalized.length > MAX_RUN_HISTORY) {
             p.finalized = p.finalized.slice(-MAX_RUN_HISTORY);
+        }
+    }
+
+    if (isRecord(raw.worlds)) {
+        for (const [id, w] of Object.entries(raw.worlds).slice(-MAX_RUN_HISTORY)) {
+            if (id && isRecord(w)) p.worlds[id] = { revives: nonNegInt(w.revives), down: w.down === true };
         }
     }
 
