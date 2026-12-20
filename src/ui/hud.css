@@ -90,6 +90,17 @@
     background: rgba(9, 8, 7, 0.74); color: var(--ui-text); display: grid; place-items: center; font-size: 16px; padding: 0; }
 .hud .pause-btn:hover { background: rgba(60, 10, 8, 0.85); }
 
+/* The clock, under the counters: the time, and how long until dark or dawn. */
+.hud .clock { position: absolute; right: var(--hud-edge); top: 62px; display: flex; align-items: center; gap: 8px; padding: 0 8px; font: 400 17px/1.2 var(--hud-font); white-space: nowrap; }
+.hud .clock-icon { display: grid; }
+.hud .clock .icon { width: 19px; height: 19px; color: var(--hud-amber); }
+.hud .clock.night .icon { color: #a9bccb; }
+.hud .clock b { font-weight: 400; min-width: 42px; }
+.hud .clock-left { font-size: 15px; color: #d8d0bf; }
+.hud .clock-left i { font-style: normal; }
+.hud .clock.soon .clock-left { color: #ff6a58; }
+body:not(.touch) .hud .kill-feed { top: 108px; }
+
 /* ---------- bottom left: the map; bottom middle: what the survivor says ---------- */
 .hud .minimap { position: absolute; left: var(--hud-edge); bottom: var(--hud-edge); width: var(--map-size, 186px); height: var(--map-size, 186px); pointer-events: auto; cursor: pointer; }
 .hud .minimap[hidden] { display: none; }
@@ -226,6 +237,11 @@
 .touch .hud { --map: min(calc(var(--map-size, 186px) * 0.6), 30vh); }
 .touch .hud .minimap { left: auto; bottom: auto; right: max(16px, env(safe-area-inset-right)); top: 58px; width: var(--map); height: var(--map); }
 .touch .hud .kill-feed { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: 112px; }
+/* Left of the map, above the kill feed; only how long is left. */
+.touch .hud .clock { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: 58px; gap: 5px; padding: 0 4px; }
+.touch .hud .clock b, .touch .hud .clock-left i { display: none; }
+.touch .hud .clock .icon { width: 14px; height: 14px; }
+.touch .hud .clock-left { font-size: 13px; }
 .touch .hud .feed-line { font-size: 11px; padding: 2px 7px; }
 /* Messages: between the cards on the left and the map. */
 .touch .hud .toast { top: 54px; box-sizing: border-box; width: max-content; max-width: calc(100vw - 2 * (max(14px, env(safe-area-inset-left)) + 30vw + 8px)); padding: 5px 10px; font-size: 13px; line-height: 1.3; white-space: normal; text-align: center; }

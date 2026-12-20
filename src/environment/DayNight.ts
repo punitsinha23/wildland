@@ -2,6 +2,9 @@ import * as THREE from 'three';
 
 const smooth = THREE.MathUtils.smoothstep;
 
+/** Hours at which the game calls it night, and day again (daylight falls below 0.45 / rises above 0.55, see Game). */
+export const NIGHTFALL = 17.93, DAWN = 6.14;
+
 /**
  * Time of day → sun direction and a "lighting state" (colours and strengths) that the
  * sky, lights, fog and headlights all follow. Pure maths, no scene objects.
@@ -93,6 +96,13 @@ export class DayNight {
         s.hemiIntensity *= 1 - 0.55 * gloom;
         s.fogColor.lerp(_tmp.setRGB(0.003, 0.003, 0.004), gloom);
         s.headlights = Math.max(s.headlights, Math.min(1, gloom * 2));
+    }
+
+    /** Is it night, and how many real seconds until that changes (Infinity when the clock stands still)? */
+    get turn(): { night: boolean; seconds: number } {
+        const night = this.time >= NIGHTFALL || this.time < DAWN;
+        const hours = ((night ? DAWN : NIGHTFALL) - this.time + 24) % 24;
+        return { night, seconds: this.timeScale > 0 ? (hours * 60) / this.timeScale : Infinity };
     }
 
     /** "15:30" style label. */
