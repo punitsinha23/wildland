@@ -12,6 +12,8 @@ export interface GameEvents {
     /** A zombie was run over (WORLD position). */
     zombieKilled: { x: number; z: number; total: number };
     coins: { amount: number; total: number };
+    /** Dead, not in a battle: pay to come back (Game.revive), or not (Game.endRun / leave the match). */
+    died: { reason: string };
     runOver: { reason: string };
     /** Multiplayer battle won by someone: standings winner first (`me`: this player), our prize. */
     battleOver: { standings: { id: number; name: string; color: string; me: boolean }[]; won: boolean; prize: number };

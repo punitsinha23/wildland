@@ -21,13 +21,13 @@ export const REJOIN_GRACE_SECONDS = 45;
 export const PLAYER_COLORS = ['#ffb43c', '#4fc3ff', '#7be36a', '#ff6fb1'] as const;
 
 /**
- * co-op: survive together; a wrecked car stays wrecked, a player who dies comes back on foot; it never ends (save it, come back).
+ * co-op: survive together; a wrecked car stays wrecked, a player who dies pays coins to come back on foot; it never ends (save it, come back).
  * battle: everyone against everyone (zombies too), one life each; the last one driving wins.
  */
 export type GameMode = 'coop' | 'battle';
 export const GAME_MODES: readonly GameMode[] = ['coop', 'battle'];
 export const MODE_INFO: Record<GameMode, { name: string; hint: string }> = {
-    coop: { name: 'Co-op', hint: 'Survive the zombies together. If your car is wrecked, fight on on foot. If you die, you come back on foot, away from the horde. Save the world and carry on later.' },
+    coop: { name: 'Co-op', hint: 'Survive the zombies together. If your car is wrecked, fight on on foot. If you die, pay coins to come back on foot, away from the horde. Save the world and carry on later.' },
     battle: { name: 'Battle', hint: 'Shoot, blast and ram each other — the zombies are still about. One life each: the last one driving wins.' },
 };
 /** Seconds a dropped host has to come back before another player takes over the world. */
