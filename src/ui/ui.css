@@ -709,6 +709,21 @@ kbd {
 .best-total span { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ui-dim); }
 .best-panel .settings-footer { align-items: center; margin: 0; }
 .best-info { min-width: 0; font-size: 14px; color: var(--ui-dim); }
+/* Hover: the badge lifts towards you, an earned one glows, a locked one shows some of its colour. */
+.best-badge, .best-badge img, .best-group, .best-panel .stat { transition: transform 0.18s ease-out, filter 0.18s, opacity 0.18s, background 0.18s, border-color 0.18s; }
+.best-badge { position: relative; }
+.best-badge:focus-visible img { transform: scale(1.16); }
+@media (hover: hover) {
+    .best-group:hover { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.16); }
+    .best-panel .stat:hover { background: rgba(255, 255, 255, 0.09); transform: translateY(-2px); }
+    .best-badge:hover { z-index: 1; background: radial-gradient(circle at 50% 45%, rgba(255, 210, 122, 0.16), rgba(255, 255, 255, 0.04) 75%); }
+    .best-badge:hover img { transform: translateY(-3px) scale(1.2); }
+    .best-badge:active img { transform: scale(1.1); }
+    .best-badge.earned:hover img { filter: drop-shadow(0 6px 14px rgba(255, 190, 80, 0.5)) brightness(1.1); }
+    .best-badge.locked:hover img { filter: grayscale(0.35) brightness(0.95); opacity: 0.9; }
+    .best-badge.locked:hover > span { color: var(--ui-text); }
+}
+@media (prefers-reduced-motion: reduce) { .best-badge img, .best-panel .stat { transition: none; transform: none !important; } }
 .best-info b { color: var(--ui-text); }
 /* Too small for all of it: the same groups in a column you swipe or wheel through, without a scroll bar. */
 @media (max-width: 1000px), (max-height: 560px) {
