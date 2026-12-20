@@ -2501,6 +2501,7 @@ export class Game {
                 kills: this.stats.kills,
                 distance: this.stats.distance,
                 nights: this.stats.nights,
+                clock: { time: this.dayNight.clock, ...this.dayNight.turn },
                 goal: this.currentGoal(),
                 ...(guns ? this.footGuns(guns) : this.carGuns()),
                 holstered: !!guns?.holstered,

@@ -1,7 +1,7 @@
 import { h } from '@/ui/dom';
 import { fullscreenButton } from '@/ui/Screen';
 import { icon, type IconName } from '@/ui/Icons';
-import { formatDistance } from '@/gameplay/RunStats';
+import { formatDistance, formatTime } from '@/gameplay/RunStats';
 import { Minimap, type MinimapView } from '@/ui/Minimap';
 import { badgeImage } from '@/config/Badges';
 import { gunArt, type GunArtId } from '@/ui/GunArt';
@@ -28,6 +28,8 @@ export interface HudState {
     /** Metres driven, and nights survived. */
     distance: number;
     nights: number;
+    /** The time of day, and the real seconds until night or day begins. */
+    clock: { time: string; night: boolean; seconds: number };
     /** The objective card, or null. */
     goal: { title: string; text: string } | null;
     /** Carried items and the keys that use them. */
@@ -114,6 +116,10 @@ export class HUD {
     private nightCount = h('span', {}, '0');
     private distance = h('div', { class: 'distance', title: 'Distance driven' }, icon('road'), this.distanceCount);
     private nights = h('div', { class: 'nights', title: 'Nights survived' }, icon('moon'), this.nightCount);
+    private clockIcon = h('span', { class: 'clock-icon' });
+    private clockTime = h('b', {});
+    private clockLeft = h('span', { class: 'clock-left' });
+    private clock = h('div', { class: 'clock plate', title: 'Time of day, and how long until it changes' }, this.clockIcon, this.clockTime, this.clockLeft);
     private goal = h('div', { class: 'goal plate' });
     /** Called when a prompt with `use` is tapped. */
     onUse?: (item: 'fuel' | 'repair') => void;
@@ -205,6 +211,7 @@ export class HUD {
             this.marker,
             this.markerLabel,
             h('div', { class: 'tally' }, h('div', { class: 'counts plate' }, this.distance, this.nights, this.kills, this.coins, this.xp), fullscreenButton('pause-btn'), this.pauseBtn),
+            this.clock,
             h('div', { class: 'hud-left' },
                 h('div', { class: 'vitals plate' }, this.playerMeter.el, this.staminaMeter.el, this.fuelMeter.el, this.healthMeter.el),
                 this.goal,
@@ -335,6 +342,18 @@ export class HUD {
         this.set('kills', s.kills, (v) => { this.killCount.textContent = String(v); });
         this.set('distance', formatDistance(s.distance), (v) => { this.distanceCount.textContent = String(v); });
         this.set('nights', s.nights, (v) => { this.nightCount.textContent = String(v); });
+        const { night, seconds } = s.clock;
+        this.set('clock', s.clock.time, (v) => { this.clockTime.textContent = String(v); });
+        this.set('night', night ? 1 : 0, () => {
+            this.clockIcon.replaceChildren(icon(night ? 'moon' : 'sun'));
+            this.clock.classList.toggle('night', night);
+        });
+        // The last minute before dark stands out.
+        this.set('darkSoon', !night && seconds <= 60 ? 1 : 0, (v) => { this.clock.classList.toggle('soon', v === 1); });
+        this.set('clockLeft', Number.isFinite(seconds) ? `${night ? 'Dawn' : 'Night'} in |${formatTime(Math.ceil(seconds))}` : '', (v) => {
+            const [label, left] = String(v).split('|');
+            this.clockLeft.replaceChildren(h('i', {}, label), left ?? '');
+        });
         this.set('goal', s.goal ? `${s.goal.title}|${s.goal.text}` : '', () => {
             this.goal.hidden = !s.goal;
             if (s.goal) this.goal.replaceChildren(icon('objective'), h('div', {}, h('b', {}, s.goal.title), h('span', { class: 'goal-text' }, s.goal.text)));
