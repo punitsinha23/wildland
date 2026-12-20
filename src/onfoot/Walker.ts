@@ -42,6 +42,7 @@ export class Walker {
     private climbDebt = 0;
     private sinceShot = 1;
     private _sprint = 0;
+    private turning = 0;
     private bob = 0;
     /** Speed really made over the last step (m/s): walking into a wall is 0. */
     private moved = 0;
@@ -104,6 +105,12 @@ export class Walker {
         if (pitch < 0) this.climbDebt = Math.max(0, this.climbDebt + pitch);
         this.yaw = Math.atan2(Math.sin(this.yaw + yaw), Math.cos(this.yaw + yaw));
         this.pitch = THREE.MathUtils.clamp(this.pitch + pitch, -1.45, 1.45);
+    }
+
+    /** Per frame: steer a run. `right` (−1 … 1) is how far to the side it's going; 0 eases out of the turn. */
+    steer(right: number, dt: number): void {
+        this.turning += (THREE.MathUtils.clamp(right, -1, 1) - this.turning) * (1 - Math.exp(-8 * dt));
+        if (Math.abs(this.turning) > 0.001) this.look(-this.turning * C.runTurn * dt, 0);
     }
 
     /**

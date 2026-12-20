@@ -193,6 +193,22 @@ describe('walking', () => {
         expect(w.speed).toBeLessThan(OnFootConfig.runSpeed + 0.1);
     }, 20_000);
 
+    it('a run can be steered: the view and the way you go come round together, at full speed', () => {
+        const { x, z, stand, run } = setup();
+        const w = stand(x + 4, z);
+        run(w, 1, { forward: 1, run: true });
+        const turn = (right: number, seconds: number) => { for (let i = 0; i < seconds / DT; i++) { w.steer(right, DT); run(w, DT, { forward: 1, run: true }); } };
+        turn(1, 0.8);
+        expect(w.yaw).toBeLessThan(-0.8); // right is the way yaw falls
+        expect(w.speed).toBeGreaterThan(OnFootConfig.runSpeed * 0.9);
+        turn(0, 1);
+        const settled = w.yaw;
+        turn(0, 0.5);
+        expect(w.yaw).toBeCloseTo(settled, 2); // let go: straight on
+        turn(-1, 0.8);
+        expect(w.yaw).toBeGreaterThan(settled + 0.8);
+    }, 20_000);
+
     it('"right" goes to the right of where the camera looks', () => {
         const { x, z, stand, run, camera } = setup();
         const w = stand(x + 6, z, 0.7);

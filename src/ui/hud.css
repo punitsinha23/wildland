@@ -85,6 +85,7 @@
 .hud .counts > div { display: flex; align-items: center; gap: 7px; font: 400 17px/1.2 var(--hud-font); white-space: nowrap; }
 .hud .counts .icon { width: 19px; height: 19px; color: #e8e0d0; }
 .hud .counts .coins .icon { color: #cf9230; }
+.hud .counts .xp b { font-weight: 400; font-size: 0.82em; letter-spacing: 0.04em; color: #ffd27a; }
 .hud .pause-btn { pointer-events: auto; cursor: pointer; width: 36px; height: 36px; border-radius: 2px; border: 1px solid rgba(236, 226, 204, 0.2);
     background: rgba(9, 8, 7, 0.74); color: var(--ui-text); display: grid; place-items: center; font-size: 16px; padding: 0; }
 .hud .pause-btn:hover { background: rgba(60, 10, 8, 0.85); }
@@ -162,10 +163,11 @@
 
 /* ---------- badges ---------- */
 .hud .headshot { position: absolute; left: calc(50% - 70px); bottom: calc(50% + 70px); width: 140px; height: auto; opacity: 0; pointer-events: none; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.6)); }
-.hud .award { --wide: 300px; position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 8px; opacity: 0; pointer-events: none;
+/* Over every screen (ui/BadgePopup.ts), so it can't use the HUD's own variables. */
+.award { --wide: 300px; --hud-font: 'Oswald', 'Arial Narrow', system-ui, sans-serif; z-index: 60; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9); position: fixed; left: 50%; top: 30%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 8px; opacity: 0; pointer-events: none;
     font: 500 18px/1.3 var(--hud-font); color: #ffd27a; text-align: center; white-space: nowrap; }
 /* Wide ones wider, tall ones narrower, so they look about the same size. */
-.hud .award img { width: calc(var(--wide) * clamp(0.65, var(--shape) * 0.66, 1.35)); height: auto; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.65)); }
+.award img { width: calc(var(--wide) * clamp(0.65, var(--shape) * 0.66, 1.35)); height: auto; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.65)); }
 
 /* Below half health blood creeps in from the corners and stays until you're patched up. */
 .hud .wound { position: absolute; inset: 0; opacity: 0; transition: opacity 0.6s;
@@ -177,9 +179,12 @@
 .hud.is-spectating .hud-left, .hud.is-spectating .corner, .hud.is-spectating .minimap, .hud.is-spectating .subtitle, .hud.is-spectating .wound, .hud.is-spectating .scope, .hud.is-spectating .pulse { display: none; }
 
 /* ---------- smaller windows ---------- */
-@media (max-width: 1180px) { body:not(.touch) .hud .nights, body:not(.touch) .hud .distance { display: none; } }
+/* The counters and the compass share the top edge. */
+@media (max-width: 1520px) { body:not(.touch) .hud .distance { display: none; } }
+@media (max-width: 1320px) { body:not(.touch) .hud .compass { width: 28vw; } }
+@media (max-width: 1180px) { body:not(.touch) .hud .nights { display: none; } }
+@media (max-width: 1000px) { body:not(.touch) .hud .compass { width: 18vw; } }
 @media (max-width: 900px) {
-    .hud .compass { width: 26vw; }
     body:not(.touch) .hud .meter { grid-template-columns: 20px 62px 80px; }
     .hud-left { width: 230px; }
 }
@@ -253,6 +258,7 @@
 .touch .hud .subtitle:not(.show) { display: none; }
 /* Small, up and to the right of the aim: clear of the target, the messages, the map and the thumbs. */
 .touch .hud .headshot { left: calc(50% + 7vmin); bottom: calc(50% + 2vmin); width: clamp(58px, 20vmin, 110px); }
-.touch .hud .award { --wide: clamp(110px, 38vmin, 240px); top: 31%; gap: 4px; font-size: 13px; }
-@media (max-width: 860px) { .touch .hud .counts .distance, .touch .hud .counts .nights { display: none; } }
+.touch .award { --wide: clamp(110px, 38vmin, 240px); top: 31%; gap: 4px; font-size: 13px; }
+@media (max-width: 960px) { .touch .hud .counts .distance { display: none; } }
+@media (max-width: 860px) { .touch .hud .counts .nights { display: none; } }
 @media (max-width: 700px) { .touch .hud .counts .coins { display: none; } }

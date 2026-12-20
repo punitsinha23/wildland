@@ -2,10 +2,13 @@ import { installRotateCover, isPortraitPhone} from '@/ui/Screen';
 import { BrowserManager } from './BrowserManager';
 import { Garage } from '@/ui/Garage';
 import { saves } from '@/core/SaveService';
+import { Badges, type Badge } from '@/config/Badges';
+import { creditPlay } from '@/gameplay/Career';
+import { BadgePopup } from '@/ui/BadgePopup';
 import { clearSavedRun, describeRun, loadCoopWorld, loadSavedRun, SAVED_RUN_KEY, saveCoopWorld, saveRunAndBank, type SavedRun } from '@/gameplay/SaveGame';
 import { MatchResults } from '@/ui/MatchResults';
 import {
-    applyUpgrades, equipVehicleAndSave, equipWeaponAndSave, finalizeAndSaveRun, loadProgress, newRunId, PROGRESS_KEY,
+    applyUpgrades, equipVehicleAndSave, equipWeaponAndSave, finalizeAndSaveRun, recordPlay, recordSkipped, loadProgress, newRunId, PROGRESS_KEY,
     purchaseUpgrade, purchaseVehicle, purchaseWeapon, type BestKey, type Progress,
 } from '@/gameplay/Progression';
 import { weaponDef, type WeaponId } from '@/config/WeaponDefs';
@@ -94,6 +97,9 @@ export class App {
     /** What the pause menu interrupted (playing, wrecked or spectating), to go back to on Resume. */
     private pausedFrom: 'playing' | 'wrecked' | 'spectating' = 'playing';
     private bestScreen = new BestScreen();
+    readonly badgePopup = new BadgePopup(
+        () => document.hidden || this.game?.state === 'loading' || (this.game?.state === 'playing' && this.game.hud.announcing),
+        (b) => this.audio?.badge(b.xp >= 1000));
     private guide = new GuideScreen();
     private credits = new CreditsScreen();
     /** Coins, upgrades and personal bests kept between runs (M8). */
@@ -243,6 +249,7 @@ export class App {
         });
         this.game.setState('menu');
         this.game.start();
+        setInterval(() => this.trackPlay(), 1000);
         document.body.classList.add('world-ready'); // fades the menu backdrop from solid to see-through
         this.mainMenu.setStatus('');
         const pending = this.pending;
@@ -362,6 +369,31 @@ export class App {
         this.game.hud.toast('Saved game loaded', 2.2, 'save');
     }
 
+    /** When the current run's XP was last written down. */
+    private recordedAt = 0;
+
+    /**
+     * Count the XP and badges of the run being played. Called every second: a new badge or rank
+     * is announced and saved at once, everything else every 10 seconds (or now, with `flush`).
+     */
+    private trackPlay(flush = false): void {
+        const game = this.game;
+        if (!game || this.runFinished || game.state === 'menu' || game.state === 'loading') return;
+        const news = creditPlay(structuredClone(this.progress), this.runId, game.stats, game.difficulty);
+        const now = performance.now();
+        if (!flush && !news.badges.length && !news.ranks.length && (!news.xp || now - this.recordedAt < 10_000)) return;
+        this.recordedAt = now;
+        this.progress = recordPlay(this.runId, game.stats, game.difficulty).progress;
+        this.showBadges(news.badges);
+        for (const b of news.badges) game.stats.badgeXp += b.xp;
+        for (const r of news.ranks) game.hud.toast(`New rank: ${r.name}  +${r.coins} coins`, 4, 'trophy');
+        if (news.ranks.length) this.mainMenu.setBank(this.progress.bank);
+    }
+
+    private showBadges(badges: readonly Badge[]): void {
+        for (const b of badges) this.badgePopup.add(b, `+${b.xp.toLocaleString('en')} XP`);
+    }
+
     /** Coins of the current run that are safe in the bank: those in its last save. */
     private savedCoins(): number {
         return this.runSaved && this.saved ? this.saved.stats.coins : 0;
@@ -377,6 +409,7 @@ export class App {
     private saveGame(): void {
         if (this.game?.multiplayer) { this.saveCoop(); return; }
         if (!this.game || this.game.state !== 'paused' || this.game.hunted) return;
+        this.trackPlay(true); // announces a badge earned just now, and counts it in what's saved
         const res = saveRunAndBank(this.game.seed, this.game.snapshot(), this.runId);
         if (!res.ok || !res.saved) {
             this.pauseMenu.flashSaveFailed();
@@ -421,7 +454,7 @@ export class App {
         if (!this.saved) return;
         const s = this.saved.stats;
         if (s.time >= 1 || s.coins > 0) {
-            const res = finalizeAndSaveRun(this.saved.runId, s, s.coins);
+            const res = finalizeAndSaveRun(this.saved.runId, s, s.coins, saves, this.saved.difficulty);
             this.progress = res.progress;
             this.mainMenu.setBank(this.progress.bank);
         }
@@ -517,15 +550,18 @@ export class App {
         const s = this.game.stats;
         if (s.time < 1 && s.coins === 0) return { ok: true, records: [] }; // quit straight away: not a run
         // Multiplayer has no saves: everything collected is banked when the run ends.
-        const res = finalizeAndSaveRun(this.runId, s, this.game.multiplayer ? s.coins : this.savedCoins());
+        const res = finalizeAndSaveRun(this.runId, s, this.game.multiplayer ? s.coins : this.savedCoins(), saves, this.game.difficulty);
         this.progress = res.progress;
         this.mainMenu.setBank(this.progress.bank);
+        this.showBadges(res.earned.badges); // earned in the last moment
+        for (const b of res.earned.badges) s.badgeXp += b.xp;
         return { ok: res.ok, records: res.records };
     }
 
     /** Count an unsaved active run (records, not coins) if the tab is closed or refreshed mid-run. */
     private bankOnUnload(): void {
         if (!this.game || this.runFinished) return;
+        this.trackPlay(true);
         if (this.game.multiplayer) return; // a reload mid-match rejoins it: the run isn't over
         if (this.game.state !== 'playing' && this.game.state !== 'paused') return;
         if (this.runSaved && this.saved) return;
@@ -582,7 +618,7 @@ export class App {
     /** Buy a vehicle (buying also equips it) and show it behind the menu. */
     private buyNewVehicle(id: VehicleId): void {
         const def = vehicleDef(id);
-        const res = purchaseVehicle(id, def.price);
+        const had = this.progress.badges, res = purchaseVehicle(id, def.price);
         this.progress = res.progress;
         this.mainMenu.setBank(this.progress.bank);
         this.mainMenu.setEquipped(vehicleDef(this.progress.equipped).name);
@@ -598,6 +634,7 @@ export class App {
         this.garage.setError(null);
         this.garage.render(this.progress);
         this.audio?.coin();
+        this.showBadges(Badges.filter((b) => res.progress.badges.includes(b.id) && !had.includes(b.id)));
         void this.equipInWorld(id);
     }
 
@@ -632,11 +669,12 @@ export class App {
     }
 
     private buyNewWeapon(id: WeaponId): void {
-        const res = purchaseWeapon(id, weaponDef(id).price);
+        const had = this.progress.badges, res = purchaseWeapon(id, weaponDef(id).price);
         this.progress = res.progress;
         this.mainMenu.setBank(this.progress.bank);
         if (!res.ok) { this.garage.setError('Could not save purchase — browser storage is blocked or full.'); this.garage.render(this.progress); return; }
         this.garage.render(this.progress);
+        if (res.bought) this.showBadges(Badges.filter((b) => res.progress.badges.includes(b.id) && !had.includes(b.id)));
         if (res.bought) { this.audio?.coin(); void this.showWeapon(id); }
     }
 
@@ -756,6 +794,7 @@ export class App {
             }
         } catch { /* storage blocked */ }
         game.restart('loading', resume ?? undefined);
+        if (resume) this.progress = recordSkipped(this.runId, resume.stats);
         this.waitForWorld();
         const others = session.players.length - 1;
         game.hud.toast(others > 0 ? `${others} ${others === 1 ? 'friend' : 'friends'} in the match` : 'Waiting for friends…', 3, 'car');
@@ -831,6 +870,7 @@ export class App {
         }
         // A saved run isn't over: its saved coins are already in the bank (Continue resumes from the save).
         // An unsaved run is over, and its coins are lost.
+        this.trackPlay(true);
         if (this.runSaved && this.saved) this.runFinished = true;
         else this.finalizeCurrentRun();
         this.pauseMenu.hide();

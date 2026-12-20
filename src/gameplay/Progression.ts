@@ -3,12 +3,15 @@ import { VehicleConfig } from '@/config/VehicleConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, WEAPON_IDS, type WeaponId } from '@/config/WeaponIds';
+import { isBadgeId, type Career } from '@/config/Badges';
+import { awardBadges, creditPlay, MAX_PLAYED, newCareer, skipPlay, type Earned } from '@/gameplay/Career';
+import type { DifficultyLevel } from '@/gameplay/Difficulty';
 import { saves, type SaveService } from '@/core/SaveService';
 import { TESTING, TESTING_COINS } from '@/config/Testing';
 
 /** What the Drifter cost before it was removed: refunded to anyone who bought it. */
 const REMOVED_DRIFTER_PRICE = 500;
-import type { RunStats } from '@/gameplay/RunStats';
+import { newRunStats, type RunStats } from '@/gameplay/RunStats';
 
 /**
  * Progress kept between runs (M8): banked coins, upgrade levels and personal bests.
@@ -48,6 +51,13 @@ export interface Progress {
     ownedWeapons: WeaponId[];
     /** Weapon selected for the next run. */
     equippedWeapon: WeaponId;
+    /** Total XP: never goes down. Level and rank follow from it (config/RankConfig.ts). */
+    xp: number;
+    /** Ids of the badges earned (config/Badges.ts). */
+    badges: string[];
+    career: Career;
+    /** How much of each recent run is already in `career` and `xp` (keyed by runId, like `credited`). */
+    played: Record<string, Career>;
 }
 
 export const PROGRESS_KEY = 'progress.v1';
@@ -67,6 +77,10 @@ export function newProgress(): Progress {
         equipped: STARTER_VEHICLE,
         ownedWeapons: [STARTER_WEAPON],
         equippedWeapon: STARTER_WEAPON,
+        xp: 0,
+        badges: [],
+        career: newCareer(),
+        played: {},
     };
 }
 
@@ -84,6 +98,12 @@ function isRecord(v: unknown): v is Record<string, unknown> {
     return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+function sanitizeCareer(raw: unknown): Career {
+    const c = newCareer();
+    if (isRecord(raw)) for (const k of Object.keys(c) as (keyof Career)[]) c[k] = k === 'distance' ? nonNegNum(raw[k]) : nonNegInt(raw[k]);
+    return c;
+}
+
 /** Validate and clamp arbitrary saved JSON into a safe `Progress` object. */
 export function sanitizeProgress(raw: unknown): Progress {
     const p = newProgress();
@@ -91,11 +111,13 @@ export function sanitizeProgress(raw: unknown): Progress {
 
     // A prior development build forced the full roster and every upgrade into every save.
     // Relock that specific all-unlocked playtest state while preserving coins and run records.
+    // Only files from before XP: in a newer one, whoever owns everything has bought it.
+    const beforeXp = raw.xp === undefined;
     const rawOwned = raw.owned;
     const rawOwnedWeapons = raw.ownedWeapons;
     const rawUpgrades = raw.upgrades;
     // (Not in testing mode: there an all-unlocked save is expected, and it lives in its own slot.)
-    const playtestUnlockSave = !TESTING && Array.isArray(rawOwned) && Array.isArray(rawOwnedWeapons) && isRecord(rawUpgrades)
+    const playtestUnlockSave = !TESTING && beforeXp && Array.isArray(rawOwned) && Array.isArray(rawOwnedWeapons) && isRecord(rawUpgrades)
         && VEHICLE_IDS.every((id) => rawOwned.includes(id))
         && WEAPON_IDS.every((id) => rawOwnedWeapons.includes(id))
         && Upgrades.every((u) => u.id === 'impact'
@@ -159,6 +181,20 @@ export function sanitizeProgress(raw: unknown): Progress {
         for (const item of raw.ownedWeapons) if (isWeaponId(item) && !p.ownedWeapons.includes(item)) p.ownedWeapons.push(item);
     }
     if (!playtestUnlockSave && isWeaponId(raw.equippedWeapon) && p.ownedWeapons.includes(raw.equippedWeapon)) p.equippedWeapon = raw.equippedWeapon;
+
+    if (beforeXp) {
+        // Careers start from the best run, which also brings the badges it would have earned.
+        const { kills, nights, distance } = p.best;
+        Object.assign(p.career, { kills, nights, distance });
+        awardBadges(p, { ...newRunStats(), kills, nights, distance });
+    } else {
+        p.xp = nonNegInt(raw.xp);
+        p.career = sanitizeCareer(raw.career);
+        if (Array.isArray(raw.badges)) p.badges = [...new Set(raw.badges.filter(isBadgeId))];
+        if (isRecord(raw.played)) {
+            for (const [id, t] of Object.entries(raw.played).filter(([k]) => k.length > 0).slice(-MAX_PLAYED)) p.played[id] = sanitizeCareer(t);
+        }
+    }
 
     return p;
 }
@@ -330,6 +366,7 @@ export function purchaseUpgrade(id: UpgradeId, store: SaveService = saves): { ok
 export function purchaseVehicle(id: VehicleId, price: number, store: SaveService = saves): { ok: boolean; bought: boolean; progress: Progress } {
     const latest = loadProgress(store);
     if (!buyVehicle(latest, id, price)) return { ok: true, bought: false, progress: latest };
+    awardBadges(latest);
     const ok = saveProgress(latest, store);
     return { ok, bought: ok, progress: ok ? latest : loadProgress(store) };
 }
@@ -345,6 +382,7 @@ export function equipVehicleAndSave(id: VehicleId, store: SaveService = saves): 
 export function purchaseWeapon(id: WeaponId, price: number, store: SaveService = saves): { ok: boolean; bought: boolean; progress: Progress } {
     const latest = loadProgress(store);
     if (!buyWeapon(latest, id, price)) return { ok: true, bought: false, progress: latest };
+    awardBadges(latest);
     const ok = saveProgress(latest, store);
     return { ok, bought: ok, progress: ok ? latest : loadProgress(store) };
 }
@@ -365,12 +403,29 @@ export function finalizeAndSaveRun(
     s: RunStats,
     savedCoins = 0,
     store: SaveService = saves,
-): { ok: boolean; progress: Progress; records: BestKey[] } {
+    difficulty: DifficultyLevel = 'medium',
+): { ok: boolean; progress: Progress; records: BestKey[]; earned: Earned } {
     const latest = loadProgress(store);
     creditRunCoins(latest, runId, savedCoins);
+    const earned = creditPlay(latest, runId, s, difficulty); // kept even if the run was never saved
     const { records } = finalizeRun(latest, runId, s);
     const ok = saveProgress(latest, store);
-    return { ok, progress: ok ? latest : loadProgress(store), records };
+    return { ok, progress: ok ? latest : loadProgress(store), records, earned };
+}
+
+/** Reload latest progress, count the XP, badges and career totals of a run still being played, and persist. */
+export function recordPlay(runId: string, s: RunStats, difficulty: DifficultyLevel, store: SaveService = saves): { ok: boolean; progress: Progress } {
+    const latest = loadProgress(store);
+    creditPlay(latest, runId, s, difficulty);
+    return { ok: saveProgress(latest, store), progress: latest };
+}
+
+/** Reload latest progress, mark what a run starts with as already counted (see skipPlay), and persist. */
+export function recordSkipped(runId: string, s: RunStats, store: SaveService = saves): Progress {
+    const latest = loadProgress(store);
+    skipPlay(latest, runId, s);
+    saveProgress(latest, store);
+    return latest;
 }
 
 // --- applying upgrades to the live configs ---------------------------------------------------

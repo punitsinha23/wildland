@@ -72,6 +72,7 @@ function boot() {
     const app = new App(assets, audio);
     // Dev only: poke at the game from the browser console (window.app).
     if (import.meta.env.DEV) (window as unknown as { app: App }).app = app;
+    if (import.meta.env.DEV && new URLSearchParams(location.search).has("badges")) void import("@/ui/BadgeTest").then((m) => m.showBadgeTest(app.badgePopup));
     if (import.meta.env.DEV) import("@/world/HousePlacement").then((m) => { (window as unknown as { __houses: unknown }).__houses = m.housesInCell; });
 }
 
