@@ -252,7 +252,7 @@ export class Lobby extends Layer {
         };
         const action = host
             ? h('button', { class: 'btn primary wide', disabled: waiting > 0 || tooFew, onclick: start },
-                icon('play'), tooFew ? 'A battle needs 2+ players' : waiting > 0 ? `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'}` : saved ? 'Carry on' : 'Start')
+                icon('play'), tooFew ? 'Waiting for 1 more player' : waiting > 0 ? `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'}` : saved ? 'Carry on' : 'Start')
             : h('button', { class: `btn primary wide`, onclick: () => s.setReady(!me?.ready) },
                 me?.ready ? 'Ready ✓ (tap to cancel)' : 'I\'m ready');
 

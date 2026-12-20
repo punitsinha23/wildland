@@ -28,7 +28,7 @@ export type GameMode = 'coop' | 'battle';
 export const GAME_MODES: readonly GameMode[] = ['coop', 'battle'];
 export const MODE_INFO: Record<GameMode, { name: string; hint: string }> = {
     coop: { name: 'Co-op', hint: 'Survive the zombies together. If your car is wrecked, fight on on foot. If you die, pay coins to come back on foot, away from the horde. Save the world and carry on later.' },
-    battle: { name: 'Battle', hint: 'Shoot, blast and ram each other — the zombies are still about. One life each: the last one driving wins.' },
+    battle: { name: 'Battle', hint: 'For 2 or more players. Shoot, blast and ram each other — the zombies are still about. One life each: the last one driving wins.' },
 };
 /** Seconds a dropped host has to come back before another player takes over the world. */
 export const HOST_HANDOVER_SECONDS = 8;
