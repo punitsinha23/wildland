@@ -141,7 +141,7 @@ export class Game {
     private time = new Time();
     private debug = new Debug();
     /** Test mode: on from the start on the developer's computer; in the published game only with F3. */
-    private testMode = import.meta.env.DEV;
+    private testMode = false;
     private weaponTest = new WeaponTest({ pick: (id) => this.tryWeapon(id), toggle: () => this.toggleWeaponTest() });
     /** Twelve boxes: the guns, grenades, cans and kits carried (Tab). */
     private bag = new Bag();
