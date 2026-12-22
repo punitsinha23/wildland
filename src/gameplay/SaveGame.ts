@@ -2,6 +2,7 @@ import { saves, type SaveService } from '@/core/SaveService';
 import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, type WeaponId } from '@/config/WeaponIds';
 import { GameplayConfig } from '@/config/GameplayConfig';
+import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
 import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
 import { sanitizeFoundCars, type FoundCarsSave } from '@/gameplay/FoundCars';
 import { newRunStats, type RunStats } from '@/gameplay/RunStats';
@@ -25,7 +26,7 @@ import {
  */
 export interface RunSnapshot {
     stats: RunStats;
-    weapons: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; equippedAmmo?: number };
+    weapons: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; equippedAmmo?: number; /** Guns found for your hands. */ found?: FoundGunId[]; /** What's in each box of the bag ('' empty). */ bag?: string[] };
     /** Hour of day (0–24). */
     timeOfDay: number;
     /** Truck position in WORLD coordinates and heading. */
@@ -69,6 +70,17 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 function clamp01(v: unknown, fallback: number): number {
     if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
     return Math.max(0, Math.min(1, v));
+}
+
+/** Known guns only, once each; nothing at all when there are none. */
+/** The bag's boxes: names only, at most a bagful (Bag.restore checks the names). */
+function bagBoxes(v: unknown): { bag?: string[] } {
+    return Array.isArray(v) ? { bag: v.slice(0, 24).map((b) => (typeof b === 'string' && b.length < 24 ? b : '')) } : {};
+}
+
+function foundGuns(v: unknown): { found?: FoundGunId[] } {
+    const found = Array.isArray(v) ? FOUND_GUN_IDS.filter((id) => v.includes(id)) : [];
+    return found.length ? { found } : {};
 }
 
 /** Validate and sanitize arbitrary stored JSON into a `SavedRun`, or return `null` if unusable. */
@@ -116,6 +128,8 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         grenades: nonNegInt(rw.grenades),
         ...(rw.rifleAmmo !== undefined ? { rifleAmmo: nonNegInt(rw.rifleAmmo) } : {}),
         ...(rw.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(rw.equippedAmmo) } : {}),
+        ...foundGuns(rw.found),
+        ...bagBoxes(rw.bag),
     };
 
     const tod = typeof raw.timeOfDay === 'number' && Number.isFinite(raw.timeOfDay)
@@ -207,6 +221,8 @@ export function writeSavedRun(
             grenades: nonNegInt(snap.weapons.grenades),
             ...(snap.weapons.rifleAmmo !== undefined ? { rifleAmmo: nonNegInt(snap.weapons.rifleAmmo) } : {}),
             ...(snap.weapons.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(snap.weapons.equippedAmmo) } : {}),
+            ...foundGuns(snap.weapons.found),
+            ...bagBoxes(snap.weapons.bag),
         },
         collected: [...snap.collected],
         vehicleId: isVehicleId(snap.vehicleId) ? snap.vehicleId : VEHICLE_IDS[0],

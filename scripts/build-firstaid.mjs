@@ -1,5 +1,5 @@
 /**
- * Builds public/models/firstaid.glb (the first-aid pickup) from first_aid.glb in the project root:
+ * Builds public/models/firstaid.glb (the first-aid pickup) from first_aid.glb in assets/models:
  * "First aid" by Krystian, CC-BY-NC-4.0 (non-commercial use only!).
  *
  * - stood on its edge, leaning back a little, so the red cross on the lid shows as it spins;
@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const SRC = 'first_aid.glb', OUT = 'public/models/firstaid.glb', SIZE = 512, LEAN = -0.2;
+const SRC = 'assets/models/props/first_aid.glb', OUT = 'public/models/firstaid.glb', SIZE = 512, LEAN = -0.2;
 const raw = fs.readFileSync(SRC);
 const jsonLength = raw.readUInt32LE(12);
 const j = JSON.parse(raw.toString('utf8', 20, 20 + jsonLength));

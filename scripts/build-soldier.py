@@ -1,7 +1,7 @@
 """
 Builds the player's soldier, public/models/soldier.glb, from the "Army Man" statue:
 
-    python3 scripts/build-soldier.py army_man.glb
+    python3 scripts/build-soldier.py assets/models/characters/army_man.glb
 
 The model has no skeleton. It stands in a T-pose, so one is made here: joints placed by hand for THIS
 model (m, feet at 0, facing +Z, +X its left), and every vertex shared between the joints beside it by

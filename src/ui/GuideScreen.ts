@@ -30,7 +30,7 @@ const SAVE_RULES: Rule[] = [
 
 const RULES: Rule[] = [
     { icon: 'fuel', title: 'Watch your fuel', text: 'Run dry and you\'re walking. Follow the orange beams to cans.' },
-    { icon: 'ammo', title: 'Arm yourself', text: 'Blue beams are rifles, red beams are grenades.' },
+    { icon: 'ammo', title: 'Arm yourself', text: 'Blue beams are ammo, red beams grenades, gold beams new guns.' },
     { icon: 'heart', title: 'Protect yourself', text: 'Green beams are first-aid kits: they heal you, not the car. Get away from zombies and you slowly heal too.' },
     { icon: 'stamina', title: 'Mind your breath', text: 'On foot, running uses up stamina. Run dry and you can only walk until you\'ve rested.' },
     { icon: 'car', title: 'Find another car', text: 'The car cannot be repaired. When it is wrecked, get out, holster your weapon and head to town for another one.' },

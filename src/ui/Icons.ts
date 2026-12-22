@@ -132,6 +132,10 @@ const PATHS = {
     // Two people: one in front, one behind.
     people: `<circle cx="15.5" cy="7.5" r="3.2" fill="currentColor" opacity="0.7"/><path d="M10.5 19.5c.3-4 2.3-6.5 5-6.5s4.7 2.5 5 6.5z" fill="currentColor" opacity="0.7"/>
         <circle cx="8.5" cy="8.5" r="3.6" fill="currentColor"/><path d="M2.5 21c.3-4.6 2.7-7.3 6-7.3s5.7 2.7 6 7.3z" fill="currentColor"/>`,
+    // A backpack: the bag.
+    bag: `<path d="M9 5.2V4a3 3 0 0 1 6 0v1.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M4.5 10a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v9.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2z" fill="currentColor"/>
+          <rect x="7.5" y="13" width="9" height="5.5" rx="1.2" fill="${SHADE}"/><path d="M9.5 15.2h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`,
     // An open book.
     book: `<path d="M2.5 5.5c3.4-.9 6.4-.5 9 1.3v13c-2.6-1.6-5.6-2-9-1.2zM21.5 5.5c-3.4-.9-6.4-.5-9 1.3v13c2.6-1.6 5.6-2 9-1.2z" fill="currentColor"/>`,
 };

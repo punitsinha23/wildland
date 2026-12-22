@@ -100,8 +100,8 @@ export class Weapons {
         }
     }
 
-    /** One round of rifle ammo fired by hand, on foot. */
-    spendRifle(): void { this.rifleAmmo = Math.max(0, this.rifleAmmo - 1); }
+    /** Rifle ammo fired by hand, on foot. */
+    spendRifle(rounds = 1): void { this.rifleAmmo = Math.max(0, this.rifleAmmo - rounds); }
 
     /** Switch between the garage weapon and standard rifle when both have ammunition. */
     switchWeapon(): boolean {

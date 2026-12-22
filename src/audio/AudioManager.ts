@@ -12,6 +12,7 @@
  * Browsers only allow audio after a user gesture; the menu's Play click unlocks it,
  * then `begin()` cranks the engine.
  */
+import type { GunSound, ShotCut } from '@/config/OnFootConfig';
 
 export interface AudioState {
     rpm: number;
@@ -91,8 +92,29 @@ const CUTS = {
     pain: { url: 'audio/pain.mp3', at: [6.97, 8.38, 29.89, 40.43], length: 0.7, level: 0.8 },
     agony: { url: 'audio/pain.mp3', at: [35.97, 47.39, 3.97], length: 1.5, level: 0.95 },
     landing: { url: 'audio/u_qqkrn9bn55-jumplanding-398256.mp3', at: [0.33], length: 0.3, level: 0.5 },
+    // The found guns (public/audio/guns, seconds into each recording). From bursts, the last shot: nothing fired over its tail.
+    ak47: { url: 'audio/guns/beetpro-machin-gun-ak47-sound-effect-6-11004.mp3', at: [0.78], length: 0.26, level: 0.8 },
+    scar: { url: 'audio/guns/beetpro-machin-gun-mgs2-sound-effect-8-11006.mp3', at: [0.475], length: 0.32, level: 0.75 },
+    g36: { url: 'audio/guns/foisal72-gun-fire-346766.mp3', at: [1.79], length: 0.19, level: 0.75 },
+    semi: { url: 'audio/guns/dev_guy-semi-automatic-riflepistol-shot-389472.mp3', at: [0.072], length: 0.45, level: 0.85 },
+    groza: { url: 'audio/guns/dennish18-machine-gun-129929.mp3', at: [0.36], length: 0.7, level: 0.8 },
+    mg: { url: 'audio/guns/beetpro-machin-gun-mg34-double-sound-effect-7-11005.mp3', at: [0.628, 1.708], length: 0.3, level: 0.85 },
+    uzi: { url: 'audio/guns/microsammy-uzi-gun-firing-8758.mp3', at: [1.2], length: 0.25, level: 0.7 },
+    smg: { url: 'audio/guns/sovetsky_rastov72-fn-p90-sound-effect-2-351438.mp3', at: [0.248, 1.263, 2.223], length: 0.5, level: 0.7 },
+    handgun: { url: 'audio/guns/u_b6hqzcpu1z-handgun-sound-effect-432110.mp3', at: [0.385], length: 0.7, level: 0.9 },
+    shotgun: { url: 'audio/guns/kave_msri-sound-shotgun-sfx-318127.mp3', at: [3.59, 10.45], length: 1.6, level: 0.95 },
+    /** The same recording: racking the pump. */
+    pump: { url: 'audio/guns/kave_msri-sound-shotgun-sfx-318127.mp3', at: [1.835, 8.7], length: 0.5, level: 0.45 },
+    kar98k: { url: 'audio/guns/sovetsky_rastov72-geweher-98-sound-effect-383799.mp3', at: [0.16], length: 0.6, level: 0.95 },
+    kar98kBolt: { url: 'audio/guns/sovetsky_rastov72-geweher-98-sound-effect-383799.mp3', at: [0.76], length: 0.65, level: 0.45 },
+    sniper: { url: 'audio/guns/dennish18-sniper-rifle-129927.mp3', at: [2.02], length: 1.5, level: 1 },
+    /** The same recording: working the bolt, before the shot. */
+    bolt: { url: 'audio/guns/dennish18-sniper-rifle-129927.mp3', at: [0.49], length: 0.85, level: 0.45 },
 } satisfies Record<string, Cut>;
 type CutName = keyof typeof CUTS;
+// Every gun's sound is one of the cuts.
+const _everyShot: Record<ShotCut, Cut> = CUTS;
+void _everyShot;
 const BREATH_URL = 'audio/hasin2004-breathing-fast-247449.mp3';
 /** The breathing was recorded very quietly: this brings it up under the footsteps. */
 const BREATH_GAIN = 4;
@@ -373,10 +395,12 @@ export class AudioManager {
         this.engineLoops.set(this.engineKey, Promise.resolve(this.engineLoop));
         this.roadLoop = this.makeLoop(road, 1, road.duration - 1);
         // Optional: the game works (with synthesised voices) if this one is missing.
-        const optional = (url: string) => this.decode(base + url).catch((err) => {
+        // (Some recordings hold more than one cut: each is fetched once.)
+        const loading = new Map<string, Promise<AudioBuffer | undefined>>();
+        const optional = (url: string) => loading.get(url) ?? loading.set(url, this.decode(base + url).catch((err) => {
             console.warn(`${url} failed to load, carrying on without it:`, err);
             return undefined;
-        });
+        })).get(url)!;
         const kinds = Object.keys(VOICES) as VoiceKind[];
         const cutNames = Object.keys(CUTS) as CutName[];
         const [death, flesh, crash, gun, thunder, click, splash, ...optionalSamples] = await Promise.all([ZOMBIE_URL, FLESH_URL, CRASH_URL, GUNSHOT_URL, THUNDER_URL, CLICK_URL, SPLASH_URL, ...kinds.map((k) => VOICES[k].url), BREATH_URL, ...cutNames.map((k) => CUTS[k].url)].map(optional));
@@ -568,15 +592,43 @@ export class AudioManager {
     }
 
     /** A friend's shot on foot, from where they are. */
-    footShotAt(gun: 'pistol' | 'rifle', x: number, y: number, z: number): void {
-        if (this.ctx.state === 'running') this.playCut(gun, 0.95, 1.05, this.panner(x, y, z, 14));
+    /** A blade or a bat through the air: ours, or a friend's at a place. */
+    swing(at?: { x: number; y: number; z: number }): void {
+        if (this.ctx.state !== 'running') return;
+        const t = this.ctx.currentTime, src = this.ctx.createBufferSource(), band = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+        const out = at ? this.panner(at.x, at.y, at.z, 5) : this.fxBus;
+        src.buffer = this.noise;
+        band.type = 'bandpass';
+        band.Q.value = 1.4;
+        band.frequency.setValueAtTime(350, t);
+        band.frequency.exponentialRampToValueAtTime(1500 + Math.random() * 500, t + 0.11);
+        band.frequency.exponentialRampToValueAtTime(400, t + 0.26);
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.5, t + 0.1);
+        g.gain.linearRampToValueAtTime(0, t + 0.26);
+        src.connect(band).connect(g).connect(out);
+        src.start(t, Math.random(), 0.3);
+        if (at) src.onended = () => out.disconnect();
+    }
+
+    /** A shot on foot: ours, or a friend's at `at` (RENDER space). */
+    footShot(s: GunSound, at?: { x: number; y: number; z: number }): void {
+        if (this.ctx.state !== 'running') return;
+        const k = s.pitch ?? 1, out = () => (at ? this.panner(at.x, at.y, at.z, s.far ? 24 : 14) : this.fxBus);
+        if (!this.playCut(s.cut, 0.96 * k, 1.04 * k, out())) { this.gunshot(s.far ? 'heavy' : 'rifle'); return; }
+        if (s.then) this.playCut(s.then.cut, 0.97, 1.03, out(), s.then.after);
+    }
+
+    footShotAt(gun: 'pistol' | 'rifle' | 'heavy', x: number, y: number, z: number): void {
+        const big = gun === 'heavy'; // the shotgun and the sniper: a deeper rifle shot, heard from further off
+        if (this.ctx.state === 'running') this.playCut(big ? 'rifle' : gun, big ? 0.6 : 0.95, big ? 0.68 : 1.05, this.panner(x, y, z, big ? 24 : 14));
     }
 
     /** Play one of a recording's cuts at random, re-pitched within lo…hi. False if it didn't load. */
-    private playCut(name: CutName, lo: number, hi: number, out: AudioNode = this.fxBus): boolean {
+    private playCut(name: CutName, lo: number, hi: number, out: AudioNode = this.fxBus, delay = 0): boolean {
         const c = this.cuts[name], def = CUTS[name];
         if (!c) return false;
-        const i = Math.floor(Math.random() * def.at.length), t = this.ctx.currentTime;
+        const i = Math.floor(Math.random() * def.at.length), t = this.ctx.currentTime + delay;
         const src = this.ctx.createBufferSource();
         src.buffer = c.sample;
         src.playbackRate.value = (lo + Math.random() * (hi - lo)) * (out === this.fxBus ? this.slowed : 1);

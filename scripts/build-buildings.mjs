@@ -16,7 +16,7 @@
  * Every model stands on y = 0, centred in x/z. UVs keep the glTF convention (v down), so the
  * game loads the textures with flipY = false. Needs Python 3 with Pillow (PIL) for the textures.
  *
- *   node scripts/build-buildings.mjs [folder with the .glb files, default: project root]
+ *   node scripts/build-buildings.mjs [folder with the .glb files, default: the project root]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,8 +29,8 @@ const THREE = await import('three');
 const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
 const { mergeGeometries } = await import('three/examples/jsm/utils/BufferGeometryUtils.js');
 
-const RURAL_FILE = 'rural_buildings_set_-_low_poly_models.glb';
-const SUBURB_FILE = 'low_poly_city_v2.glb';
+const RURAL_FILE = 'assets/models/buildings/rural_buildings_set_-_low_poly_models.glb';
+const SUBURB_FILE = 'assets/models/buildings/low_poly_city_v2.glb';
 /** Metres per suburb grid unit (one lot): houses come out ~9 m tall. */
 const SUBURB_SCALE = 20;
 /** Longest side of a rural texture after shrinking (px). Sources are 2048. */

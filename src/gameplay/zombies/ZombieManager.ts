@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
+import { DEFAULT_HIT, type ZombieHit } from '@/config/OnFootConfig';
 import type { ClipName, ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieRenderer } from '@/gameplay/zombies/ZombieRenderer';
 import type { HordeContact } from '@/gameplay/zombies/HordePhysics';
@@ -554,16 +555,16 @@ export class ZombieManager {
      * bulletsMin/Max): until the last one it reels back and bleeds; the last kills it (a
      * crawler blows up). In the head (`head`), one is enough, and the head's gone. Fills `report`.
      */
-    shoot(handle: number, fromX: number, fromZ: number, ctx: ZombieContext, report: ZombieReport, head = false): void {
+    shoot(handle: number, fromX: number, fromZ: number, ctx: ZombieContext, report: ZombieReport, head = false, hit: ZombieHit = DEFAULT_HIT): void {
         const o = this.pool[handle];
         if (!o || !o.alive || o.state === 'dying') return;
         const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1;
         o.hp = head ? 0 : o.hp - 1;
         if (o.hp > 0) {
             // Wounded: knocked back a step, stops for a moment, snarls — and it's coming for you now.
-            o.stagger = 0.35;
+            o.stagger = Math.max(o.stagger, hit.stagger);
             o.speed = 0;
-            o.x += (dx / d) * 0.25; o.z += (dz / d) * 0.25;
+            o.x += (dx / d) * hit.push; o.z += (dz / d) * hit.push;
             if (o.state === 'wander' || o.state === 'idle') this.startChase(o, ctx);
             report.wounds.push({ x: o.x, y: o.y + (o.type === 'crawler' ? 0.3 : 1.2), z: o.z, dx: dx / d, dz: dz / d });
             report.voices.push({ x: o.x, y: o.y + 1.4, z: o.z, kind: 'snarl', type: o.type });
@@ -574,10 +575,11 @@ export class ZombieManager {
             report.headshots.push({ x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d });
         }
         if (o.type === 'crawler') { this.explode(o, ctx, report); return; }
-        if (!head) { this.kill(o, ctx, (dx / d) * 3.2, (dz / d) * 3.2, 1.2, report); this.scream(o, report); return; }
+        if (!head && !hit.behead) { this.kill(o, ctx, (dx / d) * hit.throw, (dz / d) * hit.throw, hit.lift, report); this.scream(o, report); return; }
+        if (!head) { const at = this.headOf(o, _head); report.headshots.push({ x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d }); }
         // Dropped where it stands: hardly thrown, and no scream without a mouth.
         o.headless = true;
-        this.kill(o, ctx, (dx / d) * 1.6, (dz / d) * 1.6, 0.3, report);
+        this.kill(o, ctx, (dx / d) * Math.max(1.6, hit.throw * 0.5), (dz / d) * Math.max(1.6, hit.throw * 0.5), Math.max(0.3, hit.lift * 0.3), report);
         report.hits.pop();
     }
 

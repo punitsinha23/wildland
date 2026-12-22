@@ -4,7 +4,7 @@
  * Y up, unit height (trees) or unit size (props), and material colours baked into vertex colours
  * so the game can draw every copy of an asset in a single instanced draw call.
  *
- *   node scripts/extract-vegetation.mjs low_poly_tree_pack.glb [--list]
+ *   node scripts/extract-vegetation.mjs assets/models/nature/low_poly_tree_pack.glb [--list]
  * Writes public/models/vegetation.json.
  */
 import fs from 'node:fs';

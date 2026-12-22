@@ -67,7 +67,7 @@ const { SimplifyModifier } = await import('three/examples/jsm/modifiers/Simplify
 const { MeshoptSimplifier } = await import('three/examples/jsm/libs/meshopt_simplifier.module.js');
 const { mergeVertices } = await import('three/examples/jsm/utils/BufferGeometryUtils.js');
 
-const inPath = process.argv[2] ?? 'range_rover_classic_1991_low_poly.glb';
+const inPath = process.argv[2] ?? 'assets/models/vehicles/range_rover_classic_1991_low_poly.glb';
 const outPath = process.argv[3] ?? 'public/models/vehicles/rangerover.glb';
 const targetTotalTris = Number(process.argv[4] ?? 13500);
 

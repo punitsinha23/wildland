@@ -156,7 +156,7 @@ const trees = [];
 
 // Pack A: three trees, each a Bark mesh (tiling bark texture) and a Leaf mesh (cut-out branch cards).
 {
-    const { json, images, glb } = readGlb('low_poly_trees_free.glb');
+    const { json, images, glb } = readGlb('assets/models/nature/low_poly_trees_free.glb');
     const img = (mat) => images[json.textures[json.materials.find((m) => m.name === mat).pbrMetallicRoughness.baseColorTexture.index].source];
     writeTexture(img('Bark'), `${OUT_DIR}/bark-a.jpg`, 256, false);
     writeTexture(img('Leaf'), `${OUT_DIR}/leaves-a.png`, 512, true);
@@ -170,7 +170,7 @@ const trees = [];
 
 // Pack B: two trees in one atlas; bark is the right-hand strip of the texture (u ≥ 0.65).
 {
-    const { images, glb } = readGlb('tree_low_poly_lowpoly.glb');
+    const { images, glb } = readGlb('assets/models/nature/tree_low_poly_lowpoly.glb');
     writeTexture(images[0], `${OUT_DIR}/tree-b.png`, 256, true);
     const gltf = await new GLTFLoader().parseAsync(glb, '');
     gltf.scene.updateMatrixWorld(true);

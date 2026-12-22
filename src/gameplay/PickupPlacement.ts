@@ -1,8 +1,20 @@
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import { GameplayConfig } from '@/config/GameplayConfig';
+import { FoundWeapons } from '@/config/FoundWeapons';
+import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
 
-/** Seeded pickups. Fuel and repair can be carried in the inventory; rifles and grenades arm the truck. */
-export type PickupType = 'fuel' | 'repair' | 'gun' | 'grenade';
+/** Seeded pickups. Fuel and repair can be carried in the inventory; `gun` is ammo; the found guns are for your hands. */
+export type PickupType = 'fuel' | 'repair' | 'gun' | 'grenade' | FoundGunId;
+
+/** The guns lying in the world (no melee weapons yet). */
+const WORLD_GUNS = FOUND_GUN_IDS.filter((id) => FoundWeapons[id].kind !== 'melee');
+
+/** Ammo, or a gun in its place: `chance` and `which` are random numbers 0..1; `town`: in a town or colony. */
+export function ammoOrGun(chance: number, which: number, town: boolean, cfg = GameplayConfig.pickups.foundGuns): PickupType {
+    if (chance >= (town ? cfg.share : cfg.wildShare)) return 'gun';
+    let pick = which * WORLD_GUNS.reduce((sum, id) => sum + FoundWeapons[id].share, 0);
+    return WORLD_GUNS.find((id) => (pick -= FoundWeapons[id].share) < 0) ?? WORLD_GUNS[0];
+}
 
 /** One pickup spot in WORLD coordinates. `id` is stable: same seed + same cell → same id. */
 export interface PickupSpot {
@@ -31,7 +43,9 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
 
     // At most one pickup per cell: first whether there is one, then which kind (by share).
     // Difficulty (`abundance`) only thins them out or adds more: the ones left stay where they were.
-    const chance = (cfg.itemChanceNear + (cfg.itemChanceFar - cfg.itemChanceNear) * far) * abundance;
+    // Towns and colonies: something in nearly every cell, often a gun.
+    const town = gen.sample((cx + 0.5) * size, (cz + 0.5) * size).town > 0.3;
+    const chance = (town ? cfg.foundGuns.townChance : cfg.itemChanceNear + (cfg.itemChanceFar - cfg.itemChanceNear) * far) * abundance;
     if (hash01(cx, cz, 7, seed) >= chance) return out;
     const shares = Object.entries(cfg.itemShares) as [PickupType, number][];
     let pick = hash01(cx, cz, 13, seed) * shares.reduce((sum, [, w]) => sum + w, 0);
@@ -40,6 +54,7 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
         if (pick < w) { type = t; break; }
         pick -= w;
     }
+    if (town && hash01(cx, cz, 15, seed) < cfg.foundGuns.armed) type = 'gun';
     // Several candidate spots in the cell (away from its edges so neighbours don't bunch up);
     // keep the best one you can actually reach, preferring trails and flat ground.
     let best: PickupSpot | null = null;
@@ -51,10 +66,12 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
         if (slope > cfg.maxSlope) continue;
         const smp = gen.sample(x, z);
         if (smp.height < gen.waterLevel(x, z)) continue; // not in a lake
-        const score = smp.trail * cfg.trailPreference - slope / cfg.maxSlope;
+        // In a town cell, on the town itself (its streets), not in the fields around it.
+        const score = smp.trail * cfg.trailPreference - slope / cfg.maxSlope + (town ? smp.town * 4 : 0);
         if (score > bestScore) {
             bestScore = score;
-            best = { id: `${type}:${cx}:${cz}`, type, x, z, y: smp.height };
+            // (The id keeps the first kind, so saved games still know what was taken.)
+            best = { id: `${type}:${cx}:${cz}`, type: type === 'gun' ? ammoOrGun(hash01(cx, cz, 17, seed), hash01(cx, cz, 19, seed), town, cfg.foundGuns) : type, x, z, y: smp.height };
         }
     }
     if (best) out.push(best);

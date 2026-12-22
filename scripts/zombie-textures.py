@@ -2,7 +2,7 @@
 Packs each zombie's colour textures into one image (the game draws a zombie with a single texture).
 The cells here must match ATLAS in build-people.mjs.
 
-  python3 -I scripts/zombie-textures.py fuse_female_zombie_1.glb <unzipped Zombie_Male_AAA folder>
+  python3 -I scripts/zombie-textures.py assets/models/characters/fuse_female_zombie_1.glb assets/models/characters/Zombie_Male_AAA
 """
 import io, json, struct, sys
 from PIL import Image, ImageFilter

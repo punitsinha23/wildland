@@ -1,3 +1,4 @@
+import { isFoundGun } from '@/config/OnFootConfig';
 import { describe, it, expect } from 'vitest';
 import { TerrainGenerator } from '@/world/TerrainGenerator';
 import { pickupsInCell } from '@/gameplay/PickupPlacement';
@@ -52,7 +53,7 @@ describe('pickup placement', () => {
         for (let cz = -20; cz < 20; cz++) for (let cx = -20; cx < 20; cx++) {
             const ps = pickupsInCell(gen, cx, cz, 0, 0);
             expect(ps.length).toBeLessThanOrEqual(1);
-            for (const p of ps) n[p.type]++;
+            for (const p of ps) n[isFoundGun(p.type) ? 'gun' : p.type]++; // a found gun lies where ammo would
         }
         expect(Math.abs(n.fuel - n.repair)).toBeLessThan(0.3 * (n.fuel + n.repair) / 2);
         const all = n.fuel + n.repair + n.gun + n.grenade;

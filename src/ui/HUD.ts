@@ -1,3 +1,4 @@
+import type { OpticKind } from '@/config/OnFootConfig';
 import { h } from '@/ui/dom';
 import { fullscreenButton } from '@/ui/Screen';
 import { icon, type IconName } from '@/ui/Icons';
@@ -159,6 +160,7 @@ export class HUD {
     /** Looking through the scope: the dark round its glass, and the cross hairs on it. */
     private scopeEl = h('div', { class: 'scope' }, h('div', { class: 'scope-glass' }));
     private scopeLevel = 0;
+    private scopeKind: OpticKind = 'x2';
     /** The small badge for a headshot. */
     private headshotEl = h('img', { class: 'headshot', src: badgeImage('headshot'), alt: 'Headshot', draggable: 'false' }) as HTMLImageElement;
     private prompts = h('div', { class: 'prompts' });
@@ -420,7 +422,7 @@ export class HUD {
         if (s.gun) {
             const rounds = (n: number) => (n === Infinity ? '∞' : String(n));
             this.gun.replaceChildren(gunArt(s.gun.art),
-                h('div', { class: 'gun-count' }, icon('ammo'), h('b', {}, String(s.gun.loaded)), s.gun.reserve === null ? '' : `/ ${rounds(s.gun.reserve)}`),
+                h('div', { class: 'gun-count' }, icon('ammo'), h('b', {}, rounds(s.gun.loaded)), s.gun.reserve === null ? '' : `/ ${rounds(s.gun.reserve)}`),
                 h('div', { class: 'gun-foot' }, h('span', {}, s.gun.name),
                     s.otherGun && h('span', {}, h('kbd', {}, s.switchKey), `${s.otherGun.name} ${rounds(s.otherGun.rounds)}`)));
         } else if (s.holstered) {
@@ -507,8 +509,9 @@ export class HUD {
     }
 
     /** How far the scope is up to the eye, 0 … 1. */
-    setScope(level: number): void {
-        const v = Math.round(Math.max(0, level - 0.55) / 0.45 * 50) / 50;
+    setScope(level: number, kind: OpticKind = 'x2'): void {
+        const v = kind === 'iron' ? 0 : Math.round(Math.max(0, level - 0.55) / 0.45 * 50) / 50;
+        if (this.scopeKind !== kind) { this.scopeEl.className = `scope optic-${kind}`; this.scopeKind = kind; }
         if (v === this.scopeLevel) return;
         this.scopeLevel = v;
         this.scopeEl.style.opacity = String(v);

@@ -114,7 +114,7 @@ export type GameMsg =
     /** Host → the killer: a zombie they killed. */
     | { k: 'kill'; type: string; x: number; y: number; z: number }
     /** Guest → host: bullets hit these zombies (slot, gen pairs), `n` each; fired from (x, z) WORLD. */
-    | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number; /** In the head. */ head?: boolean }
+    | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number; /** In the head. */ head?: boolean; /** The gun, by its place in FOOT_GUN_IDS (+1): how the hit throws them. */ g?: number }
     /** Guest → host: their grenade / rocket went off at (x, z) WORLD with this radius. */
     | { k: 'zblast'; x: number; z: number; r: number }
     // --- pickups ---

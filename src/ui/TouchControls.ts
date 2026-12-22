@@ -50,6 +50,7 @@ export class TouchControls {
     private camera: Btn;
     private useCar: Btn;
     private holster: Btn;
+    private bagBtn: Btn;
     private fuelCount = h('span', { class: 'tc-count' });
     private repairCount = h('span', { class: 'tc-count' });
     private refuelBtn: Btn;
@@ -78,13 +79,14 @@ export class TouchControls {
         this.grenade = this.button('grenade', 'actions', 'tc-grenade', icon('grenade'), 'Throw grenade');
         this.fire = this.button('fire', 'actions', 'tc-fire', icon('ammo'), 'Shoot');
         this.refuelBtn = this.button('useFuel', 'items', 'tc-item tc-refuel', icon('fuel'), 'Refuel (pour a fuel can)');
+        this.bagBtn = this.button('bag', 'items', 'tc-item tc-bag', icon('bag'), 'Open the bag');
         this.repairBtn = this.button('useRepair', 'items', 'tc-item tc-repair', icon('heart'), 'First aid (use a first-aid kit)');
         this.refuelBtn.el.append(this.fuelCount);
         this.repairBtn.el.append(this.repairCount);
 
         this.el = h('div', { class: 'touch-controls' },
             this.stick.el,
-            this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el),
+            this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el, this.bagBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
             this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),

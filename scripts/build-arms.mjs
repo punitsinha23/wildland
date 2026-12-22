@@ -1,5 +1,5 @@
 /**
- * Builds the empty first-person hands (public/models/hands/arms.glb) from the download in the project root:
+ * Builds the empty first-person hands (public/models/hands/arms.glb) from the download in assets/models:
  * - first-person_arm__hand_-_fingerless_gloves.glb: "First-Person Arm & Hand - Fingerless Gloves" by Exactly, CC-BY-4.0
  *
  * The download is one stiff mesh with both arms in it and no bones. Here:
@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const SRC = 'first-person_arm__hand_-_fingerless_gloves.glb', OUT = 'public/models/hands/arms.glb';
+const SRC = 'assets/models/weapons/first-person_arm__hand_-_fingerless_gloves.glb', OUT = 'public/models/hands/arms.glb';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'arms-'));
 const buf = fs.readFileSync(SRC), jl = buf.readUInt32LE(12);
 const g = JSON.parse(buf.subarray(20, 20 + jl).toString()), bin = buf.subarray(28 + jl);

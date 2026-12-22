@@ -37,6 +37,7 @@ export function controlsCard(b: Bindings): HTMLElement {
             row('Grenade', b.grenade),
             row('Use fuel can', b.useFuel),
             row('Use first-aid kit', b.useRepair),
+            row('Bag (guns and items)', b.bag),
             h('tr', {}, h('td', {}, 'Look around'), h('td', { class: 'hint' }, 'drag mouse')),
             row('Get out / get in', b.enterExit),
             h('tr', {}, h('td', {}, 'On foot'), h('td', { class: 'hint' }, `mouse looks, left click shoots, right click opens the scope, ${keyLabel(b.boost[0])} runs, ${keyLabel(b.handbrake[0])} jumps, ${keyLabel(b.reset[0])} reloads`)),

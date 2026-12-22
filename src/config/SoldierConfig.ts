@@ -47,6 +47,12 @@ export const SoldierConfig = {
             low: { turn: [0.75, 0.1, 0], at: [0.15, -0.2, 0.3] },
             run: { turn: [0.3, 0.35, 0], at: [0.1, -0.18, 0.26] },
         },
+        /** `at` is the hand itself, and the weapon already points up out of it. */
+        melee: {
+            aim: { turn: [0, 0, 0], at: [-0.02, -0.06, 0.36] },
+            low: { turn: [0.25, 0.1, 0.1], at: [-0.05, -0.27, 0.27] },
+            run: { turn: [-0.1, 0.2, 0.1], at: [-0.04, -0.2, 0.26] },
+        },
     },
     camera: {
         /** From the eyes: to the right, up, and back (m); and how much nearer while aiming. */

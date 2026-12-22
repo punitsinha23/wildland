@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { OnFootConfig, type FootGunId } from '@/config/OnFootConfig';
+import { FOOT_GUN_IDS, OnFootConfig, type FootGunId } from '@/config/OnFootConfig';
 import { vehicleConfig, vehicleDef, type DriverSeat } from '@/config/Vehicles';
 import type { VehicleConfigType } from '@/config/VehicleConfig';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
@@ -204,7 +204,7 @@ export class RemotePlayer {
         const ago = (now: number, then: number) => (now - then + FOOT_COUNT) % FOOT_COUNT;
         if (!this.wasOnFoot) { body.reset(f.yaw); this.shots = f.shots; this.throws = f.throws; }
         this.wasOnFoot = true;
-        const gun: FootGunId | null = f.gun === 1 ? 'm4' : f.gun === 2 ? 'pistol' : null;
+        const gun: FootGunId | null = FOOT_GUN_IDS[f.gun - 1] ?? null;
         const shot = ago(f.shots, this.shots), threw = ago(f.throws, this.throws);
         if (shot) body.fire();
         if (threw) body.throw();

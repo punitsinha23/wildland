@@ -130,7 +130,8 @@ body:not(.touch) .hud .kill-feed { top: 108px; }
 .hud .gun { width: 186px; padding: 3px 6px; display: flex; flex-direction: column; justify-content: flex-end; }
 .hud .gun[hidden] { display: none; }
 .hud .gun-art { display: block; width: 128px; height: 41px; margin: 0 2px 2px auto; color: #c9c5bb; filter: drop-shadow(0 1px 2px #000); }
-.hud .gun-art svg { width: 100%; height: 100%; display: block; }
+.hud .gun-art svg, .hud .gun-art i { width: 100%; height: 100%; display: block; }
+.hud .gun-art i { background: currentColor; }
 .hud .gun-count { display: flex; align-items: baseline; justify-content: flex-end; gap: 7px; font: 400 21px/1 var(--hud-font); color: #cfc7b6; }
 .hud .gun-count .icon { align-self: center; width: 25px; height: 25px; margin-right: auto; color: #d9d2c2; }
 .hud .gun-count b { font: 500 33px/1 var(--hud-font); color: #f4eddd; }
@@ -277,3 +278,71 @@ body:not(.touch) .hud .kill-feed { top: 108px; }
 @media (max-width: 960px) { .touch .hud .counts .distance { display: none; } }
 @media (max-width: 860px) { .touch .hud .counts .nights { display: none; } }
 @media (max-width: 700px) { .touch .hud .counts .coins { display: none; } }
+
+/* Test mode (F3): pick any weapon. */
+.weapon-test { position: fixed; inset: 0; z-index: 12; pointer-events: none; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px; font: 13px/1.3 Oswald, sans-serif; color: #e8e4da; }
+.weapon-test[hidden], .weapon-test-list[hidden] { display: none; }
+.weapon-test button { pointer-events: auto; cursor: pointer; font: inherit; color: inherit; border: 1px solid #ffffff2e; border-radius: 3px; background: #14161ad9; }
+.weapon-test-hint { padding: 4px 12px; white-space: pre; margin-bottom: 26px; }
+.weapon-test-list { order: -1; pointer-events: auto; max-height: calc(100vh - 90px); overflow-y: auto; padding: 10px 14px; background: #0b0c0ef7; border: 1px solid #ffffff2e; border-radius: 4px; }
+.weapon-test-list h3 { margin: 6px 0 4px; font-size: 12px; font-weight: 500; color: #f0a020; text-transform: uppercase; }
+.weapon-test-list section > div { display: grid; grid-template-columns: repeat(auto-fill, 112px); gap: 6px; width: min(702px, calc(100vw - 60px)); }
+.weapon-test-list button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; }
+.weapon-test-list button:hover, .weapon-test-list button:focus-visible { border-color: #f0a020; background: #2a2418; }
+.weapon-test-list button.on { border-color: #f0a020; color: #ffc558; }
+.weapon-test-list .gun-art { display: block; width: 92px; height: 30px; }
+.weapon-test-list .gun-art svg, .weapon-test-list .gun-art i { display: block; width: 100%; height: 100%; }
+.weapon-test-list .gun-art i { background: currentColor; }
+
+/* Other sights (see Optics). A red dot or a ring: a clear window with a dark rim, the world barely closer. */
+.hud .scope.optic-dot, .hud .scope.optic-holo { background: none; }
+.hud .optic-dot .scope-glass, .hud .optic-holo .scope-glass { width: 62vmin; height: 46vmin; border-radius: 9% / 12%;
+    box-shadow: 0 0 0 3px #0b0d0f, 0 0 0 9px rgba(20, 22, 25, 0.9), 0 0 3vmin 9px rgba(0, 0, 0, 0.7), inset 0 0 6vmin rgba(60, 110, 140, 0.18);
+    background: radial-gradient(circle, #ff3a22 2px, rgba(255, 58, 34, 0.45) 3px, transparent 5px), rgba(120, 180, 210, 0.05); }
+.hud .optic-holo .scope-glass { width: 66vmin; height: 40vmin; border-radius: 4%;
+    background: radial-gradient(circle, #ff3a22 1.8px, transparent 3px, transparent calc(6.5vmin - 1.5px), rgba(255, 58, 34, 0.9) 6.5vmin, transparent calc(6.5vmin + 1.5px)),
+        linear-gradient(rgba(255, 58, 34, 0.9), rgba(255, 58, 34, 0.9)) 50% calc(50% + 6.5vmin + 4px) / 2px 2vmin no-repeat,
+        linear-gradient(rgba(255, 58, 34, 0.9), rgba(255, 58, 34, 0.9)) 50% calc(50% - 6.5vmin - 4px) / 2px 2vmin no-repeat, rgba(120, 180, 210, 0.05); }
+/* Stronger scopes: a wider glass, thin cross hairs with marks to judge the drop. */
+.hud .scope.optic-x3, .hud .scope.optic-x4, .hud .scope.optic-long { --r: 44vmin; }
+.hud .optic-x3 .scope-glass, .hud .optic-x4 .scope-glass, .hud .optic-long .scope-glass {
+    background:
+        radial-gradient(circle, #ff3020 1.2px, transparent 2.5px),
+        repeating-linear-gradient(rgba(6, 8, 9, 0.9) 0 1px, transparent 1px 4vmin) 50% calc(50% + 2vmin) / 1.4vmin 20vmin no-repeat,
+        linear-gradient(rgba(6, 8, 9, 0.9), rgba(6, 8, 9, 0.9)) 50% 0 / 1px 100% no-repeat,
+        linear-gradient(rgba(6, 8, 9, 0.9), rgba(6, 8, 9, 0.9)) 0 50% / 100% 1px no-repeat,
+        linear-gradient(#0a0c0d, #0a0c0d) 50% 100% / 3px 30% no-repeat, linear-gradient(#0a0c0d, #0a0c0d) 0 50% / 30% 3px no-repeat, linear-gradient(#0a0c0d, #0a0c0d) 100% 50% / 30% 3px no-repeat; }
+
+/* The bag (Tab): twelve boxes over the game, which goes on behind it. */
+.bag { position: fixed; inset: 0; z-index: 13; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.35); font: 13px/1.3 Oswald, sans-serif; color: #e8e4da; }
+.bag[hidden] { display: none; }
+.bag-panel { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; padding: 12px 16px 10px; background: #0b0c0ef2; border: 1px solid #ffffff2e; border-radius: 4px; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6); }
+.bag-panel header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.bag-panel h2 { margin: 0; font-size: 15px; font-weight: 500; letter-spacing: 0.06em; color: #f0a020; text-transform: uppercase; }
+.bag button { font: inherit; color: inherit; cursor: pointer; }
+.bag-close { width: 28px; height: 28px; border: 1px solid #ffffff2e; border-radius: 3px; background: #14161a; font-size: 18px; line-height: 1; }
+.bag-close:hover { border-color: #f0a020; }
+.bag-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+@media (max-width: 620px) { .bag-grid { grid-template-columns: repeat(4, 1fr); } }
+.bag-box { position: relative; aspect-ratio: 1.15; border: 1px solid #ffffff26; border-radius: 3px; background: #15171bd9; }
+.bag-box.empty { border-style: dashed; border-color: #ffffff14; background: #0f1013a6; }
+.bag-box.held { border-color: #f0a020; background: #2a2418; }
+.bag-box.over { border-color: #ffc558; box-shadow: inset 0 0 0 1px #ffc558; }
+.bag-box.lifted { opacity: 0.4; }
+.bag-use { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px 4px; border: 0; background: none; text-align: center; }
+.bag-use:hover, .bag-use:focus-visible { background: #ffffff0d; }
+.bag-use b { font-weight: 500; font-size: 12px; }
+.bag-use small { min-height: 1.3em; font-size: 11px; color: #9a968c; }
+.bag-box.held .bag-use small { color: #ffc558; }
+.bag-use .gun-art { display: block; width: 88%; height: 34px; }
+.bag-use .gun-art svg, .bag-use .gun-art i { display: block; width: 100%; height: 100%; }
+.bag-use .gun-art i { background: currentColor; }
+.bag-use .icon { width: 32px; height: 32px; }
+.bag-drop { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 2px; background: none; color: #9a968c; font-size: 15px; line-height: 1; opacity: 0; }
+.bag-box:hover .bag-drop, .bag-drop:focus-visible { opacity: 1; }
+.bag-drop:hover { background: #a3241c; color: #fff; }
+@media (hover: none) { .bag-drop { opacity: 1; } }
+.bag-foot { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0 0; font-size: 12px; color: #9a968c; }
+.bag-foot kbd { margin-right: 4px; }
+.bag-ammo { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; color: #e8e4da; }
+.bag-ammo .icon { width: 16px; height: 16px; }

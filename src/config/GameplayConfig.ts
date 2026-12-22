@@ -14,6 +14,12 @@ export const GameplayConfig = {
          * fuel and first-aid kits similarly common, weapons ~34% between them.
          */
         itemShares: { fuel: 0.34, repair: 0.34, gun: 0.24, grenade: 0.11 },
+        /**
+         * Guns lying around (which one: see FoundWeapons; melee weapons not yet). In a town or a colony, a
+         * cell nearly always has something, `armed` of those are ammo spots, and `share` of the ammo is a gun
+         * instead. Out in the wild (and in what zombies drop) only `wildShare` of the ammo is.
+         */
+        foundGuns: { share: 0.7, wildShare: 0.08, townChance: 0.9, armed: 0.55 },
         /** Distance (m from spawn) over which the chance drops from near to far. */
         scarcityStart: 400,
         scarcityEnd: 5000,
@@ -31,10 +37,8 @@ export const GameplayConfig = {
          * somewhere safe. Fuel cans you drive over always go into the inventory for that reason.
          */
         refuelSeconds: 5.5,
-        /** Pickups you can't use right now (tank/health already ≥ this) go to the inventory… */
+        /** Pickups you can't use right now (tank/health already ≥ this) go in the bag, one box each (see Bag). Bag full → it stays where it is. */
         storeAbove: 0.95,
-        /** …up to this many of each. Inventory full and meter full → the pickup stays where it is. */
-        maxCarried: 3,
         /** Below this (fuel or health) the HUD asks you to use a carried can / kit, or to find one. */
         usePromptBelow: 0.15,
         /** A carried fuel can is poured in automatically only as a last resort, below this. */
@@ -109,13 +113,9 @@ export const GameplayConfig = {
         /** …and are shaken off above this (~32 km/h). */
         shakeOffSpeed: 9,
         attackRange: 1.1,
-        /**
-         * Drops are scarce: about 1 kill in 20 leaves coins, 1 in 40 a weapon, and 1 in 67 a fuel can.
-         */
+        /** What a zombie leaves: coins, about 1 kill in 20, and nothing else (guns, ammo and fuel are found in the world). */
         coinDropChance: 0.05,
         coinsPerDrop: 10,
-        weaponDropChance: 0.025,
-        fuelDropChance: 0.015,
         /** Bullets it takes to kill a man or woman (picked per zombie), and a crawler. */
         bulletsMin: 2,
         bulletsMax: 3,

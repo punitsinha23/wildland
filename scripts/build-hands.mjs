@@ -1,6 +1,6 @@
 /**
- * Builds the first-person hands (public/models/hands/{pistol,m4}.glb) from the downloads in the
- * project root:
+ * Builds the first-person hands (public/models/hands/{pistol,m4}.glb) from the downloads in
+ * assets/models:
  * - animated_pistol.glb: "animated pistol" by DJMaesen, CC-BY-4.0
  * - m4_-_fps_weapon_animations_pack_v.1.glb: "M4 - FPS Weapon Animations Pack (v.1)" by BarcodeGames, CC-BY-4.0
  *
@@ -25,7 +25,7 @@ fs.mkdirSync(OUT, { recursive: true });
 /** Clips: [source animation, from s, to s]. `idle`: the pose for tracks a take doesn't have. */
 const MODELS = [
     {
-        src: 'animated_pistol.glb', out: 'pistol.glb', idle: ['allanims', 7.5],
+        src: 'assets/models/weapons/animated_pistol.glb', out: 'pistol.glb', idle: ['allanims', 7.5],
         clips: { draw: ['allanims', 5.7, 7.5], fire: ['allanims', 0, 0.46], reload: ['allanims', 0.46, 2.3] },
         drop: [],
         materials: {
@@ -34,7 +34,7 @@ const MODELS = [
         },
     },
     {
-        src: 'm4_-_fps_weapon_animations_pack_v.1.glb', out: 'm4.glb', idle: ['Reload', 0],
+        src: 'assets/models/weapons/m4_-_fps_weapon_animations_pack_v.1.glb', out: 'm4.glb', idle: ['Reload', 0],
         clips: { draw: ['Draw', 9, 10], fire: ['Fire', 7.5, 8.1], reload: ['Reload', 0, 3] },
         drop: [/^Mag2_M4/, /^Bullet5/], // the spare magazine and loose rounds are never in view
         materials: {

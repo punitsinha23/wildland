@@ -13,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { Matrix3, Matrix4, Object3D, Vector3 } from 'three';
 import { MeshoptSimplifier } from 'three/examples/jsm/libs/meshopt_simplifier.module.js';
 
-const [input = 'wrecked_car.glb', output = 'public/models/environment/wrecked_car.glb', target = '7000'] = process.argv.slice(2);
+const [input = 'assets/models/vehicles/wrecked_car.glb', output = 'public/models/environment/wrecked_car.glb', target = '7000'] = process.argv.slice(2);
 const TEXTURE = 1024;
 await MeshoptSimplifier.ready;
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { BareHands, FootGuns, OnFootConfig, type FootGun, type FootGunId } from '@/config/OnFootConfig';
+import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js';
+import { BareHands, FOUND_GUN_IDS, FOUND_GUNS_MODEL, FootGuns, OnFootConfig, type FootGun, type FootGunId, type FoundGunId } from '@/config/OnFootConfig';
 
 type Clip = 'draw' | 'fire' | 'reload';
 interface Rig { gun: FootGun; root: THREE.Group; mixer: THREE.AnimationMixer; actions: Record<Clip, THREE.AnimationAction>; current: THREE.AnimationAction | null }
@@ -32,6 +33,8 @@ export class Hands {
     private rigs = new Map<FootGunId, Rig>();
     /** The same guns for the body in third person; filled by `load`. */
     readonly held = new Map<FootGunId, HeldGun>();
+    /** The found guns' own meshes (for the ones lying in the world); filled by `load`. */
+    readonly found = new Map<FoundGunId, THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>>();
     /** Third person: the hands aren't drawn, but keep up with what they're doing. */
     unseen = false;
     private holder = new THREE.Group();
@@ -70,51 +73,78 @@ export class Hands {
     /** Download the models (once; the guns work without them, just unseen). */
     async load(): Promise<void> {
         const loader = new GLTFLoader();
-        await Promise.all([this.loadArms(loader), ...Object.values(FootGuns).map(async (gun) => {
-            const gltf = await loader.loadAsync(import.meta.env.BASE_URL + gun.model);
-            const root = new THREE.Group();
-            // The camera looks down −Z and the models face +Z: turn them round, with their eye at the camera.
-            root.rotation.y = Math.PI;
-            root.scale.setScalar(gun.scale);
-            root.position.set(gun.eye[0], -gun.eye[1], gun.eye[2]).multiplyScalar(gun.scale);
-            root.add(gltf.scene);
-            const plain = new Map<THREE.Material, THREE.Material>(); // as they are without our own shader
-            const lifted = new Set<THREE.Material>();
-            gltf.scene.traverse((o) => {
-                const mesh = o as THREE.Mesh;
-                if (!mesh.isMesh) return;
-                mesh.frustumCulled = false;
-                if (!plain.has(mesh.material as THREE.Material)) plain.set(mesh.material as THREE.Material, (mesh.material as THREE.Material).clone());
-                const m = this.upFront(mesh.material as THREE.MeshStandardMaterial);
-                // The guns' textures are almost black: lift them so their shape reads in the shade.
-                if (/^M4_D|^talon/.test(m.name) && !lifted.has(m)) { m.color.multiplyScalar(m.name === 'talon' ? 1.2 : 2.2); lifted.add(m); }
-                mesh.material = m;
-            });
-            root.visible = false;
-            const mixer = new THREE.AnimationMixer(gltf.scene);
-            const actions = Object.fromEntries((['draw', 'fire', 'reload'] as const).map((name) => {
-                const clip = THREE.AnimationClip.findByName(gltf.animations, name);
-                if (!clip) throw new Error(`${gun.model}: no "${name}" clip`);
-                const a = mixer.clipAction(clip);
-                a.setLoop(THREE.LoopOnce, 1);
-                a.clampWhenFinished = true; // every clip ends in the ready pose
-                return [name, a];
-            })) as Record<Clip, THREE.AnimationAction>;
-            actions.draw.timeScale = gun.drawSpeed;
-            actions.reload.timeScale = actions.reload.getClip().duration / gun.reloadSeconds;
-            // The scope rides on the gun: put it on in the ready pose (every clip ends there).
-            const ready = actions.draw;
-            ready.play();
-            mixer.setTime(ready.getClip().duration / gun.drawSpeed);
-            root.updateMatrixWorld(true);
-            const mount = gltf.scene.getObjectByName(gun.scope.on);
-            if (mount) { const s = this.scope(gun); root.add(s); s.updateMatrixWorld(true); mount.attach(s); }
-            this.held.set(gun.id, heldGun(gun, root, plain));
-            ready.stop();
-            this.holder.add(root);
-            this.rigs.set(gun.id, { gun, root, mixer, actions, current: null });
-            if (this.shown === gun.id) this.equip(gun.id); // asked for while it was loading
-        })]);
+        const get = (url: string) => loader.loadAsync(import.meta.env.BASE_URL + url);
+        const [m4, pistol, guns] = await Promise.all([get(FootGuns.m4.model), get(FootGuns.pistol.model), get(FOUND_GUNS_MODEL), this.loadArms(loader)]);
+        // The found guns borrow the hands and moves of these two: copied before anything is done to them.
+        const rigs = { m4, pistol };
+        const borrowed = FOUND_GUN_IDS.map((id) => {
+            const own = guns.scene.getObjectByName(id) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
+            if (!own?.isMesh) throw new Error(`${FOUND_GUNS_MODEL}: no "${id}"`);
+            own.material.color.multiplyScalar(1.7); // the pack's paint is as dark as the other guns'
+            this.found.set(id, own);
+            return { gun: FootGuns[id], scene: cloneRig(rigs[FootGuns[id].rig].scene) as THREE.Group, own };
+        });
+        this.addGun(FootGuns.m4, m4.scene, m4.animations);
+        this.addGun(FootGuns.pistol, pistol.scene, pistol.animations);
+        for (const { gun, scene, own } of borrowed) this.addGun(gun, scene, rigs[gun.rig].animations, own);
+    }
+
+    /** Set up a gun in its hands. `own`: a found gun's mesh, which takes the place of the one the hands came with. */
+    private addGun(gun: FootGun, scene: THREE.Group, animations: THREE.AnimationClip[], own?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>): void {
+        const root = new THREE.Group();
+        // The camera looks down −Z and the models face +Z: turn them round, with their eye at the camera.
+        root.rotation.y = Math.PI;
+        root.scale.setScalar(gun.scale);
+        root.position.set(gun.eye[0], -gun.eye[1], gun.eye[2]).multiplyScalar(gun.scale);
+        root.add(scene);
+        const plain = new Map<THREE.Material, THREE.Material>(); // as they are without our own shader
+        const lifted = new Set<THREE.Material>();
+        scene.traverse((o) => {
+            const mesh = o as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            mesh.frustumCulled = false;
+            if (own && !(mesh as THREE.SkinnedMesh).isSkinnedMesh) { mesh.material = UNSEEN; return; } // still there: the new gun hangs on it
+            if (!plain.has(mesh.material as THREE.Material)) plain.set(mesh.material as THREE.Material, (mesh.material as THREE.Material).clone());
+            const m = this.upFront(mesh.material as THREE.MeshStandardMaterial);
+            // The guns' textures are almost black: lift them so their shape reads in the shade.
+            if (/^M4_D|^talon/.test(m.name) && !lifted.has(m)) { m.color.multiplyScalar(m.name === 'talon' ? 1.2 : 2.2); lifted.add(m); }
+            mesh.material = m;
+        });
+        root.visible = false;
+        const mixer = new THREE.AnimationMixer(scene);
+        const actions = Object.fromEntries((['draw', 'fire', 'reload'] as const).map((name) => {
+            const clip = THREE.AnimationClip.findByName(animations, name);
+            if (!clip) throw new Error(`${gun.model}: no "${name}" clip`);
+            const a = mixer.clipAction(clip);
+            a.setLoop(THREE.LoopOnce, 1);
+            a.clampWhenFinished = true; // every clip ends in the ready pose
+            return [name, a];
+        })) as Record<Clip, THREE.AnimationAction>;
+        actions.draw.timeScale = gun.drawSpeed;
+        actions.reload.timeScale = actions.reload.getClip().duration / gun.reloadSeconds;
+        // The scope rides on the gun: put it on in the ready pose (every clip ends there).
+        const ready = actions.draw;
+        ready.play();
+        mixer.setTime(ready.getClip().duration / gun.drawSpeed);
+        root.updateMatrixWorld(true);
+        const mount = scene.getObjectByName(gun.scope.on);
+        if (mount && own && gun.at) {
+            const mine = new THREE.Mesh(own.geometry, this.upFront(own.material.clone()));
+            plain.set(mine.material, own.material);
+            mine.name = gun.id;
+            mine.frustumCulled = false;
+            mine.position.set(...gun.at);
+            mine.rotation.set(...(gun.turn ?? [0, 0, 0]));
+            mine.scale.setScalar((gun.size ?? 1) / gun.scale);
+            root.add(mine);
+            mine.updateMatrixWorld(true);
+            mount.attach(mine);
+        }
+        if (mount && gun.scope.size > 0) { const s = this.scope(gun); root.add(s); s.updateMatrixWorld(true); mount.attach(s); }
+        this.held.set(gun.id, heldGun(gun, root, plain));
+        ready.stop();
+        this.rigs.set(gun.id, { gun, root, mixer, actions, current: null });
+        if (this.shown === gun.id) this.equip(gun.id); // asked for while it was loading
     }
 
     /** A small 2× scope: a tube with a wider front, two turrets and a foot on the rail. */
@@ -129,19 +159,38 @@ export class Hands {
             m.frustumCulled = false;
             g.add(m);
         };
-        // Along +Z, the way the gun points; sizes in metres.
+        // Along +Z, the way the gun points; sizes in metres. Every kind stands on the rail 3 cm below its middle.
         const tube = (front: number, back: number, long: number) => new THREE.CylinderGeometry(front, back, long, 24).rotateX(Math.PI / 2);
-        add(tube(0.0125, 0.0125, 0.1), metal, 0, 0, 0);
-        add(tube(0.0185, 0.0125, 0.02), metal, 0, 0, 0.058);
-        add(tube(0.0185, 0.0185, 0.03), metal, 0, 0, 0.082);
-        add(tube(0.0125, 0.016, 0.014), metal, 0, 0, -0.056);
-        add(tube(0.016, 0.016, 0.022), metal, 0, 0, -0.073);
-        add(new THREE.CircleGeometry(0.0145, 24).rotateY(Math.PI), glass, 0, 0, -0.0845);
-        add(new THREE.CircleGeometry(0.017, 24), glass, 0, 0, 0.0975);
-        add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.012, 16), metal, 0, 0.017, 0.005);
-        add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.012, 16).rotateZ(Math.PI / 2), metal, -0.017, 0, 0.005);
-        for (const z of [-0.028, 0.034]) add(new THREE.BoxGeometry(0.012, 0.022, 0.012), metal, 0, -0.018, z);
-        add(new THREE.BoxGeometry(0.019, 0.006, 0.09), metal, 0, -0.027, 0.003);
+        const kind = gun.optic.kind, red = this.upFront(new THREE.MeshBasicMaterial({ color: 0xff3a22 }));
+        if (kind === 'dot') {
+            // A small round window on a block.
+            add(new THREE.TorusGeometry(0.0115, 0.0032, 10, 28), metal, 0, 0, 0);
+            add(new THREE.CircleGeometry(0.0112, 24), glass, 0, 0, -0.001);
+            for (const x of [-0.0105, 0.0105]) add(new THREE.BoxGeometry(0.004, 0.013, 0.012), metal, x, -0.018, 0);
+            add(new THREE.BoxGeometry(0.026, 0.008, 0.03), metal, 0, -0.026, 0);
+            add(new THREE.SphereGeometry(0.0018, 8, 6), red, 0, 0, -0.004);
+        } else if (kind === 'holo') {
+            // A square window with a hood, on a long body.
+            add(new THREE.BoxGeometry(0.03, 0.012, 0.055), metal, 0, -0.022, 0);
+            add(new THREE.BoxGeometry(0.032, 0.004, 0.034), metal, 0, 0.014, 0.006);
+            for (const x of [-0.014, 0.014]) add(new THREE.BoxGeometry(0.004, 0.028, 0.034), metal, x, 0, 0.006);
+            add(new THREE.PlaneGeometry(0.024, 0.024), glass, 0, -0.001, 0.008);
+            add(new THREE.BoxGeometry(0.02, 0.005, 0.03), metal, 0, -0.03, 0);
+        } else {
+            // A scope: longer and with a wider front the stronger it is.
+            const L = kind === 'x4' ? 1.7 : kind === 'x3' ? 1.35 : 1, F = kind === 'x4' ? 1.3 : kind === 'x3' ? 1.15 : 1;
+            add(tube(0.0125, 0.0125, 0.1 * L), metal, 0, 0, 0);
+            add(tube(0.0185 * F, 0.0125, 0.02), metal, 0, 0, 0.05 * L + 0.008);
+            add(tube(0.0185 * F, 0.0185 * F, 0.03), metal, 0, 0, 0.05 * L + 0.032);
+            add(tube(0.0125, 0.016, 0.014), metal, 0, 0, -0.05 * L - 0.006);
+            add(tube(0.016, 0.016, 0.022), metal, 0, 0, -0.05 * L - 0.023);
+            add(new THREE.CircleGeometry(0.0145, 24).rotateY(Math.PI), glass, 0, 0, -0.05 * L - 0.0345);
+            add(new THREE.CircleGeometry(0.017 * F, 24), glass, 0, 0, 0.05 * L + 0.0475);
+            add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.012, 16), metal, 0, 0.017, 0.005);
+            add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.012, 16).rotateZ(Math.PI / 2), metal, -0.017, 0, 0.005);
+            for (const z of [-0.028, 0.034]) add(new THREE.BoxGeometry(0.012, 0.022, 0.012), metal, 0, -0.018, z);
+            add(new THREE.BoxGeometry(0.019, 0.006, 0.09), metal, 0, -0.027, 0.003);
+        }
         g.position.set(...gun.scope.at);
         return g;
     }
@@ -173,23 +222,36 @@ export class Hands {
         if (arms) arms.visible = true;
         const was = this.holder.visible, seen = [...this.rigs.values()].map((r) => r.root.visible);
         this.holder.visible = this.flash.visible = true;
-        for (const r of this.rigs.values()) r.root.visible = true;
+        for (const r of this.rigs.values()) { r.root.visible = true; this.holder.add(r.root); }
         renderer.compile(this.holder, this.camera, scene);
         if (arms) arms.visible = armsSeen;
         this.holder.visible = was;
         this.flash.visible = false;
-        [...this.rigs.values()].forEach((r, i) => { r.root.visible = seen[i]; });
+        [...this.rigs.values()].forEach((r, i) => { r.root.visible = seen[i]; if (!seen[i]) r.root.removeFromParent(); });
     }
+
+    /** A melee swing: how far it's got (0 … 1, 1 = none), and which side it comes from this time. */
+    private swing = 1;
+    private swingSide = -1;
 
     /** How bright the torch is (0 = off). */
     setTorch(level: number): void { this.glow.value = 0.3 * level; }
+
+    /** Only the gun in use is in the scene: every joint of the others would be worked out each frame, seen or not. */
+    private showRig(id: FootGunId | null): void {
+        for (const [k, r] of this.rigs) {
+            r.root.visible = k === id;
+            if (k === id) this.holder.add(r.root); else r.root.removeFromParent();
+        }
+    }
 
     /** Take a gun out. */
     equip(id: FootGunId): void {
         this.shown = id;
         this.holder.visible = true;
         if (this.arms) this.arms.root.visible = false;
-        for (const [k, r] of this.rigs) r.root.visible = k === id;
+        this.showRig(id);
+        this.swing = 1;
         this.play('draw', 0);
     }
 
@@ -199,7 +261,7 @@ export class Hands {
         this.holder.visible = true;
         this.flash.visible = false;
         this.flashTime = 0;
-        for (const r of this.rigs.values()) r.root.visible = false;
+        this.showRig(null);
         if (this.arms) this.arms.root.visible = true;
         this.raise = this.effort = 0;
     }
@@ -212,8 +274,9 @@ export class Hands {
     reload(): void { this.play('reload', 0.12); }
 
     fire(): void {
-        this.play('fire', 0.03);
         const g = this.gun;
+        if (g?.melee) { this.swing = 0; this.swingSide = -this.swingSide; return; }
+        this.play('fire', 0.03);
         if (!g) return;
         this.cameraSpace(g, this.flash.position);
         this.flash.rotation.z = Math.random() * Math.PI;
@@ -255,8 +318,10 @@ export class Hands {
         }
         // Through the scope you see only what's in it (the HUD draws the glass).
         const g = this.gun ?? FootGuns.m4, rig = this.rigs.get(g.id);
-        if (rig) rig.root.visible = aim < 0.7;
-        if (aim >= 0.7) this.flash.visible = false;
+        // (Iron sights: you look along the gun itself.)
+        const through = aim >= 0.7 && g.optic.kind !== 'iron';
+        if (rig) rig.root.visible = !through;
+        if (through) this.flash.visible = false;
         const p = Math.min(1.7, pace) * (1 - 0.8 * aim);
         // Recoil: the gun slams back and its muzzle jumps up, then settles (fast, so bursts stay readable).
         this.kick *= Math.exp(-16 * dt);
@@ -271,6 +336,17 @@ export class Hands {
         this.holder.position.y -= (g.scope.at[1] - g.eye[1]) * g.scale * aim;
         this.holder.position.z += 0.05 * aim;
         this.holder.rotation.set(-Math.max(0, p - 1) * 0.12 + r.tilt * k, this.lag + this.kickSide * 0.02 * k, this.kickSide * 0.03 * k);
+        if (this.swing < 1) {
+            // Drawn back a little, then down across the view, and back to where it was.
+            this.swing = Math.min(1, this.swing + dt / Math.min(OnFootConfig.melee.seconds, 1 / g.fireRate));
+            const [back, cut] = swingAt(this.swing), side = this.swingSide;
+            this.holder.rotation.x += 0.22 * back - 0.5 * cut;
+            this.holder.rotation.y += side * (0.3 * cut - 0.1 * back);
+            this.holder.rotation.z += side * (0.45 * cut - 0.12 * back);
+            this.holder.position.x -= 0.08 * cut;
+            this.holder.position.y += 0.05 * back + 0.17 * cut;
+            this.holder.position.z -= 0.12 * cut;
+        }
     }
 
     /**
@@ -343,6 +419,15 @@ export class Hands {
     }
 }
 
+/** A swing at `t` (0 … 1): how far the arm is drawn back, and how far through the cut it is. */
+export function swingAt(t: number): [back: number, cut: number] {
+    const S = THREE.MathUtils.smoothstep;
+    return [S(t, 0, 0.14) * (1 - S(t, 0.14, 0.3)), S(t, 0.14, 0.38) * (1 - S(t, 0.5, 1))];
+}
+
+/** The gun that came with the hands, when they hold another. */
+const UNSEEN = new THREE.MeshBasicMaterial({ visible: false });
+
 /** The gun as it's held when ready, without the arms, and where the hands are on it. `root` is the first-person model in that pose. */
 function heldGun(gun: FootGun, root: THREE.Group, plain: Map<THREE.Material, THREE.Material>): HeldGun {
     const size = gun.scale * gun.inHand.size;
@@ -350,7 +435,7 @@ function heldGun(gun: FootGun, root: THREE.Group, plain: Map<THREE.Material, THR
     const mag = new THREE.Box3();
     root.traverse((o) => {
         const m = o as THREE.Mesh;
-        if (!m.isMesh || (m as THREE.SkinnedMesh).isSkinnedMesh) return;
+        if (!m.isMesh || (m as THREE.SkinnedMesh).isSkinnedMesh || m.material === UNSEEN) return;
         const was = m.material as THREE.MeshStandardMaterial;
         let mat = plain.get(was) as THREE.MeshStandardMaterial | undefined;
         if (!mat) plain.set(was, mat = was.clone());
@@ -383,7 +468,7 @@ function heldGun(gun: FootGun, root: THREE.Group, plain: Map<THREE.Material, THR
     }
     return {
         object, right, left, muzzle,
-        butt: new THREE.Vector3(muzzle.x, muzzle.y, box.min.z),
+        butt: gun.melee ? right.at.clone() : new THREE.Vector3(muzzle.x, muzzle.y, box.min.z),
         magazine: mag.isEmpty() ? right.at.clone() : mag.getCenter(new THREE.Vector3()).setY(mag.min.y - 0.03),
         back: gun.recoil.back, tilt: gun.recoil.tilt,
     };

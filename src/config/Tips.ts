@@ -12,7 +12,7 @@ export interface TipContext { touch: boolean; key: (a: Action) => string }
 export const Tips: Record<TipId, { title: string; text: (c: TipContext) => string }> = {
     beams: {
         title: 'Look for the light beams',
-        text: () => 'Orange is fuel, green a first-aid kit, blue a rifle, red grenades. Drive through one to pick it up.',
+        text: () => 'Orange is fuel, green a first-aid kit, blue ammo, red grenades, gold a new gun. Drive through one to pick it up.',
     },
     lowFuel: {
         title: 'Keep the tank topped up',

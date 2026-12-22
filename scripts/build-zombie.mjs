@@ -14,7 +14,7 @@
  *   node scripts/build-zombie.mjs runner  <unzipped zombie pack folder (Zombie1.FBX + animations/)>
  *   node scripts/build-zombie.mjs walker  <path to walker scene.gltf>
  *   node scripts/build-zombie.mjs crawler <path to crawler scene.gltf>
- *   node scripts/build-zombie.mjs soldier zombie_soldier.glb
+ *   node scripts/build-zombie.mjs soldier assets/models/characters/zombie_soldier.glb
  *
  * (Colour textures are converted by hand into public/textures/<kind>.jpg.)
  */

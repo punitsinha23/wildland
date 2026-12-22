@@ -1,3 +1,4 @@
+import { isFoundGun, type FoundGunId } from '@/config/OnFootConfig';
 import type { WeaponId } from '@/config/WeaponDefs';
 
 /** Side-on gun silhouettes for the HUD's weapon panel (muzzle left), in the current text colour. */
@@ -12,12 +13,17 @@ const ART = {
     rpg: `<path d="M2 18l12-6 12 2v10l-12 2zM26 16h84v7H26zM110 16l14-5v17l-14-5zM60 23h7l3 13h-7zM80 23h7l3 13h-7zM66 8h3v8h-3zM64 7h12v3H64z"/>`,
 } satisfies Record<WeaponId | 'm4' | 'pistol', string>;
 
-export type GunArtId = keyof typeof ART;
+export type GunArtId = keyof typeof ART | FoundGunId;
 
 export function gunArt(id: GunArtId): HTMLSpanElement {
     const el = document.createElement('span');
     el.className = `gun-art gun-${id}`;
     el.setAttribute('aria-hidden', 'true');
+    if (isFoundGun(id)) { // drawn from the model by scripts/build-foundguns.mjs
+        const url = `url(${import.meta.env.BASE_URL}images/guns/${id}.webp) center / contain no-repeat`;
+        el.append(Object.assign(document.createElement('i'), { style: `mask: ${url}; -webkit-mask: ${url}` }));
+        return el;
+    }
     el.innerHTML = `<svg viewBox="0 0 138 44" xmlns="http://www.w3.org/2000/svg" fill="currentColor">${ART[id]}</svg>`;
     return el;
 }

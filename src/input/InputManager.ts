@@ -25,10 +25,15 @@ export const DefaultBindings = {
     grenade: ['KeyG'],
     useFuel: ['Digit1'],
     useRepair: ['Digit2'],
+    bag: ['Tab', 'KeyI'],
     mute: ['KeyM'],
     map: ['KeyN'],
     pause: ['Escape', 'KeyP'],
     debug: ['F3', 'Backquote'],
+    // Test mode only (see WeaponTest).
+    testWeapons: ['KeyT'],
+    testPrevious: ['BracketLeft'],
+    testNext: ['BracketRight'],
 };
 export type Action = keyof typeof DefaultBindings;
 export type Bindings = Record<Action, string[]>;
@@ -51,6 +56,7 @@ export const RebindableActions: { action: Action; label: string }[] = [
     { action: 'grenade', label: 'Throw grenade' },
     { action: 'useFuel', label: 'Use fuel can' },
     { action: 'useRepair', label: 'Use first-aid kit' },
+    { action: 'bag', label: 'Open the bag' },
     { action: 'mute', label: 'Mute sound' },
     { action: 'map', label: 'Map: bigger / smaller / off' },
 ];

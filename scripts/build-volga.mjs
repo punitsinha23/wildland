@@ -23,7 +23,7 @@ const THREE = await import('three');
 const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
 const { MeshoptSimplifier } = await import('three/addons/libs/meshopt_simplifier.module.js');
 
-const SRC = 'old_car_post-apocaluptic.glb';
+const SRC = 'assets/models/vehicles/old_car_post-apocaluptic.glb';
 const OUT = 'public/models/vehicles/volga.glb';
 const keepArg = process.argv.indexOf('--keep');
 const KEEP = keepArg > 0 ? Number(process.argv[keepArg + 1]) : 0.6;

@@ -10,7 +10,7 @@
  * Neither has every move the game needs. The rest come from zombies the game used before
  * (scripts/zombie-moves: how each of their bones turns, frame by frame) and are carried over bone by bone.
  *
- *   node scripts/build-people.mjs fuse_female_zombie_1.glb zombie_hard_attack_animation.glb <unzipped Zombie_Male_AAA folder>
+ *   node scripts/build-people.mjs assets/models/characters/fuse_female_zombie_1.glb assets/models/characters/zombie_hard_attack_animation.glb assets/models/characters/Zombie_Male_AAA
  *
  * (Textures: scripts/zombie-textures.py.)
  */
