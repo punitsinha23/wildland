@@ -340,7 +340,7 @@ const _mat = new THREE.Matrix4();
 
 /** How bright the glows are this moment (they breathe slowly): shared by every outline and halo. */
 const glowPulse = { value: 1 };
-const HALO_SIZE = new THREE.Vector3(1.9, 1.9, 1.9);
+const HALO_SIZE = new THREE.Vector3(1.25, 1.25, 1.25);
 /** Outline width (m). */
 const OUTLINE = 0.03;
 

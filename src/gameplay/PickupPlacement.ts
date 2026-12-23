@@ -35,8 +35,14 @@ const WORLD_GUNS = FOUND_GUN_IDS.filter((id) => FoundWeapons[id].kind !== 'melee
 /** Ammo, or a gun in its place: `chance` and `which` are random numbers 0..1; `town`: in a town or colony. */
 export function ammoOrGun(chance: number, which: number, town: boolean, cfg = GameplayConfig.pickups.foundGuns): PickupType {
     if (chance >= (town ? cfg.share : cfg.wildShare)) return 'gun';
-    let pick = which * WORLD_GUNS.reduce((sum, id) => sum + FoundWeapons[id].share, 0);
-    return WORLD_GUNS.find((id) => (pick -= FoundWeapons[id].share) < 0) ?? WORLD_GUNS[0];
+    const weight = (id: typeof WORLD_GUNS[number]) => {
+        const weapon = FoundWeapons[id];
+        // Town armories are a little more likely to contain specialist rifles and machine guns.
+        const townBonus = town && (weapon.kind === 'sniper' || id === 'groza' || id === 'm249') ? 1.5 : 1;
+        return weapon.share * townBonus;
+    };
+    let pick = which * WORLD_GUNS.reduce((sum, id) => sum + weight(id), 0);
+    return WORLD_GUNS.find((id) => (pick -= weight(id)) < 0) ?? WORLD_GUNS[0];
 }
 
 /** One pickup spot in WORLD coordinates. `id` is stable: same seed + same cell → same id. */

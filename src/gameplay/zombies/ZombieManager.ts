@@ -141,6 +141,8 @@ export interface ZombieContext {
     dayExtra?: number;
     /** Difficulty level: multiplies how many zombies there are, and how fast they're replaced. */
     crowd?: number;
+    /** Town density (0–1), used to make daytime streets busier. */
+    town?: number;
     /** Render ↔ world for terrain queries. */
     toWorldX: (x: number) => number;
     toWorldZ: (z: number) => number;
@@ -670,7 +672,8 @@ export class ZombieManager {
         const crowd = ctx.crowd ?? 1;
         const grown = Math.min(c.nightMax, c.nightCount + c.growthPerMinute * ctx.runTime / 60);
         const day = c.dayCount + (ctx.dayExtra ?? 0);
-        const target = Math.min(c.max, Math.round((day + (grown - day) * ctx.night) * crowd));
+        const townDayBoost = 1 + Math.max(0, Math.min(1, ctx.town ?? 0)) * (1 - ctx.night) * 2;
+        const target = Math.min(c.max, Math.round((day + (grown - day) * ctx.night) * crowd * townDayBoost));
         this.spawnTimer -= dt;
         if (this.spawnTimer > 0) return;
         this.spawnTimer = c.spawnInterval / ((1 + ctx.night) * crowd); // twice as fast at night

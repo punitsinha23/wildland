@@ -1558,6 +1558,7 @@ export class Game {
             night: 1 - this.dayNight.state.daylight, runTime: this.stats.time,
             ...difficulty(this.stats.nights),
             crowd: GameplayConfig.difficultyLevels[this.difficulty].zombies,
+            town: this.world.generator.sample(o.toWorldX(this.me.x), o.toWorldZ(this.me.z)).town,
             toWorldX: (x) => o.toWorldX(x), toWorldZ: (z) => o.toWorldZ(z),
         };
         if (this.net) {
