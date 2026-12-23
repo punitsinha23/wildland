@@ -136,6 +136,7 @@ body:not(.touch) .hud .kill-feed { top: 108px; }
 .hud .gun-count .icon { align-self: center; width: 25px; height: 25px; margin-right: auto; color: #d9d2c2; }
 .hud .gun-count b { font: 500 33px/1 var(--hud-font); color: #f4eddd; }
 .hud .gun.empty .gun-count b { color: #ff5a45; }
+.hud .gun-count .ammo-tag { align-self: center; padding: 2px 5px; border: 1px solid; border-radius: 3px; font: 600 11px/1 var(--hud-font); letter-spacing: 0.08em; }
 .hud .gun-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font: 400 12px/1.3 var(--hud-font); color: var(--ui-dim); white-space: nowrap; }
 .hud .gun-foot span:empty { display: none; }
 .hud .gun-foot kbd { margin-right: 5px; }
@@ -346,3 +347,7 @@ body:not(.touch) .hud .kill-feed { top: 108px; }
 .bag-foot kbd { margin-right: 4px; }
 .bag-ammo { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; color: #e8e4da; }
 .bag-ammo .icon { width: 16px; height: 16px; }
+.bag-ammo { gap: 14px; }
+.bag-ammo-kind { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
+.bag-ammo-kind small { font-size: 10px; letter-spacing: 0.08em; opacity: 0.85; }
+.bag-ammo-note { font-weight: 600; letter-spacing: 0.05em; }

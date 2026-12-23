@@ -19,7 +19,12 @@ export const GameplayConfig = {
          * cell nearly always has something, `armed` of those are ammo spots, and `share` of the ammo is a gun
          * instead. Out in the wild (and in what zombies drop) only `wildShare` of the ammo is.
          */
-        foundGuns: { share: 0.7, wildShare: 0.08, townChance: 0.9, armed: 0.55 },
+        foundGuns: { share: 0.7, wildShare: 0.3, townChance: 0.9, armed: 0.55 },
+        /** Which kind a box of ammo is (see Ammo): mostly rifle rounds out in the wild, more of the rarer kinds in towns. */
+        ammoKinds: {
+            wild: { rifle: 0.5, pistol: 0.25, shells: 0.13, sniper: 0.12 },
+            town: { rifle: 0.35, pistol: 0.25, shells: 0.2, sniper: 0.2 },
+        },
         /** Distance (m from spawn) over which the chance drops from near to far. */
         scarcityStart: 400,
         scarcityEnd: 5000,

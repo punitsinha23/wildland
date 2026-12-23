@@ -1,3 +1,4 @@
+import { AMMO_TYPES, Ammo, type AmmoType } from '@/config/Ammo';
 import { saves, type SaveService } from '@/core/SaveService';
 import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, type WeaponId } from '@/config/WeaponIds';
@@ -26,7 +27,7 @@ import {
  */
 export interface RunSnapshot {
     stats: RunStats;
-    weapons: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; equippedAmmo?: number; /** Guns found for your hands. */ found?: FoundGunId[]; /** What's in each box of the bag ('' empty). */ bag?: string[] };
+    weapons: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; /** Rounds of each kind of ammo (missing in older saves). */ stock?: Partial<Record<AmmoType, number>>; equippedAmmo?: number; /** Guns found for your hands. */ found?: FoundGunId[]; /** What's in each box of the bag ('' empty). */ bag?: string[] };
     /** Hour of day (0–24). */
     timeOfDay: number;
     /** Truck position in WORLD coordinates and heading. */
@@ -127,6 +128,7 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         ammo: nonNegInt(rw.ammo),
         grenades: nonNegInt(rw.grenades),
         ...(rw.rifleAmmo !== undefined ? { rifleAmmo: nonNegInt(rw.rifleAmmo) } : {}),
+        ...ammoStock(rw.stock),
         ...(rw.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(rw.equippedAmmo) } : {}),
         ...foundGuns(rw.found),
         ...bagBoxes(rw.bag),
@@ -220,6 +222,7 @@ export function writeSavedRun(
             ammo: nonNegInt(snap.weapons.ammo),
             grenades: nonNegInt(snap.weapons.grenades),
             ...(snap.weapons.rifleAmmo !== undefined ? { rifleAmmo: nonNegInt(snap.weapons.rifleAmmo) } : {}),
+            ...ammoStock(snap.weapons.stock),
             ...(snap.weapons.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(snap.weapons.equippedAmmo) } : {}),
             ...foundGuns(snap.weapons.found),
             ...bagBoxes(snap.weapons.bag),
@@ -304,4 +307,12 @@ export function loadCoopWorld(store: SaveService = saves): CoopWorld | null {
     s.stats.coins = 0; // already in the bank
     const room = isRecord(raw) && typeof raw.room === 'string' && /^[A-Z]{4}$/.test(raw.room) ? raw.room : null;
     return { ...s, room };
+}
+
+/** The rounds of each kind of ammo, if the save has them (only known kinds, whole numbers, capped). */
+function ammoStock(raw: unknown): { stock?: Partial<Record<AmmoType, number>> } {
+    if (!isRecord(raw)) return {};
+    const stock: Partial<Record<AmmoType, number>> = {};
+    for (const t of AMMO_TYPES) if (raw[t] !== undefined) stock[t] = Math.min(Ammo[t].max, nonNegInt(raw[t]));
+    return { stock };
 }

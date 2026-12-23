@@ -37,12 +37,24 @@ export class PostProcessing {
         this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.2, 0.3, 7);
         const { bloom } = this, setSize = bloom.setSize;
         bloom.setSize = (w: number, h: number) => setSize.call(bloom, w / 2, h / 2);
-        // Safety net: clamp what feeds the bloom, so a single extreme or broken pixel (a glint,
-        // a NaN) can never bloom into a full-screen flash.
+        // Only what's brighter than the threshold blooms, and only by how much brighter (with a cap).
+        // The stock filter passes the whole pixel: the hazy sky round a low sun (≈ 10–24× white) then
+        // bloomed into a white-out over half the screen. A broken pixel (a NaN) never blooms.
         const hp = (this.bloom as unknown as { materialHighPassFilter: THREE.ShaderMaterial }).materialHighPassFilter;
-        hp.fragmentShader = hp.fragmentShader.replace(
-            'vec4 texel = texture2D( tDiffuse, vUv );',
-            'vec4 texel = texture2D( tDiffuse, vUv );\n\t\t\tif ( any( isnan( texel.rgb ) ) ) texel.rgb = vec3( 0.0 );\n\t\t\ttexel.rgb = min( texel.rgb, vec3( 30.0 ) );');
+        hp.fragmentShader = /* glsl */ `
+            precision highp float;
+            uniform sampler2D tDiffuse;
+            uniform float luminosityThreshold;
+            varying vec2 vUv;
+            void main() {
+                vec3 c = texture2D(tDiffuse, vUv).rgb;
+                if (any(isnan(c))) c = vec3(0.0);
+                float v = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+                // Soft knee, then a cap: a glow, never a flood.
+                float excess = max(v - luminosityThreshold, 0.0);
+                excess = excess * excess / (excess + 0.5 * luminosityThreshold + 1e-3);
+                gl_FragColor = vec4(c * (min(excess, 3.0) / v), 1.0);
+            }`;
         hp.needsUpdate = true;
         this.composer.addPass(this.bloom);
         const output = new OutputPass();
@@ -78,15 +90,16 @@ export class PostProcessing {
             .lerp(_c.setRGB(0.86, 0.93, 1.05), 1 - daylight)
             .lerp(_c.setRGB(0.9, 0.98, 0.88), gloom);
         // In a tunnel: sickly, drained colours, and the dark closing in from the edges.
-        this.grade.uSaturation.value = (0.66 + 0.16 * daylight) * (1 - 0.3 * gloom) * (1 - 0.6 * this.fading);
+        this.grade.uSaturation.value = (0.78 + 0.12 * daylight) * (1 - 0.22 * gloom) * (1 - 0.6 * this.fading);
         // Contrast darkens what's already dark until it's plain black: none of that at night.
-        this.grade.uContrast.value = 1 + 0.08 * daylight;
-        this.grade.uVignette.value = 0.24 + 0.14 * daylight + 0.3 * gloom + 0.35 * this.fading;
-        // The sky is very bright in HDR (≈ 2–8× white towards the sun; the disc is capped at 24),
-        // the ground ≈ 0.25. By day only the sun and its tight halo bloom — a soft glare, not a
-        // white-out; at night headlights, lamps and stars do.
-        this.bloom.threshold = 1.2 + 11 * daylight;
-        this.bloom.strength = (0.16 + 0.22 * (1 - daylight) + 0.1 * golden) * this.glare;
+        this.grade.uContrast.value = 1 + 0.04 * daylight;
+        this.grade.uVignette.value = 0.08 + 0.08 * daylight + 0.3 * gloom + 0.35 * this.fading;
+        // The sky is very bright in HDR (≈ 2–8× white towards the sun; the disc is capped at 16),
+        // the ground ≈ 0.25. By day only the sun and its tight halo bloom — a soft glow round it,
+        // not a white-out (the high-pass blooms only the excess, capped); at night headlights,
+        // lamps and stars do.
+        this.bloom.threshold = 1.2 + 7 * daylight;
+        this.bloom.strength = (0.14 + 0.14 * (1 - daylight) + 0.06 * golden) * this.glare;
     }
 
     /**

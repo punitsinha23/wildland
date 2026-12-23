@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { Firearms } from '@/onfoot/Firearms';
 import { DEFAULT_HIT, FOUND_GUN_IDS, FootGuns, isFoundGun } from '@/config/OnFootConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { ammoOrGun, pickupsInCell } from '@/gameplay/PickupPlacement';
+import { AMMO_PICKUP, ammoKind, ammoOfPickup, ammoOrGun, isAmmoPickup, pickupsInCell } from '@/gameplay/PickupPlacement';
+import { AMMO_TYPES, type AmmoType } from '@/config/Ammo';
+import type { FootGunId } from '@/config/OnFootConfig';
+
+/** The same rounds for every gun. */
+const all = (n: number) => () => n;
 import { TerrainGenerator } from '@/world/TerrainGenerator';
 import { sanitizeSavedRun } from '@/gameplay/SaveGame';
 import { newRunStats } from '@/gameplay/RunStats';
@@ -10,52 +15,84 @@ import { newRunStats } from '@/gameplay/RunStats';
 describe('found guns', () => {
     it('go straight into your hands, and you switch through all you carry', () => {
         const g = new Firearms();
-        g.reset(60);
+        g.reset(all(60));
         expect(g.take('shotgun')).toBe(true);
         expect(g.take('shotgun')).toBe(false);
         g.take('ak47');
         const seen = [g.gun.id];
-        for (let i = 0; i < 4; i++) { g.switchGun(60); seen.push(g.gun.id); }
+        for (let i = 0; i < 4; i++) { g.switchGun(all(60)); seen.push(g.gun.id); }
         expect(seen).toEqual(['ak47', 'shotgun', 'm4', 'pistol', 'ak47']);
     });
 
-    it('share the ammo you carry: heavy guns use more of it for each shot', () => {
+    it('each fires its own kind of ammo, one round a shot', () => {
         const g = new Firearms();
-        let ammo = 10;
-        g.reset(ammo);
+        const stock: Record<AmmoType, number> = { rifle: 3, pistol: 0, shells: 0, sniper: 2 };
+        const reserve = (id: FootGunId) => { const t = FootGuns[id].ammo; return t ? stock[t] : 0; };
+        g.reset(reserve);
         g.take('sniper');
-        expect(g.shots('sniper', ammo)).toBe(2);
+        expect(g.shots('sniper', reserve)).toBe(2);
         let fired = 0;
         for (let t = 0; t < 600; t++) {
-            const e = g.update(1 / 60, true, ammo);
-            if (e === 'fire') { fired++; ammo -= g.gun.rounds; }
+            const e = g.update(1 / 60, true, reserve);
+            if (e === 'fire') { fired++; stock[g.gun.ammo!] -= g.gun.rounds; }
             if (e === 'empty') break;
         }
-        expect([fired, ammo]).toEqual([2, 0]);
-        g.switchGun(3); // not enough for the sniper, but the M4 still fires
-        expect(g.next(3)).not.toBe('sniper');
+        expect([fired, stock.sniper, stock.rifle]).toEqual([2, 0, 3]); // the rifle rounds untouched
+        expect(g.next(reserve)).toBe('m4'); // no sniper rounds left, but the M4 still fires
+        stock.rifle = 0;
+        expect(g.next(reserve)).toBe('pistol'); // which never runs out
+    });
+
+    it('every gun has its kind of ammo, and only the pistol and melee weapons need none', () => {
+        expect(FootGuns.m4.ammo).toBe('rifle');
+        expect(FootGuns.ak47.ammo).toBe('rifle');
+        expect(FootGuns.uzi.ammo).toBe('pistol');
+        expect(FootGuns.deagle.ammo).toBe('pistol');
+        expect(FootGuns.sawnoff.ammo).toBe('shells');
+        expect(FootGuns.m82b.ammo).toBe('sniper');
+        for (const id of FOUND_GUN_IDS) expect(FootGuns[id].ammo === null).toBe(FootGuns[id].melee);
+        expect(FootGuns.pistol.ammo).toBeNull();
+        for (const id of FOUND_GUN_IDS) if (!FootGuns[id].melee) expect(FootGuns[id].rounds).toBe(1);
+    });
+
+    it('ammo boxes come in all four kinds, more rifle rounds out in the wild', () => {
+        for (const t of AMMO_TYPES) expect(ammoOfPickup(AMMO_PICKUP[t])).toBe(t);
+        const count = (town: boolean) => {
+            const n: Record<string, number> = {};
+            for (let i = 0; i < 1000; i++) { const k = ammoKind(i / 1000, town); n[k] = (n[k] ?? 0) + 1; }
+            return n;
+        };
+        const wild = count(false), town = count(true);
+        for (const t of AMMO_TYPES) expect(wild[t]).toBeGreaterThan(0);
+        expect(wild.rifle).toBeGreaterThan(town.rifle);
+        expect(town.sniper).toBeGreaterThan(wild.sniper);
+        // …and they really lie in the world.
+        const gen = new TerrainGenerator('alpha'), kinds = new Set<string>();
+        for (let cz = -20; cz < 20; cz++) for (let cx = -30; cx < 30; cx++) for (const p of pickupsInCell(gen, cx, cz, 0, 0)) if (isAmmoPickup(p.type)) kinds.add(p.type);
+        expect(kinds.size).toBe(4);
     });
 
     it('skip guns with nothing to fire, down to the pistol', () => {
         const g = new Firearms();
-        g.reset(0);
+        g.reset(all(0));
         g.take('uzi');
-        expect(g.switchGun(0)).toBe(true);
+        expect(g.switchGun(all(0))).toBe(true);
         expect(g.gun.id).toBe('pistol');
-        expect(g.switchGun(0)).toBe(false);
+        expect(g.switchGun(all(0))).toBe(false);
     });
 
     it('lie in the world where ammo would have been, and every kind can turn up', () => {
         const gen = new TerrainGenerator('alpha'), seen = new Set<string>();
         for (let cz = -20; cz < 20; cz++) for (let cx = -30; cx < 30; cx++) {
-            for (const p of pickupsInCell(gen, cx, cz, 0, 0)) if (p.id.startsWith('gun:') && p.type !== 'gun') seen.add(p.type);
+            for (const p of pickupsInCell(gen, cx, cz, 0, 0)) if (p.id.startsWith('gun:') && !isAmmoPickup(p.type)) seen.add(p.type);
         }
         expect(seen.size).toBeGreaterThan(10);
         const possible = new Set(Array.from({ length: 1000 }, (_, i) => ammoOrGun(0, i / 1000, true)));
         expect([...possible].sort()).toEqual(FOUND_GUN_IDS.filter((id) => !FootGuns[id].melee).sort()); // no melee weapons lying about yet
         expect(ammoOrGun(0.99, 0, true)).toBe('gun');
         expect(ammoOrGun(0.3, 0, true)).not.toBe('gun'); // in town
-        expect(ammoOrGun(0.3, 0, false)).toBe('gun'); // out in the wild
+        expect(ammoOrGun(0.5, 0, false)).toBe('gun'); // out in the wild
+        expect(ammoOrGun(0.2, 0, false)).not.toBe('gun'); // but guns turn up there too
     });
 
     it('are saved with the run; unknown ones are ignored', () => {
@@ -63,20 +100,20 @@ describe('found guns', () => {
         expect(sanitizeSavedRun(raw)!.weapons.found).toEqual(['sniper']);
         expect(sanitizeSavedRun({ ...raw, weapons: { hasGun: true, ammo: 5, grenades: 0 } })!.weapons.found).toBeUndefined();
         const g = new Firearms();
-        g.reset(60, ['sniper']);
+        g.reset(() => 60, ['sniper']);
         expect([g.has('sniper'), g.has('uzi'), g.gun.id]).toEqual([true, false, 'm4']);
     });
 
     it('melee weapons need no ammo and never reload', () => {
         const g = new Firearms();
-        g.reset(0);
+        g.reset(() => 0);
         g.take('katana');
         let swings = 0;
-        for (let t = 0; t < 300; t++) if (g.update(1 / 60, true, 0) === 'fire') swings++;
+        for (let t = 0; t < 300; t++) if (g.update(1 / 60, true, () => 0) === 'fire') swings++;
         expect(swings).toBeGreaterThanOrEqual(8); // two a second for five seconds, less taking it out
-        expect(g.reload(0)).toBe(false);
-        expect(g.loaded('katana', 0)).toBe(Infinity);
-        g.switchGun(0);
+        expect(g.reload(() => 0)).toBe(false);
+        expect(g.loaded('katana', () => 0)).toBe(Infinity);
+        g.switchGun(() => 0);
         expect(g.gun.id).toBe('pistol');
     });
 
@@ -90,11 +127,11 @@ describe('found guns', () => {
 
     it('test mode hands you any weapon, loaded, as often as you like', () => {
         const g = new Firearms();
-        g.reset(300);
+        g.reset(() => 300);
         g.holster();
         for (const id of ['m82b', 'katana', 'm4', 'm82b'] as const) {
             g.tryOut(id);
-            expect([g.gun.id, g.holstered, g.loaded(id, 300) >= FootGuns[id].magazine]).toEqual([id, false, true]);
+            expect([g.gun.id, g.holstered, g.loaded(id, () => 300) >= FootGuns[id].magazine]).toEqual([id, false, true]);
         }
     });
 

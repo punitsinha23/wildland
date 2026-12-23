@@ -1,12 +1,15 @@
 import { FOOT_GUN_IDS, FootGuns, type FootGun, type FootGunId, type FoundGunId } from '@/config/OnFootConfig';
 
+/** Rounds carried for a gun (of the ammo kind it fires). */
+export type Reserve = (id: FootGunId) => number;
+
 /** What the trigger did this frame. */
 export type GunEvent = 'fire' | 'reload' | 'empty' | null;
 
 /**
  * The guns carried on foot (the M4, the pistol and any found): magazines, rate of fire and reloading
- * (no graphics, no targets). `reserve` is all the ammo carried, what's in the magazines included; every
- * gun but the pistol uses it, and the caller takes `rounds` off for each shot. The pistol only ever
+ * (no graphics, no targets). `reserve` says how many rounds are carried for a gun (of its own ammo kind,
+ * what's in the magazines included); the caller takes `rounds` off for each shot. The pistol only ever
  * needs reloading. They can be put away to run faster.
  */
 export class Firearms {
@@ -42,11 +45,11 @@ export class Firearms {
     }
 
     /** Full magazines; the M4 in hand if there's anything to put in it. `found`: the guns found before (a saved game). */
-    reset(reserve: number, found: readonly FoundGunId[] = []): void {
+    reset(reserve: Reserve, found: readonly FoundGunId[] = []): void {
         this.mags = fullMags();
         this.found = new Set(found);
         this.trying = null;
-        this.active = reserve > 0 ? 'm4' : 'pistol';
+        this.active = reserve('m4') > 0 ? 'm4' : 'pistol';
         this.cooldown = this.reloadLeft = this.bloom = 0;
         this.away = false;
     }
@@ -77,7 +80,7 @@ export class Firearms {
     }
 
     /** Take the gun out again (the pistol if it has nothing to fire). */
-    draw(reserve: number): void {
+    draw(reserve: Reserve): void {
         this.away = false;
         if (!this.fires(this.active, reserve)) this.active = 'pistol';
         this.reloadLeft = 0;
@@ -85,21 +88,21 @@ export class Firearms {
     }
 
     /** Shots there's ammo for in all. */
-    shots(id: FootGunId, reserve: number): number { return FootGuns[id].unlimited ? Infinity : Math.floor(reserve / FootGuns[id].rounds); }
-    private fires(id: FootGunId, reserve: number): boolean { return this.shots(id, reserve) > 0; }
+    shots(id: FootGunId, reserve: Reserve): number { return FootGuns[id].unlimited ? Infinity : Math.floor(reserve(id) / Math.max(1, FootGuns[id].rounds)); }
+    private fires(id: FootGunId, reserve: Reserve): boolean { return this.shots(id, reserve) > 0; }
 
     /** Shots in a gun's magazine (never more than there's ammo for). */
-    loaded(id: FootGunId, reserve: number): number { return FootGuns[id].melee ? Infinity : Math.min(this.mags[id], this.shots(id, reserve)); }
+    loaded(id: FootGunId, reserve: Reserve): number { return FootGuns[id].melee ? Infinity : Math.min(this.mags[id], this.shots(id, reserve)); }
 
     /** Left behind (dropped from the bag). The M4 and the pistol stay. Something else goes in your hands if it was that one. */
-    drop(id: FoundGunId, reserve: number, order?: readonly FootGunId[]): boolean {
+    drop(id: FoundGunId, reserve: Reserve, order?: readonly FootGunId[]): boolean {
         if (!this.found.delete(id)) return false;
         if (this.active === id) this.takeOut(this.next(reserve, order) ?? 'pistol');
         return true;
     }
 
     /** Take this one out (picked in the bag). False if you don't carry it or there's nothing to fire. */
-    hold(id: FootGunId, reserve: number): boolean {
+    hold(id: FootGunId, reserve: Reserve): boolean {
         if (!this.has(id) || !this.fires(id, reserve)) return false;
         if (this.active !== id || this.away) this.takeOut(id);
         this.away = false;
@@ -107,7 +110,7 @@ export class Firearms {
     }
 
     /** The next gun you carry with something to fire, or null. `order`: the bag's (else the usual one). */
-    next(reserve: number, order: readonly FootGunId[] = FOOT_GUN_IDS): FootGunId | null {
+    next(reserve: Reserve, order: readonly FootGunId[] = FOOT_GUN_IDS): FootGunId | null {
         const all = order.includes(this.active) ? order : [this.active, ...order], from = all.indexOf(this.active);
         for (let i = 1; i < all.length; i++) {
             const id = all[(from + i) % all.length];
@@ -117,7 +120,7 @@ export class Firearms {
     }
 
     /** On to the next gun. False when none of the others has anything to fire. */
-    switchGun(reserve: number, order?: readonly FootGunId[]): boolean {
+    switchGun(reserve: Reserve, order?: readonly FootGunId[]): boolean {
         const next = this.next(reserve, order);
         if (!next) return false;
         this.takeOut(next);
@@ -132,7 +135,7 @@ export class Firearms {
     }
 
     /** Start reloading, if there's room in the magazine and something to fill it with. */
-    reload(reserve: number): boolean {
+    reload(reserve: Reserve): boolean {
         const g = this.gun, have = this.loaded(g.id, reserve);
         if (this.away || this.reloading || have >= g.magazine || this.shots(g.id, reserve) <= have) return false;
         this.reloadLeft = g.reloadSeconds;
@@ -140,7 +143,7 @@ export class Firearms {
     }
 
     /** Per frame. An empty magazine reloads by itself. */
-    update(dt: number, trigger: boolean, reserve: number): GunEvent {
+    update(dt: number, trigger: boolean, reserve: Reserve): GunEvent {
         if (this.away) return null;
         const g = this.gun;
         this.cooldown -= dt;
