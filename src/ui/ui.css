@@ -160,6 +160,10 @@ kbd {
     color: #f2e6d0; font: 700 11px var(--ui-font); text-shadow: 0 1px 3px #000; pointer-events: none; }
 .hud .rival-marker .icon { width: 22px; height: 22px; filter: drop-shadow(0 0 3px #000); }
 .hud .rival-marker.hostile { color: #ff5a45; z-index: 1; }
+/* Someone on foot: a dot where the car would be. */
+.hud .rival-marker .foot-dot { display: none; width: 12px; height: 12px; margin: 5px 0; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.55), 0 0 4px #000; }
+.hud .rival-marker.on-foot .icon { display: none; }
+.hud .rival-marker.on-foot .foot-dot { display: block; }
 .hud.has-rivals .toast { top: 84px; }
 .hud .marker[hidden], .hud .marker-label[hidden] { display: none; }
 /* Target reticle: positioned at the target with a transform; the box is centred on its origin. */

@@ -55,7 +55,7 @@ interface HurtBatch { dmg: number; slow: number; att: number; grabs: number[] }
 const emptyFx = () => ({ hits: [] as number[], wounds: [] as number[], lands: [] as number[], booms: [] as number[], nades: [] as number[] });
 
 /** A friend on the compass (same shape as the HUD's rival entries, plus a colour). */
-export interface FriendMarker { id: number; bearing: number; distance: number; hostile: boolean; friend: string }
+export interface FriendMarker { id: number; bearing: number; distance: number; hostile: boolean; friend: string; /** Walking (not at a wheel or in a passenger seat): a dot, not a car. */ onFoot: boolean }
 
 /**
  * Multiplayer inside the running game (MP1): send our car ~20×/s, draw everyone else's
@@ -223,7 +223,7 @@ export class NetPlay {
         for (const r of this.remotes.values()) {
             if (!r.shown) continue;
             const dx = r.world.x - carWX, dz = r.world.z - carWZ;
-            out.push({ id: -r.id, bearing: bearing(dx, dz), distance: Math.hypot(dx, dz), hostile: false, friend: r.color });
+            out.push({ id: -r.id, bearing: bearing(dx, dz), distance: Math.hypot(dx, dz), hostile: false, friend: r.color, onFoot: r.onFoot && r.rides === null });
         }
         return out;
     }

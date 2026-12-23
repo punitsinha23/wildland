@@ -45,7 +45,7 @@ export interface HudState {
     /** Where the player is (WORLD) and what's around them, for the minimap. */
     map: Pick<MinimapView, 'x' | 'z' | 'renderX' | 'renderZ' | 'zombies' | 'buildings'>;
     /** Rival survivors to show on the compass; `hostile` = after you right now. */
-    rivals: { id: number; bearing: number; distance: number; hostile: boolean; friend?: string }[];
+    rivals: { id: number; bearing: number; distance: number; hostile: boolean; friend?: string; /** Walking: a dot instead of a car. */ onFoot?: boolean }[];
     /** Something to steer towards (nearest fuel when low), shown on the compass; null hides it. */
     target: { bearing: number; distance: number; icon: IconName } | null;
     /** Anything to shoot with? null: no gun yet. (For the crosshair.) */
@@ -380,7 +380,7 @@ export class HUD {
         });
     }
 
-    /** A car on the compass for each rival, with its distance: red when it's after you. At the edge = behind or off to that side. */
+    /** A car (or a dot, for someone on foot) on the compass for each rival, with its distance: red when it's after you. At the edge = behind or off to that side. */
     private updateRivalMarkers(rivals: HudState['rivals'], bearing: number): void {
         for (const [id, m] of this.rivalMarkers) {
             if (rivals.some((r) => r.id === id)) continue;
@@ -394,13 +394,14 @@ export class HUD {
             let m = this.rivalMarkers.get(r.id);
             if (!m) {
                 const label = h('span', {});
-                m = { el: h('div', { class: 'rival-marker' }, icon('car'), label), label };
+                m = { el: h('div', { class: 'rival-marker' }, icon('car'), h('i', { class: 'foot-dot' }), label), label };
                 this.compass.after(m.el);
                 this.rivalMarkers.set(r.id, m);
             }
             const off = ((r.bearing - bearing + 540) % 360) - 180; // −180..180
             m.el.style.transform = `translateX(${Math.max(-limit, Math.min(limit, off * PX_PER_DEG))}px)`;
             m.el.classList.toggle('hostile', r.hostile);
+            m.el.classList.toggle('on-foot', !!r.onFoot);
             // A friend in multiplayer: their colour.
             m.el.classList.toggle('friend', !!r.friend);
             if (r.friend) m.el.style.setProperty('--friend', r.friend);
