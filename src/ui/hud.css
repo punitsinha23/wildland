@@ -100,6 +100,14 @@
 .hud .clock-left i { font-style: normal; }
 .hud .clock.soon .clock-left { color: #ff6a58; }
 body:not(.touch) .hud .kill-feed { top: 108px; }
+/* Battle: the zone, under the clock (the kill feed moves down for it). */
+.hud .zone-line { position: absolute; right: var(--hud-edge); top: 98px; display: flex; align-items: center; gap: 7px; padding: 0 8px; font: 400 16px/1.2 var(--hud-font); white-space: nowrap; color: #cfe6ff; }
+.hud .zone-line[hidden] { display: none; }
+.hud .zone-line .icon { width: 18px; height: 18px; color: #5ab4ff; }
+.hud .zone-line.outside { color: #ff6a58; animation: zone-blink 1s ease-in-out infinite; }
+.hud .zone-line.outside .icon { color: #ff6a58; }
+@keyframes zone-blink { 50% { opacity: 0.55; } }
+body:not(.touch) .hud.has-zone .kill-feed { top: 142px; }
 
 /* ---------- bottom left: the map; bottom middle: what the survivor says ---------- */
 .hud .minimap { position: absolute; left: var(--hud-edge); bottom: var(--hud-edge); width: var(--map-size, 186px); height: var(--map-size, 186px); pointer-events: auto; cursor: pointer; }
@@ -238,6 +246,8 @@ body:not(.touch) .hud .kill-feed { top: 108px; }
 .touch .hud { --map: min(calc(var(--map-size, 186px) * 0.6), 30vh); }
 .touch .hud .minimap { left: auto; bottom: auto; right: max(16px, env(safe-area-inset-right)); top: 58px; width: var(--map); height: var(--map); }
 .touch .hud .kill-feed { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: 112px; }
+.touch .hud .zone-line { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: 86px; font-size: 14px; }
+.touch .hud.has-zone .kill-feed { top: 124px; }
 /* Left of the map, above the kill feed; only how long is left. */
 .touch .hud .clock { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: 58px; gap: 5px; padding: 0 4px; }
 .touch .hud .clock b, .touch .hud .clock-left i { display: none; }

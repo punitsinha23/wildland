@@ -39,6 +39,8 @@ import { PickupField } from '@/gameplay/PickupField';
 import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
 import { RespawnConfig, respawnSpot } from '@/gameplay/Respawn';
 import { Battle, BattleConfig } from '@/gameplay/Battle';
+import { outside, Zone, ZoneConfig, type ZoneState } from '@/gameplay/Zone';
+import { ZoneWall } from '@/gameplay/ZoneWall';
 import { blastDamage, killCredit, PvpConfig, ramDamage, ramming, type LastHit } from '@/gameplay/Pvp';
 import { RemotePlayer, seatOf, type Ride } from '@/net/RemotePlayer';
 import { baseValue } from '@/gameplay/Progression';
@@ -109,6 +111,8 @@ const _to = new THREE.Vector3();
 const DOWN = { x: 0, y: -1, z: 0 };
 /** Multiplayer: start spots by seat, metres to the side of the spawn point (cars side by side). */
 const SEAT_OFFSETS = [0, 6, -6, 12];
+/** The battle zone's colour on the HUD. */
+const ZONE_BLUE = '#5ab4ff';
 
 /**
  * `wrecked`: co-op, dead for a few seconds before coming back (the match goes on).
@@ -323,6 +327,18 @@ export class Game {
     private battleOver = false;
     /** Out of a battle: the player we're watching. */
     private watching = -1;
+    /** Battle: the shrinking circle, when its clock started (performance.now ms), and how it stands now. */
+    private zone: Zone | null = null;
+    private zoneStart: number | null = null;
+    private zoneState: ZoneState | null = null;
+    private zoneWall: ZoneWall | null = null;
+    /** Phase and shrinking/waiting last frame, for the announcements. */
+    private zoneStep = '';
+    /** Zone damage not yet shown (flash, sound), and when it last hurt us (real s), to blame it for the end. */
+    private zoneBite = 0;
+    private zoneHurtAt = -Infinity;
+    /** Shots fired and grenades thrown this match: sent with our car, so in a battle a shot gives us away. */
+    private shotsFired = 0;
     /** Multiplayer: we were running the world last frame (to notice becoming host mid-match). */
     private wasHost = false;
     /** Where this match starts (WORLD), when not the world's own spawn: a saved co-op world carried on. */
@@ -546,13 +562,19 @@ export class Game {
         this.battle = match.mode === 'battle' ? new Battle(session.players.map((p) => p.id)) : null;
         this.battleOver = false;
         this.watching = -1;
+        this.zone = match.mode === 'battle'
+            ? new Zone(match.seed, this.matchSpawn ?? { x: this.spawnWX, z: this.spawnWZ }, (x, z) => this.world.generator.isUnderwater(x, z))
+            : null;
+        this.zoneStart = null;
+        this.zoneState = null;
+        this.zoneStep = '';
         this.wasHost = session.isHost;
         this.rivals.clear();
         this.found.enabled = false; // everyone has their own car and no other: wrecked, you're on foot for good
         this.net = new NetPlay(session, match, {
             scene: this.scene, physics: this.physics, origin: this.world.origin, camera: this.camera,
             surfaceAt: (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y),
-            vehicle: () => this.vehicle, health: () => this.lifeLeft, car: () => ({ v: this._vehicleId, n: this.trades, f: this.stats.fuel }),
+            vehicle: () => this.vehicle, health: () => this.lifeLeft, car: () => ({ v: this._vehicleId, n: this.trades, f: this.stats.fuel, sh: this.shotsFired }),
             ride: () => ({ root: this.vehicle.root, body: this.vehicle.body, seat: vehicleDef(this._vehicleId).driver, speed: this.walker ? 0 : this.vehicle.physics.speed }),
             foot: () => this.footState(),
             bodies: {
@@ -565,6 +587,15 @@ export class Game {
                 onShot: (gun, muzzle, yaw, pitch, car) => this.friendShot(gun, muzzle, yaw, pitch, car),
             },
             dayNight: this.dayNight, weather: this.weather, zombies: () => this.zombies,
+            zoneClock: {
+                get: () => this.zone && this.zoneStart !== null ? (performance.now() - this.zoneStart) / 1000 : null,
+                set: (t) => {
+                    if (!this.zone) return;
+                    const start = performance.now() - t * 1000;
+                    // Follow the host's clock, but don't jitter over the odd late message.
+                    if (this.zoneStart === null || Math.abs(start - this.zoneStart) > 1000) this.zoneStart = start;
+                },
+            },
         });
         this.pickups.setAbundance(this.itemAbundance); // a match has more to find
         this.net.onMessage = (from, m) => this.netMessage(from, m);
@@ -721,6 +752,8 @@ export class Game {
                     if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
                 }
                 const weapon = typeof m.w === 'string' ? m.w.slice(0, 24) : '?';
+                // Whoever hit us shows on our map for a moment, however far away they are.
+                this.net.reveal(from, true);
                 this.lastAttack = { by: from, weapon, at: this.time.elapsedReal };
                 if (Number.isFinite(m.x) && Number.isFinite(m.z)) {
                     // Hit arrow: where the attacker is, relative to where we're facing.
@@ -802,6 +835,10 @@ export class Game {
         this.found.enabled = true;
         this.spawnSeat = 0;
         this.battle = null;
+        this.zone = null;
+        this.zoneStart = null;
+        this.zoneState = null;
+        this.zoneWall?.update(null, 0, 0);
         this.matchSpawn = null;
         this.pickups.setAbundance(this.itemAbundance); // back to single-player amounts
     }
@@ -1096,6 +1133,12 @@ export class Game {
         const base = this.matchSpawn ?? { x: this.spawnWX, z: this.spawnWZ };
         let wx = base.x + (SEAT_OFFSETS[this.spawnSeat] ?? 0), wz = base.z, yaw = 0;
         if (this.matchSpawn && this.world.generator.isUnderwater(wx, wz)) ({ x: wx, z: wz } = this.world.generator.dryNear(wx, wz));
+        if (this.zone && this.net && !saved) {
+            // Battle: everyone starts somewhere else round the circle, facing the middle, on a trail or flat ground near their spot.
+            const s = this.zone.spawn(this.net.match.seed, this.spawnSeat);
+            ({ x: wx, z: wz } = this.world.generator.findSpawn(s.x, s.z, 60, 6));
+            yaw = s.yaw;
+        }
         if (saved) {
             Object.assign(this.stats, structuredClone(saved.stats), { inventory: Object.assign(inv, saved.stats.inventory) });
             this.weapons.restore({ ...saved.weapons, activeWeaponId: saved.activeWeaponId });
@@ -1194,7 +1237,7 @@ export class Game {
             const killer = this.net.who(by);
             this.hud.feed([{ text: killer.name, color: killer.color }, { text: ' wrecked ' }, { text: victim.name, color: victim.color }, { text: ` · ${how}` }]);
         } else {
-            this.hud.feed([{ text: victim.name, color: victim.color }, { text: how === 'Out of fuel' ? ' ran out of fuel' : how === 'Killed' ? ' was killed' : ' was wrecked' }]);
+            this.hud.feed([{ text: victim.name, color: victim.color }, { text: how === 'Out of fuel' ? ' ran out of fuel' : how === 'Zone' ? ' was caught outside the zone' : how === 'Killed' ? ' was killed' : ' was wrecked' }]);
         }
     }
 
@@ -1289,7 +1332,9 @@ export class Game {
         // Tell everyone (kill feed); in PvP the last player to hurt us recently gets the kill.
         const killed = this.footHealth <= 0;
         const credit = this.net.battle && (killed || this.stats.health <= 0) ? killCredit(this.lastAttack, this.time.elapsedReal) : null;
-        const how = credit ? credit.weapon : killed ? 'Killed' : this.stats.health <= 0 ? 'Wrecked' : 'Out of fuel';
+        const byZone = this.battle !== null && this.time.elapsedReal - this.zoneHurtAt < 2;
+        const how = credit ? credit.weapon : byZone ? 'Zone' : killed ? 'Killed' : this.stats.health <= 0 ? 'Wrecked' : 'Out of fuel';
+        if (byZone && !credit) reason = 'Caught outside the zone';
         this.net.session.send({ k: 'down', by: credit?.by ?? -1, w: how });
         this.feedDown(this.net.session.myId, credit?.by ?? -1, how);
         if (credit) reason = `${killed ? 'Killed' : 'Wrecked'} by ${this.net.who(credit.by).name}`;
@@ -1321,6 +1366,60 @@ export class Game {
         net.session.send({ k: 'over', order });
         net.session.end(); // the room goes back to the lobby
         this.finishBattle(order);
+    }
+
+    /** Battle: the shrinking circle: its clock, the wall, the announcements, and the harm outside it. */
+    private updateZone(): void {
+        const zone = this.zone;
+        if (!zone || this.battleOver) {
+            this.zoneWall?.update(null, 0, 0);
+            this.zoneState = null;
+            return;
+        }
+        if (this.zoneStart === null) {
+            if (this._state !== 'playing') return; // starts once we're in; the host's clock takes over from there
+            this.zoneStart = performance.now();
+        }
+        const now = performance.now(), st = zone.at((now - this.zoneStart) / 1000), o = this.world.origin;
+        this.zoneState = st;
+        this.zoneWall ??= new ZoneWall(this.scene);
+        this.zoneWall.update({ x: o.toRenderX(st.now.x), z: o.toRenderZ(st.now.z), r: st.now.r }, this.camera.position.y, now / 1000);
+
+        const step = `${st.phase}:${st.shrinking}`;
+        if (step !== this.zoneStep) {
+            const first = this.zoneStep === '';
+            this.zoneStep = step;
+            if (first) this.hud.toast('Stay inside the blue circle — it shrinks', 3.5, 'zone', ZONE_BLUE);
+            else if (st.shrinking) { this.hud.toast('The zone is closing in!', 3, 'zone', ZONE_BLUE); this.audio?.warning(); }
+            else if (st.phase < ZoneConfig.phases.length) this.hud.toast('Zone closed — the next circle is on the map', 3, 'zone', ZONE_BLUE);
+            else this.hud.toast('The zone is gone — last one standing wins', 3.5, 'zone', ZONE_BLUE);
+        }
+
+        // Outside it you lose health (paused too: in a match the world goes on).
+        if ((this._state !== 'playing' && this._state !== 'paused') || this.cheats.invincible) return;
+        const p = this.me;
+        if (outside(st.now, o.toWorldX(p.x), o.toWorldZ(p.z)) <= 0) return;
+        const dmg = st.damage * Math.min(0.1, this.time.realDt);
+        this.zoneHurtAt = this.time.elapsedReal;
+        if (this.walker) this.footHealth = Math.max(0, this.footHealth - dmg);
+        else this.stats.health = Math.max(0, this.stats.health - dmg);
+        this.zoneBite += dmg;
+        if (this.zoneBite >= 0.03) {
+            this.events.emit('damage', this.walker ? { amount: this.zoneBite, health: this.footHealth, player: true } : { amount: this.zoneBite, health: this.stats.health });
+            this.zoneBite = 0;
+        }
+    }
+
+    /** The zone line on the HUD, and the circles for the map (null outside a battle). */
+    private zoneHud(wx: number, wz: number): { text: string; outside: boolean; now: ZoneState['now']; next: ZoneState['next'] } | null {
+        const st = this.zoneState;
+        if (!st) return null;
+        const out = outside(st.now, wx, wz), secs = Math.ceil(st.secondsLeft);
+        const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+        const text = out > 0 && this._state !== 'spectating' ? `Outside the zone · ${Math.ceil(out)} m`
+            : st.secondsLeft <= 0 ? 'Zone gone'
+            : st.shrinking ? `Zone closing · ${clock}` : `Zone shrinks in ${clock}`;
+        return { text, outside: out > 0 && this._state !== 'spectating', now: st.now, next: st.next };
     }
 
     /** The battle is over (`order`: winner first): pay the winner, freeze, show the results. */
@@ -1880,6 +1979,7 @@ export class Game {
         const gun = this.weapons.weapon;
         const fired = this.weapons.update(dt, aim, trigger);
         if (fired) {
+            this.shotsFired++;
             this.audio?.gunshot(gun.shot === 'bullet' && gun.fireRate >= 4 ? 'rifle' : 'heavy');
             // Grenades and rockets do their damage when they land (see detonate).
             if (rival && gun.shot === 'bullet') this.rivals.hurt(rival, Math.max(1, gun.damage), true);
@@ -1918,7 +2018,7 @@ export class Game {
 
         if (this.input.consumePressed('grenade')) {
             if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for a red glow', 2, 'grenade');
-            else this.weapons.throw(this.grenadeTarget());
+            else { this.weapons.throw(this.grenadeTarget()); this.shotsFired++; }
         }
         for (const p of this.weapons.updateGrenades(dt, (x, z) => this.groundNearCar(x, z))) this.detonate(p.x, p.y, p.z, p.kind, p.radius);
     }
@@ -2523,6 +2623,7 @@ export class Game {
             else if (!host && this.wasHost) this.zombies?.clear(); // someone else runs it now: draw theirs
             this.wasHost = host;
             this.checkBattle();
+            this.updateZone();
         }
         let watched: RemotePlayer | null = null;
         if (this._state === 'spectating') {
@@ -2679,6 +2780,7 @@ export class Game {
             const hurt = this.footHealth < 0.3;
             if (playing && hurt && !this.wasHurt) this.speak('hurt');
             this.wasHurt = hurt;
+            const zoneLine = this.zoneHud(carWX, carWZ);
             this.hud.update({
                 speedKmh: Math.abs(speed) * 3.6,
                 gear,
@@ -2713,11 +2815,17 @@ export class Game {
                 repairKey: keyLabel(this.input.bindings.useRepair[0]),
                 touch: !!this.touch,
                 bearing: compassBearing(this.bearingDir.x, this.bearingDir.z),
+                zone: zoneLine,
                 map: {
-                    x: carWX, z: carWZ, renderX: p.x, renderZ: p.z, zombies: this.blips,
+                    x: carWX, z: carWZ, renderX: p.x, renderZ: p.z, zombies: this.blips, zone: zoneLine,
                     buildings: [this.houses?.obstacles ?? [], this.town?.obstacles ?? [], this.colonies?.obstacles ?? []],
                 },
-                target: this.guide ? {
+                // Outside the zone: the way back in comes first.
+                target: zoneLine?.outside ? {
+                    icon: 'zone' as const,
+                    bearing: compassBearing(zoneLine.now.x - carWX, zoneLine.now.z - carWZ),
+                    distance: Math.max(0, Math.hypot(zoneLine.now.x - carWX, zoneLine.now.z - carWZ) - zoneLine.now.r),
+                } : this.guide ? {
                     icon: this.guide.icon,
                     bearing: compassBearing(this.guide.x - carWX, this.guide.z - carWZ),
                     distance: Math.hypot(this.guide.x - carWX, this.guide.z - carWZ),
@@ -3412,7 +3520,7 @@ export class Game {
             if (swap()) this.hud.toast(`Out of ${was.ammo ? Ammo[was.ammo].name.toLowerCase() : 'rounds'} — ${guns.gun.name} out`, 2, 'ammo', was.ammo ? ammoCss(was.ammo) : undefined);
         }
         else if (event === 'fire') {
-            if (guns.gun.melee) this.audio?.swing(); else this.audio?.footShot(guns.gun.sound);
+            if (guns.gun.melee) this.audio?.swing(); else { this.audio?.footShot(guns.gun.sound); this.shotsFired++; }
             this.shootFrom(w);
         }
 
@@ -3427,6 +3535,7 @@ export class Game {
                 const hit = this.physics.castRay(eye, dir, reach, this.ownBody);
                 const to = new THREE.Vector3().copy(eye).addScaledVector(dir, Math.max(1, (hit?.distance ?? reach) - 0.4));
                 this.weapons.throw(to, _from.copy(eye).addScaledVector(dir, 0.4));
+                this.shotsFired++;
             }
         }
         for (const p of this.weapons.updateGrenades(dt, (x, z) => this.groundNearCar(x, z))) this.detonate(p.x, p.y, p.z, p.kind, p.radius);

@@ -34,6 +34,8 @@ export interface MinimapView {
     buildings: readonly (readonly Obstacle[])[];
     renderX: number;
     renderZ: number;
+    /** Battle: the zone now and the circle it's closing to (WORLD). */
+    zone?: { now: { x: number; z: number; r: number }; next: { x: number; z: number; r: number } } | null;
 }
 
 interface Tile { canvas: HTMLCanvasElement; used: number }
@@ -215,6 +217,22 @@ export class Minimap {
                 ctx.arc(view.zombies[i], view.zombies[i + 1], r, 0, Math.PI * 2);
             }
             ctx.fill();
+        }
+        // Battle zone: blue haze outside it, its edge, and the next circle in white.
+        if (view.zone) {
+            const { now, next } = view.zone, line = (1.6 * this.dpr) / scale;
+            ctx.beginPath();
+            ctx.rect(-reach, -reach, reach * 2, reach * 2);
+            ctx.moveTo(now.x - view.x + Math.max(0, now.r), now.z - view.z);
+            ctx.arc(now.x - view.x, now.z - view.z, Math.max(0, now.r), 0, Math.PI * 2, true);
+            ctx.fillStyle = 'rgba(40,120,255,0.22)'; ctx.fill('evenodd');
+            ctx.lineWidth = line * 1.4; ctx.strokeStyle = '#5ab4ff';
+            ctx.beginPath(); ctx.arc(now.x - view.x, now.z - view.z, Math.max(0, now.r), 0, Math.PI * 2); ctx.stroke();
+            if (next.r < now.r - 0.5) {
+                ctx.setLineDash([line * 4, line * 3]); ctx.lineWidth = line; ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+                ctx.beginPath(); ctx.arc(next.x - view.x, next.z - view.z, Math.max(0, next.r), 0, Math.PI * 2); ctx.stroke();
+                ctx.setLineDash([]);
+            }
         }
         ctx.restore();
 

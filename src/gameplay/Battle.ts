@@ -6,6 +6,14 @@
 export const BattleConfig = {
     /** Coins for winning a battle (on top of the coins for each player wrecked). */
     winCoins: 100,
+    /** Other players' name tags show only this close (m): no spotting anyone across the map. */
+    tagRange: 35,
+    /** Other players show on the compass and the map only this close (m). */
+    radarRange: 120,
+    /** Firing a gun or throwing a grenade gives you away: on the compass and map of everyone this close (m)… */
+    shotRevealRange: 1000,
+    /** …for this long (s) after the last shot. Hitting someone shows you to them wherever you are. */
+    shotRevealSeconds: 6,
 };
 
 export class Battle {

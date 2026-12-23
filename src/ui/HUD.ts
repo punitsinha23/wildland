@@ -44,7 +44,9 @@ export interface HudState {
     /** Compass bearing of the view in degrees: 0 = north (−Z), 90 = east (+X). */
     bearing: number;
     /** Where the player is (WORLD) and what's around them, for the minimap. */
-    map: Pick<MinimapView, 'x' | 'z' | 'renderX' | 'renderZ' | 'zombies' | 'buildings'>;
+    map: Pick<MinimapView, 'x' | 'z' | 'renderX' | 'renderZ' | 'zombies' | 'buildings' | 'zone'>;
+    /** Battle: the zone line ("Zone shrinks in 0:42"), red when you're outside it; null hides it. */
+    zone?: { text: string; outside: boolean } | null;
     /** Rival survivors to show on the compass; `hostile` = after you right now. */
     rivals: { id: number; bearing: number; distance: number; hostile: boolean; friend?: string; /** Walking: a dot instead of a car. */ onFoot?: boolean }[];
     /** Something to steer towards (nearest fuel when low), shown on the compass; null hides it. */
@@ -123,6 +125,8 @@ export class HUD {
     private clockLeft = h('span', { class: 'clock-left' });
     private clock = h('div', { class: 'clock plate', title: 'Time of day, and how long until it changes' }, this.clockIcon, this.clockTime, this.clockLeft);
     private goal = h('div', { class: 'goal plate' });
+    private zoneText = h('span', {});
+    private zoneEl = h('div', { class: 'zone-line plate', title: 'Battle zone: stay inside the blue circle' }, icon('zone'), this.zoneText);
     /** Called when a prompt with `use` is tapped. */
     onUse?: (item: 'fuel' | 'repair') => void;
     /** Called when the on-screen pause button is clicked. */
@@ -199,6 +203,7 @@ export class HUD {
         this.compass.append(this.strip);
         this.refuelBar.hidden = true;
         this.spectateEl.hidden = true;
+        this.zoneEl.hidden = true;
         this.tipEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); this.tipTimer = Math.min(this.tipTimer, 0.01); });
         this.buildCompass();
         new ResizeObserver(() => { this.compassHalf = this.compass.clientWidth / 2; }).observe(this.compass); // narrower on phones
@@ -215,6 +220,7 @@ export class HUD {
             this.markerLabel,
             h('div', { class: 'tally' }, h('div', { class: 'counts plate' }, this.distance, this.nights, this.kills, this.coins, this.xp), fullscreenButton('pause-btn'), this.pauseBtn),
             this.clock,
+            this.zoneEl,
             h('div', { class: 'hud-left' },
                 h('div', { class: 'vitals plate' }, this.playerMeter.el, this.staminaMeter.el, this.fuelMeter.el, this.healthMeter.el),
                 this.goal,
@@ -345,6 +351,12 @@ export class HUD {
         this.set('kills', s.kills, (v) => { this.killCount.textContent = String(v); });
         this.set('distance', formatDistance(s.distance), (v) => { this.distanceCount.textContent = String(v); });
         this.set('nights', s.nights, (v) => { this.nightCount.textContent = String(v); });
+        this.set('zone', s.zone ? `${s.zone.outside ? 1 : 0}|${s.zone.text}` : '', () => {
+            this.zoneEl.hidden = !s.zone;
+            this.el.classList.toggle('has-zone', !!s.zone);
+            this.zoneEl.classList.toggle('outside', !!s.zone?.outside);
+            this.zoneText.textContent = s.zone?.text ?? '';
+        });
         const { night, seconds } = s.clock;
         this.set('clock', s.clock.time, (v) => { this.clockTime.textContent = String(v); });
         this.set('night', night ? 1 : 0, () => {

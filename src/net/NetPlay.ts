@@ -11,6 +11,7 @@ import { packCar, PLAYER_COLORS, unpackCar, type FootState, type GameMsg, type M
 import { RemoteCars, RemotePlayer, type RemoteBodies, type Ride } from '@/net/RemotePlayer';
 import type { CarHits, ZombieManager, ZombieReport, ZombieTarget } from '@/gameplay/zombies/ZombieManager';
 import type { FriendPlace } from '@/gameplay/Respawn';
+import { BattleConfig } from '@/gameplay/Battle';
 
 /** Own car updates per second while driving, and while paused / on the game-over screen. */
 const SEND_HZ = 20;
@@ -36,7 +37,7 @@ export interface NetPlayDeps {
     vehicle: () => Vehicle;
     health: () => number;
     /** Which vehicle it is, how often we've traded cars, and its fuel. */
-    car: () => { v: string; n: number; f: number };
+    car: () => { v: string; n: number; f: number; /** Shots fired and grenades thrown so far. */ sh: number };
     /** The same car, for friends who are passengers in it. */
     ride: () => Ride;
     /** Ourselves out of the car (WORLD), or null at the wheel. */
@@ -47,6 +48,8 @@ export interface NetPlayDeps {
     weather: Weather;
     /** The horde (the host runs it and sends it out). */
     zombies: () => ZombieManager | undefined;
+    /** Battle: seconds since the zone started (null: no zone, or not started yet). Guests set it from the host's. */
+    zoneClock?: { get: () => number | null; set: (t: number) => void };
 }
 
 /** What zombies did to one guest's truck since the last send (host side, WORLD coordinates). */
@@ -77,6 +80,8 @@ export class NetPlay {
     private hordeTimer = 0;
     private fx = emptyFx();
     private hurts = new Map<number, HurtBatch>();
+    /** Battle: each player's last shot count, and until when (performance.now ms) a shot shows them; `far`: to us wherever they are (they hit us). */
+    private noise = new Map<number, { sh: number; until: number; far: boolean }>();
     /** Horde, pickup and kill messages: Game handles these (it owns the systems they touch). */
     onMessage?: (from: number, m: GameMsg) => void;
     /** A player turned up (joined late, or back after a reload): the host catches them up. */
@@ -114,7 +119,9 @@ export class NetPlay {
             if (this.envTimer <= 0) {
                 this.envTimer = 1 / ENV_HZ;
                 const d = this.deps;
-                this.session.send({ k: 'env', hour: d.dayNight.time, timeScale: d.dayNight.timeScale, rain: d.weather.goal, cloud: d.weather.cloud });
+                const zt = d.zoneClock?.get();
+                this.session.send({ k: 'env', hour: d.dayNight.time, timeScale: d.dayNight.timeScale, rain: d.weather.goal, cloud: d.weather.cloud,
+                    ...(zt != null ? { zt: Math.round(zt * 10) / 10 } : {}) });
             }
         }
         if (this.isHost) this.sendHorde(dt);
@@ -220,12 +227,32 @@ export class NetPlay {
     /** Friends on the compass, by bearing and distance from (carWX, carWZ) (WORLD). */
     markers(carWX: number, carWZ: number, bearing: (dx: number, dz: number) => number): FriendMarker[] {
         const out: FriendMarker[] = [];
+        const now = performance.now();
         for (const r of this.remotes.values()) {
             if (!r.shown) continue;
-            const dx = r.world.x - carWX, dz = r.world.z - carWZ;
-            out.push({ id: -r.id, bearing: bearing(dx, dz), distance: Math.hypot(dx, dz), hostile: false, friend: r.color, onFoot: r.onFoot && r.rides === null });
+            const dx = r.world.x - carWX, dz = r.world.z - carWZ, d = Math.hypot(dx, dz);
+            // Battle: nobody knows where the others are until they're close, or give themselves away by shooting.
+            let heard = false;
+            if (this.battle && d > BattleConfig.radarRange) {
+                const n = this.noise.get(r.id);
+                heard = !!n && n.until > now && (n.far || d <= BattleConfig.shotRevealRange);
+                if (!heard) continue;
+            }
+            out.push({ id: -r.id, bearing: bearing(dx, dz), distance: d, hostile: heard, friend: heard ? '#ff5a45' : r.color, onFoot: r.onFoot && r.rides === null });
         }
         return out;
+    }
+
+    /**
+     * Battle: player `id` just fired, and shows on our compass and map for a few seconds
+     * (if within earshot). `far`: they hit us, so they show wherever they are.
+     */
+    reveal(id: number, far = false): void {
+        const n = this.noise.get(id) ?? { sh: -1, until: 0, far: false };
+        const until = performance.now() + BattleConfig.shotRevealSeconds * 1000;
+        n.far = far || (n.far && n.until > performance.now());
+        n.until = until;
+        this.noise.set(id, n);
     }
 
     /** Leave the match: remove friends' cars and stop listening. (The session itself is App's.) */
@@ -275,7 +302,7 @@ export class NetPlay {
         const foot = this.deps.foot();
         if (foot && !moving) foot.vx = foot.vz = 0;
         const car = this.deps.car();
-        this.session.send({ k: 'car', v: car.v, n: car.n, f: r2(car.f), ts: Math.round(now), s: packCar({
+        this.session.send({ k: 'car', v: car.v, n: car.n, f: r2(car.f), ...(this.battle ? { sh: car.sh } : {}), ts: Math.round(now), s: packCar({
             x: this.deps.origin.toWorldX(p.x), y: p.y, z: this.deps.origin.toWorldZ(p.z),
             qx: q.x, qy: q.y, qz: q.z, qw: q.w,
             vx: moving ? lv.x : 0, vy: moving ? lv.y : 0, vz: moving ? lv.z : 0,
@@ -290,6 +317,11 @@ export class NetPlay {
                 const r = this.remotes.get(from);
                 if (!s || !r || typeof m.ts !== 'number') return;
                 if (typeof m.v === 'string' && typeof m.n === 'number') r.carIs(m.v, m.n, typeof m.f === 'number' ? m.f : 1);
+                if (typeof m.sh === 'number') {
+                    const n = this.noise.get(from);
+                    if (!n) this.noise.set(from, { sh: m.sh, until: 0, far: false });
+                    else if (m.sh !== n.sh) { n.sh = m.sh; this.reveal(from); }
+                }
                 r.buffer.push(m.ts, s, performance.now());
                 return;
             }
@@ -303,6 +335,7 @@ export class NetPlay {
                 }
                 if (typeof m.rain === 'number') d.weather.remote = Math.max(0, Math.min(1, m.rain));
                 if (typeof m.cloud === 'number') d.weather.remoteCloud = Math.max(0, Math.min(1, m.cloud));
+                if (typeof m.zt === 'number' && Number.isFinite(m.zt) && m.zt >= 0) d.zoneClock?.set(m.zt);
                 return;
             }
             default:
@@ -348,7 +381,7 @@ export class NetPlay {
             if (!show || !car || !r.shown) { tag.el.hidden = true; continue; }
             const d = r.place.distanceTo(local);
             _v.copy(r.place).setY(r.place.y + (r.onFoot ? 1.25 : 2.4)).project(cam);
-            if (d > TAG_RANGE || _v.z > 1 || _v.z < -1 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { tag.el.hidden = true; continue; }
+            if (d > (this.battle ? BattleConfig.tagRange : TAG_RANGE) || _v.z > 1 || _v.z < -1 || Math.abs(_v.x) > 1.1 || Math.abs(_v.y) > 1.1) { tag.el.hidden = true; continue; }
             tag.el.hidden = false;
             tag.el.style.color = r.color;
             const label = connected.has(r.id) ? r.name : `${r.name} (reconnecting)`;

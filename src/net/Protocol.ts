@@ -28,7 +28,7 @@ export type GameMode = 'coop' | 'battle';
 export const GAME_MODES: readonly GameMode[] = ['coop', 'battle'];
 export const MODE_INFO: Record<GameMode, { name: string; hint: string }> = {
     coop: { name: 'Co-op', hint: 'Survive the zombies together. If your car is wrecked, fight on on foot. If you die, pay coins to come back on foot, away from the horde. Save the world and carry on later.' },
-    battle: { name: 'Battle', hint: 'For 2 or more players. Shoot, blast and ram each other — the zombies are still about. One life each: the last one driving wins.' },
+    battle: { name: 'Battle', hint: 'For 2 or more players. Everyone starts apart, and the others only show up when they\'re close. Stay inside the blue circle: it shrinks. Shoot, blast and ram each other — the zombies are still about. One life each: the last one standing wins.' },
 };
 /** Seconds a dropped host has to come back before another player takes over the world. */
 export const HOST_HANDOVER_SECONDS = 8;
@@ -93,9 +93,11 @@ export type ServerMsg =
 export type GameMsg =
     /** Own car, ~20×/s. `ts` is the sender's clock (ms); `s` is a packed CarState. */
     /** `v`: which vehicle it is, `n`: how often we've traded cars (a change: it's another car now), `f`: fuel 0..1. */
-    | { k: 'car'; ts: number; s: number[]; v?: string; n?: number; f?: number }
+    /** `sh` (battle): shots fired and grenades thrown so far; when it goes up, the shooter shows on the others' maps for a while. */
+    | { k: 'car'; ts: number; s: number[]; v?: string; n?: number; f?: number; sh?: number }
     /** Host → guests, 1×/s: time of day (hours), game minutes per second, rain 0..1, cloud cover 0..1 (optional: older hosts don't send it). */
-    | { k: 'env'; hour: number; timeScale: number; rain: number; cloud?: number }
+    /** `zt`: battle only, seconds since the zone started (the host's clock; guests follow it). */
+    | { k: 'env'; hour: number; timeScale: number; rain: number; cloud?: number; zt?: number }
     // --- the shared horde (MP2): the host runs it, guests draw it ---
     /** Host → one guest, ~10×/s: the zombies near them (ZombieManager.snapshot). */
     | { k: 'zs'; s: number[] }

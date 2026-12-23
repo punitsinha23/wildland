@@ -136,6 +136,9 @@ const PATHS = {
     bag: `<path d="M9 5.2V4a3 3 0 0 1 6 0v1.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
           <path d="M4.5 10a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v9.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2z" fill="currentColor"/>
           <rect x="7.5" y="13" width="9" height="5.5" rx="1.2" fill="${SHADE}"/><path d="M9.5 15.2h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`,
+    // Battle zone: a dashed ring round a dot.
+    zone: `<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="4 2.6"/>
+           <circle cx="12" cy="12" r="3.2" fill="currentColor"/>`,
     // An open book.
     book: `<path d="M2.5 5.5c3.4-.9 6.4-.5 9 1.3v13c-2.6-1.6-5.6-2-9-1.2zM21.5 5.5c-3.4-.9-6.4-.5-9 1.3v13c2.6-1.6 5.6-2 9-1.2z" fill="currentColor"/>`,
 };
