@@ -120,6 +120,8 @@ export const GameplayConfig = {
         attackRange: 1.1,
         /** What a zombie leaves: coins, about 1 kill in 20, and nothing else (guns, ammo and fuel are found in the world). */
         coinDropChance: 0.05,
+        /** …but a headshot kill leaves coins this often (worth aiming for). */
+        headshotCoinChance: 0.35,
         coinsPerDrop: 10,
         /** Bullets it takes to kill a man or woman (picked per zombie), and a crawler. */
         bulletsMin: 2,

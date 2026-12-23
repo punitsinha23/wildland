@@ -1,3 +1,5 @@
+import type { FoundGunId } from '@/config/OnFootConfig';
+import { HandGunPrices } from '@/config/Armory';
 import { installRotateCover, isPortraitPhone} from '@/ui/Screen';
 import { BrowserManager } from './BrowserManager';
 import { Garage } from '@/ui/Garage';
@@ -8,10 +10,10 @@ import { BadgePopup } from '@/ui/BadgePopup';
 import { clearSavedRun, describeRun, loadCoopWorld, loadSavedRun, SAVED_RUN_KEY, saveCoopWorld, saveRunAndBank, type CoopWorld, type SavedRun } from '@/gameplay/SaveGame';
 import { MatchResults } from '@/ui/MatchResults';
 import {
-    applyUpgrades, equipVehicleAndSave, equipWeaponAndSave, finalizeAndSaveRun, recordPlay, recordSkipped, loadProgress, newRunId, PROGRESS_KEY,
-    purchaseUpgrade, purchaseVehicle, purchaseWeapon, type BestKey, type Progress,
+    applyUpgrades, equipVehicleAndSave, pickHandGunAndSave, purchaseHandGun, finalizeAndSaveRun, recordPlay, recordSkipped, loadProgress, newRunId, PROGRESS_KEY,
+    purchaseUpgrade, purchaseVehicle, type BestKey, type Progress,
 } from '@/gameplay/Progression';
-import { weaponDef, type WeaponId } from '@/config/WeaponDefs';
+import type { WeaponId } from '@/config/WeaponDefs';
 import { vehicleDef, type VehicleId } from '@/config/Vehicles';
 import type { UpgradeId } from '@/config/UpgradeConfig';
 import type * as THREE from 'three';
@@ -129,13 +131,13 @@ export class App {
         // Phones play in landscape only (the cover is in index.html); set up first, before any menu.
         installRotateCover();
         // Upgrades bought in earlier sessions change the truck before anything is built.
-        applyUpgrades(this.progress.upgrades);
+        this.applyProgress();
         this.garage = new Garage({
             buyUpgrade: (id) => this.buy(id),
             buyVehicle: (id) => this.buyNewVehicle(id),
             equipVehicle: (id) => this.equip(id),
-            buyWeapon: (id) => this.buyNewWeapon(id),
-            equipWeapon: (id) => this.equipWeapon(id),
+            buyHandGun: (id) => this.buyHandGun(id),
+            pickHandGun: (id) => this.pickHandGun(id),
         });
         this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.continueRun(), () => this.openGarage(),
             () => this.openSettings(), () => this.bestScreen.open(this.progress, () => {}), () => this.guide.open(this.input.bindings, false, () => {}),
@@ -339,7 +341,7 @@ export class App {
             console.warn('Could not load the equipped vehicle; driving the current one:', err);
         });
         if (isPortraitPhone()) return;
-        applyUpgrades(this.progress.upgrades);
+        this.applyProgress();
         this.runId = newRunId();
         this.runSaved = false;
         this.runFinished = false;
@@ -387,7 +389,7 @@ export class App {
         const savedWeapon = s.weaponId ?? 'rifle';
         await this.showWeapon(this.progress.ownedWeapons.includes(savedWeapon) ? savedWeapon : this.progress.equippedWeapon);
         if (isPortraitPhone() || !this.saved || !this.game) return;
-        applyUpgrades(this.progress.upgrades);
+        this.applyProgress();
         this.runId = s.runId;
         this.runSaved = true;
         this.runFinished = false;
@@ -662,7 +664,7 @@ export class App {
         if(e.key === saves.storageKey(PROGRESS_KEY) || e.key === null){
             this.progress = loadProgress();
             if(!this.game || this.game.state === 'menu' || this.game.state === 'gameOver'){
-                applyUpgrades(this.progress.upgrades);
+                this.applyProgress();
                 void this.showVehicle(this.progress.equipped);
             }
             this.mainMenu.setBank(this.progress.bank);
@@ -700,7 +702,7 @@ export class App {
             this.garage.render(this.progress);
             return;
         }
-        applyUpgrades(this.progress.upgrades);
+        this.applyProgress();
         posthog.capture('upgrade_purchased', { upgrade_id: id });
         this.garage.render(this.progress);
         this.audio?.coin();
@@ -760,23 +762,26 @@ export class App {
         }
     }
 
-    private buyNewWeapon(id: WeaponId): void {
-        const had = this.progress.badges, res = purchaseWeapon(id, weaponDef(id).price);
+    /** Before a run: the upgrades bought, and the hand gun to start with. */
+    private applyProgress(): void {
+        applyUpgrades(this.progress.upgrades);
+        if (this.game) this.game.startGun = this.progress.handGun;
+    }
+
+    private buyHandGun(id: FoundGunId): void {
+        const res = purchaseHandGun(id);
         this.progress = res.progress;
         this.mainMenu.setBank(this.progress.bank);
         if (!res.ok) { this.garage.setError('Could not save purchase — browser storage is blocked or full.'); this.garage.render(this.progress); return; }
         this.garage.render(this.progress);
-        if (res.bought) this.showBadges(Badges.filter((b) => res.progress.badges.includes(b.id) && !had.includes(b.id)));
-        if (res.bought) { posthog.capture('weapon_purchased', { weapon_id: id, price: weaponDef(id).price }); this.audio?.coin(); void this.showWeapon(id); }
+        if (res.bought) { posthog.capture('weapon_purchased', { weapon_id: id, price: HandGunPrices[id] ?? 0 }); this.audio?.coin(); }
     }
 
-    private equipWeapon(id: WeaponId): void {
-        const res = equipWeaponAndSave(id);
+    private pickHandGun(id: FoundGunId | null): void {
+        const res = pickHandGunAndSave(id);
         this.progress = res.progress;
-        this.mainMenu.setBank(this.progress.bank);
-        if (!res.ok) { this.garage.setError('Could not save the weapon choice — browser storage is blocked or full.'); this.garage.render(this.progress); return; }
+        if (!res.ok) this.garage.setError('Could not save the weapon choice — browser storage is blocked or full.');
         this.garage.render(this.progress);
-        if (res.equipped) void this.showWeapon(id);
     }
 
     private async showWeapon(id: WeaponId): Promise<void> {
@@ -865,7 +870,7 @@ export class App {
         await this.showVehicle(this.progress.equipped).catch((err) => {
             console.warn('Could not load the equipped vehicle; driving the current one:', err);
         });
-        applyUpgrades(this.progress.upgrades);
+        this.applyProgress();
         this.runId = newRunId();
         this.runSaved = false;
         this.runFinished = false;
@@ -952,7 +957,7 @@ export class App {
         this.runId = newRunId();
         this.runSaved = false;
         this.runFinished = false;
-        applyUpgrades(this.progress.upgrades);
+        this.applyProgress();
         posthog.capture('run_restarted', { difficulty: this.settings.difficulty, multiplayer: this.game.multiplayer });
         this.pauseMenu.hide();
         this.gameOver.hide();

@@ -72,7 +72,7 @@ import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhy
 import { NetPlay } from '@/net/NetPlay';
 import { FOOT_COUNT, type FootState, type GameMode, type GameMsg, readTrade, type CarTrade } from '@/net/Protocol';
 import type { NetSession } from '@/net/NetSession';
-import { DEFAULT_HIT, FOOT_GUN_IDS, FOUND_GUN_IDS, type ZombieHit, FootGuns, isFoundGun, OnFootConfig, type FootGun, type FootGunId } from '@/config/OnFootConfig';
+import { DEFAULT_HIT, FOOT_GUN_IDS, FOUND_GUN_IDS, type ZombieHit, FootGuns, isFoundGun, OnFootConfig, type FootGun, type FootGunId, type FoundGunId } from '@/config/OnFootConfig';
 import { Firearms, type Reserve } from '@/onfoot/Firearms';
 import { Bag, type Carrying } from '@/gameplay/Bag';
 import { BagScreen } from '@/ui/BagScreen';
@@ -337,6 +337,8 @@ export class Game {
     /** Zone damage not yet shown (flash, sound), and when it last hurt us (real s), to blame it for the end. */
     private zoneBite = 0;
     private zoneHurtAt = -Infinity;
+    /** The hand gun / melee weapon picked in the armory: every new run and match starts with it. */
+    startGun: FoundGunId | null = null;
     /** Shots fired and grenades thrown this match: sent with our car, so in a battle a shot gives us away. */
     private shotsFired = 0;
     /** Multiplayer: we were running the world last frame (to notice becoming host mid-match). */
@@ -1158,6 +1160,12 @@ export class Game {
             }
         }
         this.firearms.reset(this.reserve, saved?.weapons.found);
+        if (!saved && this.startGun) {
+            // Bought in the armory: in your hands from the start, with a box of its ammo.
+            this.firearms.take(this.startGun);
+            const kind = FootGuns[this.startGun].ammo;
+            if (kind) this.weapons.addAmmo(kind);
+        }
         this.bag.restore(saved?.weapons.bag);
         this.bag.sync(this.carrying);
         this.leftBehind = [];
@@ -1740,7 +1748,7 @@ export class Game {
             }
             // Loot falls for everyone, whoever made the kill (the host decides it).
             // Only coins, and rarely (see GameplayConfig.zombies): most zombies leave nothing.
-            if (this.dropRng() < zc.coinDropChance) this.dropItem('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
+            if (this.dropRng() < (k.head ? zc.headshotCoinChance : zc.coinDropChance)) this.dropItem('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
         }
         for (const e of r.explosions) this.detonate(e.x, e.y, e.z, 'crawler');
         // Claws tick every frame; the screen flashes in visible steps, not 60 tiny ones.
@@ -3447,7 +3455,7 @@ export class Game {
     private hurtPlayer(amount: number, crash = false): void {
         if (amount <= 0 || this.down || this.shielded || this.cheats.invincible || this._state !== 'playing') return;
         if (!this.walker && this.net) this.cabinHarm += amount; // our passenger feels it too
-        amount *= this.nearDeath.harm;
+        amount *= this.nearDeath.harm * OnFootConfig.damageTaken;
         this.footHealth = Math.max(0, this.footHealth - amount);
         this.unhurtTime = 0;
         this.bite += amount;

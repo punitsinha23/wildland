@@ -383,6 +383,14 @@ kbd {
 .bank { display: flex; align-items: center; gap: 8px; font: 800 22px var(--ui-font); background: rgba(255, 200, 61, 0.1);
     border: 1px solid rgba(255, 200, 61, 0.35); border-radius: 999px; padding: 6px 14px; font-variant-numeric: tabular-nums; }
 .bank .icon, .cost .icon, .earned .icon { color: #ffc83d; }
+.hand-gun-art { height: 64px; display: grid; place-items: center; margin-bottom: 6px; border-radius: 3px; background: rgba(0, 0, 0, 0.25); }
+.hand-gun-art .gun-art { display: block; width: 86%; height: 48px; color: #d6d0c2; }
+.hand-gun-art .gun-art svg, .hand-gun-art .gun-art i { width: 100%; height: 100%; display: block; }
+.hand-gun-art .gun-art i { background: currentColor; }
+.hand-gun-card.locked .gun-art { color: #8d887c; }
+.garage-section { margin: 14px 0 6px; font: 500 15px/1.2 var(--ui-font, inherit); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ui-text, #ece2cc); opacity: 0.85; }
+.garage-section:first-child { margin-top: 2px; }
+.garage-section-note { margin: -2px 0 8px; font-size: 13px; opacity: 0.7; }
 .garage-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 10px; }
 .vehicle-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px; }
 .garage-cards, .vehicle-cards { padding-top: 4px; } /* room for a card to lift on hover */

@@ -90,7 +90,7 @@ export interface ZombieReport {
      * Zombies killed this frame (WORLD position), for coins and drops. `car`: run down by
      * `ctx.others[car]` (multiplayer); undefined = the local truck, or whoever fired the shot.
      */
-    kills: { x: number; y: number; z: number; type: ZombieType; car?: number }[];
+    kills: { x: number; y: number; z: number; type: ZombieType; car?: number; /** Shot in the head (more often leaves coins). */ head?: boolean }[];
     /** Health the truck lost (0..1): claws plus impacts from kills. */
     damage: number;
     /** Fraction of speed to take off the truck (it ploughed through bodies). */
@@ -582,6 +582,7 @@ export class ZombieManager {
         // Dropped where it stands: hardly thrown, and no scream without a mouth.
         o.headless = true;
         this.kill(o, ctx, (dx / d) * Math.max(1.6, hit.throw * 0.5), (dz / d) * Math.max(1.6, hit.throw * 0.5), Math.max(0.3, hit.lift * 0.3), report);
+        if (head) report.kills[report.kills.length - 1].head = true;
         report.hits.pop();
     }
 

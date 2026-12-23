@@ -3,8 +3,8 @@ import { WEAPON_IDS, type WeaponId } from '@/config/WeaponIds';
 
 export { WEAPON_IDS, type WeaponId };
 
-/** The models packed by `scripts/build-weapons.mjs` (public/models/weapons.json). */
-export type WeaponModelName = 'lmg' | 'hmg' | 'sniper' | 'launcher' | 'rpg';
+/** Roof-mounted gun models: none any more (the old low-poly car guns were taken out). */
+export type WeaponModelName = never;
 
 export interface WeaponDef {
     id: WeaponId;
@@ -46,46 +46,6 @@ export const Weapons: WeaponDef[] = [
         fireRate: 6, range: 35, damage: 1,
         ammo: { start: 60, perPickup: 60, max: 300 },
         stats: { rate: 3, range: 2, power: 2, ammo: 3 },
-    },
-    {
-        id: 'lmg', name: 'Light MG', price: 800,
-        blurb: 'A belt-fed machine gun: a wall of lead for a crowd.',
-        icon: 'lmg', model: 'lmg', shot: 'bullet',
-        fireRate: 10, range: 40, damage: 1,
-        ammo: { start: 150, perPickup: 120, max: 500 },
-        stats: { rate: 5, range: 3, power: 2, ammo: 5 },
-    },
-    {
-        id: 'hmg', name: 'Heavy MG', price: 1600,
-        blurb: 'Twice the punch of the light gun. Zombies drop in one burst.',
-        icon: 'lmg', model: 'hmg', shot: 'bullet',
-        fireRate: 8, range: 50, damage: 2,
-        ammo: { start: 120, perPickup: 100, max: 400 },
-        stats: { rate: 4, range: 4, power: 3, ammo: 4 },
-    },
-    {
-        id: 'sniper', name: 'Sniper', price: 1200,
-        blurb: 'One shot, three bodies. Pick off crawlers before they reach you.',
-        icon: 'sniper', model: 'sniper', shot: 'bullet',
-        fireRate: 1.2, range: 90, damage: 3, pierce: 2,
-        ammo: { start: 20, perPickup: 15, max: 60 },
-        stats: { rate: 1, range: 5, power: 5, ammo: 1 },
-    },
-    {
-        id: 'launcher', name: 'Grenade Launcher', price: 1600,
-        blurb: 'Lobs a grenade into the biggest group. Mind the blast.',
-        icon: 'grenade', model: 'launcher', shot: 'grenade', blastRadius: 6,
-        fireRate: 1, range: 45, damage: 1,
-        ammo: { start: 12, perPickup: 8, max: 36 },
-        stats: { rate: 1, range: 4, power: 4, ammo: 2 },
-    },
-    {
-        id: 'rpg', name: 'RPG', price: 2500,
-        blurb: 'A rocket for the horde hanging off the bumper. Slow to reload.',
-        icon: 'rocket', model: 'rpg', shot: 'rocket', blastRadius: 9,
-        fireRate: 0.4, range: 60, damage: 1,
-        ammo: { start: 4, perPickup: 3, max: 12 },
-        stats: { rate: 1, range: 5, power: 5, ammo: 1 },
     },
 ];
 

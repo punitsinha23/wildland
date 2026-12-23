@@ -1,9 +1,6 @@
 import * as THREE from 'three';
-import type { WeaponDef } from '@/config/WeaponDefs';
 import type { VehicleDef } from '@/config/Vehicles';
 import { vehicleConfig } from '@/config/Vehicles';
-import { loadWeaponModel, weaponMaterial } from '@/gameplay/WeaponModels';
-import { loadProps, propMaterial } from '@/gameplay/Props';
 import { loadVehicleModel } from '@/vehicle/VehicleModel';
 import { generatedWheel, restWheelCentres, tyreOffsets } from '@/vehicle/GeneratedWheel';
 import type { VehicleConfigType } from '@/config/VehicleConfig';
@@ -14,9 +11,7 @@ const HEIGHT = 256;
 // cannot keep displaying a thumbnail rendered with the previous setup.
 const PREVIEW_REVISION = 3;
 const vehicleImages = new Map<string, Promise<string | null>>();
-const weaponImages = new Map<string, Promise<string | null>>();
 let renderer: THREE.WebGLRenderer | null = null;
-let propsPromise: ReturnType<typeof loadProps> | null = null;
 
 function getRenderer(): THREE.WebGLRenderer {
     if (renderer) return renderer;
@@ -163,22 +158,4 @@ function namedBy(o: THREE.Object3D, pattern: RegExp): boolean {
     return false;
 }
 
-export function weaponPreview(def: WeaponDef): Promise<string | null> {
-    let image = weaponImages.get(def.id);
-    if (!image) {
-        image = (def.model
-            ? loadWeaponModel(def.model).then((model) => {
-                const mesh = new THREE.Mesh(model.geometry, weaponMaterial);
-                mesh.rotation.y = -0.25;
-                return renderObject(mesh);
-            })
-            : (propsPromise ??= loadProps()).then((props) => renderObject(new THREE.Mesh(props.rifle.geometry, propMaterial))))
-            .catch((err) => {
-            console.warn(`Could not load ${def.name} preview:`, err);
-            return null;
-        });
-        weaponImages.set(def.id, image);
-    }
-    return image;
-}
 

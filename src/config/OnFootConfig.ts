@@ -287,6 +287,10 @@ export const OnFootConfig = {
     /** Health lost per second to each zombie clawing at you, and to a crawler going off beside you. */
     clawPerSecond: 0.07,
     crawlerDamage: 0.55,
+    /** Share of all harm to you on foot that gets through (the Toughness upgrade lowers it). */
+    damageTaken: 1,
+    /** Reloads take this many times as long (the Quick hands upgrade lowers it). */
+    reloadTime: 1,
     /** Sitting in a car that won't start shelters you a little: this share of the harm gets through. */
     deadCarShelter: 0.5,
     /** Rival bullets: how much worse they are for a person than for a truck. */

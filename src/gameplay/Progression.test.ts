@@ -459,3 +459,61 @@ describe('difficulty levels', () => {
         expect(sanitizeSavedRun({ ...raw, difficulty: 'toString' })?.difficulty).toBe('medium');
     });
 });
+
+describe('character upgrades and the armory\'s hand guns', () => {
+    afterEach(() => applyUpgrades({}));
+
+    it('upgrades the character, and swapping vehicles does not stack zombie or character upgrades', async () => {
+        const { OnFootConfig } = await import('@/config/OnFootConfig');
+        const { refreshUpgradeBase } = await import('@/gameplay/Progression');
+        const run = OnFootConfig.runSpeed, kill = GameplayConfig.zombies.killSpeed;
+        applyUpgrades({ legs: 2, ram: 2, toughness: 5 });
+        expect(OnFootConfig.runSpeed).toBeCloseTo(run * 1.08);
+        expect(OnFootConfig.damageTaken).toBeCloseTo(0.6);
+        refreshUpgradeBase(); // what a vehicle swap does
+        refreshUpgradeBase();
+        expect(OnFootConfig.runSpeed).toBeCloseTo(run * 1.08);
+        expect(GameplayConfig.zombies.killSpeed).toBeCloseTo(kill * 0.8);
+        applyUpgrades({});
+        expect(OnFootConfig.runSpeed).toBeCloseTo(run);
+    });
+
+    it('buys a hand gun once, picks it to start with, and keeps it through a save', async () => {
+        const { buyHandGun, pickHandGun, newProgress, sanitizeProgress } = await import('@/gameplay/Progression');
+        const { HandGunPrices } = await import('@/config/Armory');
+        const p = newProgress();
+        p.bank = HandGunPrices.ak47! - 1;
+        expect(buyHandGun(p, 'ak47')).toBe(false);
+        p.bank += 1;
+        expect(buyHandGun(p, 'ak47')).toBe(true);
+        expect(p.bank).toBe(0);
+        expect(p.handGun).toBe('ak47');
+        expect(buyHandGun(p, 'ak47')).toBe(false); // owned already
+        expect(pickHandGun(p, 'm24')).toBe(false); // not owned
+        expect(pickHandGun(p, null)).toBe(true);
+        expect(p.handGun).toBeNull();
+        pickHandGun(p, 'ak47');
+        const back = sanitizeProgress(JSON.parse(JSON.stringify(p)));
+        expect(back.ownedHandGuns).toEqual(['ak47']);
+        expect(back.handGun).toBe('ak47');
+        expect(sanitizeProgress({ ...p, ownedHandGuns: ['nope'], handGun: 'ak47' }).handGun).toBeNull();
+    });
+});
+
+describe('the old car guns', () => {
+    it('are refunded once, and the save forgets them', async () => {
+        const { loadProgress, newProgress } = await import('@/gameplay/Progression');
+        const data = new Map<string, string>();
+        const store = {
+            storageKey: (k: string) => k,
+            load: <T>(k: string) => (data.has(k) ? JSON.parse(data.get(k)!) as T : undefined),
+            save: (k: string, v: unknown) => { data.set(k, JSON.stringify(v)); return true; },
+        } as unknown as SaveService;
+        store.save('progress.v1', { ...newProgress(), xp: 1, bank: 10, ownedWeapons: ['rifle', 'lmg', 'rpg'], equippedWeapon: 'lmg' });
+        const p = loadProgress(store);
+        expect(p.bank).toBe(10 + 800 + 2500);
+        expect(p.ownedWeapons).toEqual(['rifle']);
+        expect(p.equippedWeapon).toBe('rifle');
+        expect(loadProgress(store).bank).toBe(10 + 800 + 2500); // not twice
+    });
+});

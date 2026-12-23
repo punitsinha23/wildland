@@ -29,7 +29,7 @@ export function runXp(t: Career, level: DifficultyLevel): number {
 
 /** Give the badges now earned and not yet owned, then the coins for any rank reached since `xpBefore`. */
 export function awardBadges(p: Progress, run: RunStats = newRunStats(), difficulty: DifficultyLevel = 'medium', xpBefore = p.xp): Earned {
-    const facts = { run, difficulty, career: p.career, vehicles: p.owned.length, weapons: p.ownedWeapons.length };
+    const facts = { run, difficulty, career: p.career, vehicles: p.owned.length, weapons: p.ownedHandGuns.length };
     const badges = Badges.filter((b) => !p.badges.includes(b.id) && b.value(facts) >= b.goal);
     for (const b of badges) {
         p.badges.push(b.id);

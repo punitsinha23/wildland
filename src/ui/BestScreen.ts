@@ -44,7 +44,7 @@ export class BestScreen extends Layer {
         // How far along you are: your best run for the "one run" badges, everything you've done for the others.
         const facts: BadgeFacts = {
             run: { ...newRunStats(), kills: b.kills, nights: b.nights, distance: b.distance },
-            difficulty: 'medium', career: progress.career, vehicles: progress.owned.length, weapons: progress.ownedWeapons.length,
+            difficulty: 'medium', career: progress.career, vehicles: progress.owned.length, weapons: progress.ownedHandGuns.length,
         };
         this.badges.replaceChildren(...BADGE_GROUPS.map((group) => {
             const list = Badges.filter((a) => a.group === group), won = list.filter((a) => progress.badges.includes(a.id)).length;

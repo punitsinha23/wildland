@@ -1,8 +1,10 @@
 import { Upgrades, type UpgradeDef, type UpgradeId } from '@/config/UpgradeConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
+import { OnFootConfig, type FoundGunId } from '@/config/OnFootConfig';
+import { HAND_GUN_IDS, HandGunPrices, isHandGun } from '@/config/Armory';
 import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
-import { isWeaponId, WEAPON_IDS, type WeaponId } from '@/config/WeaponIds';
+import { isWeaponId, REMOVED_WEAPON_PRICES, WEAPON_IDS, type WeaponId } from '@/config/WeaponIds';
 import { isBadgeId, type Career } from '@/config/Badges';
 import { awardBadges, creditPlay, MAX_PLAYED, newCareer, skipPlay, type Earned } from '@/gameplay/Career';
 import type { DifficultyLevel } from '@/gameplay/Difficulty';
@@ -52,6 +54,10 @@ export interface Progress {
     ownedWeapons: WeaponId[];
     /** Weapon selected for the next run. */
     equippedWeapon: WeaponId;
+    /** Hand guns and melee weapons bought in the armory (config/Armory.ts). */
+    ownedHandGuns: FoundGunId[];
+    /** The one of them every new run and match starts with (null: none, just the M4 and pistol). */
+    handGun: FoundGunId | null;
     /** Total XP: never goes down. Level and rank follow from it (config/RankConfig.ts). */
     xp: number;
     /** Ids of the badges earned (config/Badges.ts). */
@@ -80,6 +86,8 @@ export function newProgress(): Progress {
         equipped: STARTER_VEHICLE,
         ownedWeapons: [STARTER_WEAPON],
         equippedWeapon: STARTER_WEAPON,
+        ownedHandGuns: [],
+        handGun: null,
         xp: 0,
         badges: [],
         career: newCareer(),
@@ -123,8 +131,8 @@ export function sanitizeProgress(raw: unknown): Progress {
     // (Not in testing mode: there an all-unlocked save is expected, and it lives in its own slot.)
     const playtestUnlockSave = !TESTING && beforeXp && Array.isArray(rawOwned) && Array.isArray(rawOwnedWeapons) && isRecord(rawUpgrades)
         && VEHICLE_IDS.every((id) => rawOwned.includes(id))
-        && WEAPON_IDS.every((id) => rawOwnedWeapons.includes(id))
-        && Upgrades.every((u) => u.id === 'impact'
+        && [...WEAPON_IDS, ...Object.keys(REMOVED_WEAPON_PRICES)].every((id) => rawOwnedWeapons.includes(id))
+        && Upgrades.filter((u) => u.group === 'vehicle').every((u) => u.id === 'impact'
             ? rawUpgrades[u.id] === undefined || nonNegInt(rawUpgrades[u.id]) >= u.costs.length
             : nonNegInt(rawUpgrades[u.id]) >= u.costs.length);
 
@@ -191,6 +199,11 @@ export function sanitizeProgress(raw: unknown): Progress {
         for (const item of raw.ownedWeapons) if (isWeaponId(item) && !p.ownedWeapons.includes(item)) p.ownedWeapons.push(item);
     }
     if (!playtestUnlockSave && isWeaponId(raw.equippedWeapon) && p.ownedWeapons.includes(raw.equippedWeapon)) p.equippedWeapon = raw.equippedWeapon;
+    // The old car guns were taken out of the game: whoever bought one gets its price back (once:
+    // the next save no longer lists it, and loadProgress saves straight away).
+    if (Array.isArray(raw.ownedWeapons) && !playtestUnlockSave) for (const id of new Set(raw.ownedWeapons)) p.bank += REMOVED_WEAPON_PRICES[id as string] ?? 0;
+    if (Array.isArray(raw.ownedHandGuns)) p.ownedHandGuns = [...new Set(raw.ownedHandGuns.filter(isHandGun))];
+    if (isHandGun(raw.handGun) && p.ownedHandGuns.includes(raw.handGun)) p.handGun = raw.handGun;
 
     if (beforeXp) {
         // Careers start from the best run, which also brings the badges it would have earned.
@@ -210,7 +223,10 @@ export function sanitizeProgress(raw: unknown): Progress {
 }
 
 export function loadProgress(store: SaveService = saves): Progress {
-    const p = sanitizeProgress(store.load<unknown>(PROGRESS_KEY));
+    const raw = store.load<unknown>(PROGRESS_KEY);
+    const p = sanitizeProgress(raw);
+    // Refunded removed car guns: save now, so the refund is paid only once.
+    if (isRecord(raw) && Array.isArray(raw.ownedWeapons) && raw.ownedWeapons.some((id) => typeof id === 'string' && id in REMOVED_WEAPON_PRICES)) store.save(PROGRESS_KEY, p);
     return TESTING ? unlockEverything(p) : p;
 }
 
@@ -218,6 +234,7 @@ export function loadProgress(store: SaveService = saves): Progress {
 export function unlockEverything(p: Progress): Progress {
     for (const id of VEHICLE_IDS) if (!p.owned.includes(id)) p.owned.push(id);
     for (const id of WEAPON_IDS) if (!p.ownedWeapons.includes(id)) p.ownedWeapons.push(id);
+    for (const id of HAND_GUN_IDS) if (!p.ownedHandGuns.includes(id)) p.ownedHandGuns.push(id);
     p.bank = Math.max(p.bank, TESTING_COINS);
     return p;
 }
@@ -397,6 +414,38 @@ export function purchaseWeapon(id: WeaponId, price: number, store: SaveService =
     return { ok, bought: ok, progress: ok ? latest : loadProgress(store) };
 }
 
+/** Buy a gun if it's sold, affordable and not owned yet; buying also equips it. */
+export function buyHandGun(p: Progress, id: FoundGunId): boolean {
+    if (!isHandGun(id) || p.ownedHandGuns.includes(id)) return false;
+    const cost = nonNegInt(HandGunPrices[id]);
+    if (nonNegInt(p.bank) < cost) return false;
+    p.bank = nonNegInt(p.bank) - cost;
+    p.ownedHandGuns.push(id);
+    p.handGun = id;
+    return true;
+}
+
+/** Equip an owned gun (only one at a time), or null for none. */
+export function pickHandGun(p: Progress, id: FoundGunId | null): boolean {
+    if (id !== null && !p.ownedHandGuns.includes(id)) return false;
+    p.handGun = id;
+    return true;
+}
+
+export function purchaseHandGun(id: FoundGunId, store: SaveService = saves): { ok: boolean; bought: boolean; progress: Progress } {
+    const latest = loadProgress(store);
+    if (!buyHandGun(latest, id)) return { ok: true, bought: false, progress: latest };
+    const ok = saveProgress(latest, store);
+    return { ok, bought: ok, progress: ok ? latest : loadProgress(store) };
+}
+
+export function pickHandGunAndSave(id: FoundGunId | null, store: SaveService = saves): { ok: boolean; progress: Progress } {
+    const latest = loadProgress(store);
+    if (!pickHandGun(latest, id)) return { ok: true, progress: latest };
+    const ok = saveProgress(latest, store);
+    return { ok, progress: ok ? latest : loadProgress(store) };
+}
+
 export function equipWeaponAndSave(id: WeaponId, store: SaveService = saves): { ok: boolean; equipped: boolean; progress: Progress } {
     const latest = loadProgress(store);
     if (!equipWeapon(latest, id)) return { ok: true, equipped: false, progress: latest };
@@ -441,17 +490,21 @@ export function recordSkipped(runId: string, s: RunStats, store: SaveService = s
 // --- applying upgrades to the live configs ---------------------------------------------------
 
 /** The configs upgrades may change, by the first part of an effect's `path`. */
-const targets: Record<string, object> = { vehicle: VehicleConfig, zombies: GameplayConfig.zombies };
+const targets: Record<string, object> = { vehicle: VehicleConfig, zombies: GameplayConfig.zombies, foot: OnFootConfig };
 
 /** Every upgradeable value as it was before any upgrade (taken once, at load). */
 const base = new Map<string, number>();
 /** The upgrade levels currently applied to the live configs (so a vehicle swap can re-apply them). */
 let appliedLevels: Progress['upgrades'] = {};
 
-/** Re-read every upgradeable value from the active configs (after switching vehicle). */
-export function snapshotBase(): void {
-    base.clear();
-    for (const u of Upgrades) for (const e of u.effects) base.set(e.path, readPath(e.path));
+/**
+ * Read every upgradeable value as it stands. `vehicleOnly`: just the vehicle's (after switching
+ * vehicle the new one's stock numbers are in VehicleConfig; the others still have upgrades
+ * applied, so re-reading them would stack the upgrades on top of themselves).
+ */
+export function snapshotBase(vehicleOnly = false): void {
+    if (!vehicleOnly) base.clear();
+    for (const u of Upgrades) for (const e of u.effects) if (!vehicleOnly || e.path.startsWith('vehicle.')) base.set(e.path, readPath(e.path));
 }
 
 /**
@@ -459,7 +512,7 @@ export function snapshotBase(): void {
  * already bought. This keeps upgrades as a percentage of each vehicle's own stock numbers.
  */
 export function refreshUpgradeBase(): void {
-    snapshotBase();
+    snapshotBase(true);
     applyUpgrades(appliedLevels);
 }
 

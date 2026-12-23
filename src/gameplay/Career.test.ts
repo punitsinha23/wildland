@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Upgrades } from '@/config/UpgradeConfig';
 import { VEHICLE_IDS } from '@/config/VehicleIds';
-import { WEAPON_IDS } from '@/config/WeaponIds';
+import { REMOVED_WEAPON_PRICES, WEAPON_IDS } from '@/config/WeaponIds';
 import type { SaveService } from '@/core/SaveService';
 import { awardBadges, creditPlay, MAX_PLAYED, newCareer, runXp, skipPlay } from '@/gameplay/Career';
 import { finalizeAndSaveRun, loadProgress, newProgress, PROGRESS_KEY, purchaseVehicle, recordPlay, sanitizeProgress, saveProgress } from '@/gameplay/Progression';
@@ -121,13 +121,13 @@ describe('progress files', () => {
     });
 
     it('keep everything a player has honestly bought, and only relock old playtest files', () => {
-        const all = { owned: [...VEHICLE_IDS], ownedWeapons: [...WEAPON_IDS], upgrades: Object.fromEntries(Upgrades.map((u) => [u.id, u.costs.length])) };
+        const all = { owned: [...VEHICLE_IDS], ownedWeapons: [...WEAPON_IDS, ...Object.keys(REMOVED_WEAPON_PRICES)], upgrades: Object.fromEntries(Upgrades.map((u) => [u.id, u.costs.length])) };
         expect(sanitizeProgress(all).owned).toEqual(['volga']);
         expect(sanitizeProgress(all).badges).toEqual([]);
 
         const store = memory();
         const last = VEHICLE_IDS.at(-1)!;
-        saveProgress({ ...newProgress(), ...all, owned: VEHICLE_IDS.slice(0, -1), bank: 5000 }, store);
+        saveProgress({ ...newProgress(), ...all, owned: VEHICLE_IDS.slice(0, -1), ownedWeapons: [...WEAPON_IDS], bank: 5000 }, store);
         expect(purchaseVehicle(last, 3000, store).bought).toBe(true);
         const p = loadProgress(store);
         expect(p.owned).toEqual([...VEHICLE_IDS]);

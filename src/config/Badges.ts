@@ -1,5 +1,5 @@
 import { VEHICLE_IDS } from '@/config/VehicleIds';
-import { WEAPON_IDS } from '@/config/WeaponIds';
+import { HAND_GUN_IDS } from '@/config/Armory';
 import type { DifficultyLevel } from '@/gameplay/Difficulty';
 import type { RunStats } from '@/gameplay/RunStats';
 
@@ -67,7 +67,7 @@ export const Badges: readonly Badge[] = [
     // Collector
     { id: 'found-car', group: 'Collector', name: 'Finders keepers', xp: 200, goal: 1, value: (f) => f.run.foundCars, shape: 0.94 },
     { id: 'all-vehicles', group: 'Collector', name: 'Full garage', xp: 1000, goal: VEHICLE_IDS.length, value: (f) => f.vehicles, shape: 1.47 },
-    { id: 'all-weapons', group: 'Collector', name: 'Full armory', xp: 1000, goal: WEAPON_IDS.length, value: (f) => f.weapons, shape: 1.47 },
+    { id: 'all-weapons', group: 'Collector', name: 'Full armory', xp: 1000, goal: HAND_GUN_IDS.length, value: (f) => f.weapons, shape: 1.47 },
     // Multiplayer
     { id: 'battle-1', group: 'Multiplayer', name: 'Battle won', xp: 500, goal: 1, value: (f) => f.career.battles, shape: 1.5 },
     { id: 'battle-10', group: 'Multiplayer', name: '10 battles won', xp: 1000, goal: 10, value: (f) => f.career.battles, shape: 1.47 },
@@ -78,7 +78,7 @@ export function badgeHint(b: Badge): string {
     switch (b.id) {
         case 'found-car': return 'Take a car you find in the world';
         case 'all-vehicles': return 'Own every vehicle in the garage';
-        case 'all-weapons': return 'Own every weapon in the armory';
+        case 'all-weapons': return 'Own every gun in the armory';
         case 'battle-1': case 'battle-10': return 'Multiplayer battles, all your runs together';
         case 'impossible-3': return 'In one run on Impossible';
         default: return b.id.startsWith('career-') ? 'All your runs together' : 'In one run';

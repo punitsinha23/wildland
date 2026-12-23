@@ -1,4 +1,4 @@
-import { FOOT_GUN_IDS, FootGuns, type FootGun, type FootGunId, type FoundGunId } from '@/config/OnFootConfig';
+import { FOOT_GUN_IDS, FootGuns, OnFootConfig, type FootGun, type FootGunId, type FoundGunId } from '@/config/OnFootConfig';
 
 /** Rounds carried for a gun (of the ammo kind it fires). */
 export type Reserve = (id: FootGunId) => number;
@@ -138,7 +138,7 @@ export class Firearms {
     reload(reserve: Reserve): boolean {
         const g = this.gun, have = this.loaded(g.id, reserve);
         if (this.away || this.reloading || have >= g.magazine || this.shots(g.id, reserve) <= have) return false;
-        this.reloadLeft = g.reloadSeconds;
+        this.reloadLeft = g.reloadSeconds * OnFootConfig.reloadTime;
         return true;
     }
 

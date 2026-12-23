@@ -3,15 +3,19 @@ import { icon } from '@/ui/Icons';
 import { Upgrades, type UpgradeId } from '@/config/UpgradeConfig';
 import { ownsVehicle, nextCost, upgradeLevel, type Progress } from '@/gameplay/Progression';
 import { Vehicles, type VehicleId } from '@/config/Vehicles';
-import { Weapons, type WeaponId } from '@/config/WeaponDefs';
-import { vehiclePreview, weaponPreview } from '@/ui/GaragePreviews';
+import { vehiclePreview } from '@/ui/GaragePreviews';
+import { FootGuns, type FoundGunId } from '@/config/OnFootConfig';
+import { HAND_GUN_IDS, HandGunPrices } from '@/config/Armory';
+import { Ammo } from '@/config/Ammo';
+import { gunArt } from '@/ui/GunArt';
 
 export interface GarageActions {
     buyUpgrade: (id: UpgradeId) => void;
     buyVehicle: (id: VehicleId) => void;
     equipVehicle: (id: VehicleId) => void;
-    buyWeapon: (id: WeaponId) => void;
-    equipWeapon: (id: WeaponId) => void;
+    buyHandGun: (id: FoundGunId) => void;
+    /** Equip this owned gun (one at a time). */
+    pickHandGun: (id: FoundGunId) => void;
 }
 
 type Tab = 'vehicles' | 'armory' | 'upgrades';
@@ -162,7 +166,7 @@ export class Garage extends Layer {
     }
 
     private renderUpgrades(p: Progress): void {
-        this.pages.upgrades.replaceChildren(h('div', { class: 'garage-cards' }, ...Upgrades.map((u) => {
+        const card = (u: (typeof Upgrades)[number]): HTMLElement => {
             const level = upgradeLevel(p, u.id);
             const cost = nextCost(p, u);
             const pips = h('div', { class: 'pips', 'aria-label': `Level ${level} of ${u.costs.length}` },
@@ -180,35 +184,43 @@ export class Garage extends Layer {
                 h('p', { class: 'upgrade-blurb' }, u.blurb),
                 h('p', { class: 'upgrade-effect' }, `Each level: ${u.perLevel}`),
                 buy);
-        }), comingSoonCard('More upgrades are on the way.')));
+        };
+        const group = (g: 'vehicle' | 'character') => Upgrades.filter((u) => u.group === g).map(card);
+        this.pages.upgrades.replaceChildren(
+            h('h3', { class: 'garage-section' }, 'Vehicle'),
+            h('div', { class: 'garage-cards' }, ...group('vehicle')),
+            h('h3', { class: 'garage-section' }, 'Character'),
+            h('p', { class: 'garage-section-note' }, 'Yourself, on foot: in every run and every match.'),
+            h('div', { class: 'garage-cards' }, ...group('character'), comingSoonCard('More upgrades are on the way.')));
     }
 
     private renderArmory(p: Progress): void {
-        const cards = Weapons.map((def) => {
-            const owned = p.ownedWeapons.includes(def.id);
-            const equipped = p.equippedWeapon === def.id;
-            const affordable = p.bank >= def.price;
+        // Bought once; the one equipped is in your bag every run and match, next to the M4 and the pistol.
+        const cards = HAND_GUN_IDS.map((id) => {
+            const g = FootGuns[id], price = HandGunPrices[id] ?? 0;
+            const owned = p.ownedHandGuns.includes(id), equipped = p.handGun === id;
             const action = equipped
                 ? h('button', { class: 'btn small vehicle-buy equipped', disabled: true }, 'Equipped')
                 : owned
-                    ? h('button', { class: 'btn small vehicle-buy', onclick: () => this.actions.equipWeapon(def.id) }, 'Equip')
-                    : h('button', { class: 'btn small vehicle-buy', disabled: !affordable,
-                        'aria-label': `Buy ${def.name} for ${def.price} coins`, onclick: () => this.actions.buyWeapon(def.id) },
-                        h('span', { class: 'buy-word' }, 'Buy'), h('span', { class: 'cost' }, icon('coin'), String(def.price)));
-            const bars = (['rate', 'range', 'power', 'ammo'] as const).map((key) => {
-                const pips = [1, 2, 3, 4, 5].map((i) => h('span', { class: i <= def.stats[key] ? 'on' : '' }));
-                return h('div', { class: 'vehicle-stat' },
-                    h('span', { class: 'stat-name' }, key),
-                    h('div', { class: 'vehicle-bar', 'aria-label': `${key} ${def.stats[key]} of 5` }, ...pips));
+                    ? h('button', { class: 'btn small vehicle-buy', onclick: () => this.actions.pickHandGun(id) }, 'Equip')
+                    : h('button', { class: 'btn small vehicle-buy', disabled: p.bank < price,
+                        'aria-label': `Buy ${g.name} for ${price} coins`, onclick: () => this.actions.buyHandGun(id) },
+                        h('span', { class: 'buy-word' }, 'Buy'), h('span', { class: 'cost' }, icon('coin'), String(price)));
+            const facts = `Power ${g.damage}${g.pellets ? ` ×${g.pellets}` : ''} · ${g.fireRate}/s · ${g.range} m · ${g.magazine} rounds${g.ammo ? ` · ${Ammo[g.ammo].name.toLowerCase()}` : ''}`;
+            const card = h('div', { class: `upgrade-card hand-gun-card${equipped ? ' equipped' : ''}${owned ? '' : ' locked'}` },
+                h('div', { class: 'hand-gun-art' }, gunArt(id)),
+                h('div', { class: 'vehicle-name weapon-name' }, g.name),
+                h('p', { class: 'upgrade-effect' }, facts), action);
+            // Once owned, the whole card equips it.
+            card.addEventListener('click', (e) => {
+                if ((e.target as Element).closest('button') || !owned || equipped) return;
+                this.actions.pickHandGun(id);
             });
-            return h('div', { class: `upgrade-card vehicle-card${equipped ? ' equipped' : ''}${owned ? '' : ' locked'}` },
-                this.previewBox(def.name, weaponPreview(def)),
-                h('div', { class: 'vehicle-name weapon-name' }, icon(def.icon), def.name),
-                h('p', { class: 'upgrade-blurb' }, def.blurb),
-                h('div', { class: 'vehicle-stats' }, ...bars),
-                h('p', { class: 'upgrade-effect' }, `${def.fireRate}/s · ${def.range} m · ${def.ammo.start} rounds`), action);
+            return card;
         });
-        this.pages.armory.replaceChildren(h('div', { class: 'vehicle-cards weapon-cards' }, ...cards, comingSoonCard('More weapons are on the way.')));
+        this.pages.armory.replaceChildren(
+            h('p', { class: 'garage-section-note' }, 'Buy a gun once and it\'s yours for good. Equip one: it\'s in your bag at the start of every run and match, with a box of its ammo, next to the M4 and the pistol you always have. One equipped gun at a time.'),
+            h('div', { class: 'garage-cards hand-gun-cards' }, ...cards));
     }
 
     private previewBox(label: string, load: Promise<string | null>): HTMLElement {
