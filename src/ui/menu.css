@@ -104,15 +104,15 @@
 .mm-caption { font: 500 11px/1 var(--mm-head); letter-spacing: 0.22em; text-transform: uppercase; color: var(--mm-dim); }
 .mm-difficulty { display: grid; grid-template-columns: 1fr 1fr 1fr 1.35fr; gap: 4px; }
 .mm-chip { font: 500 12px/1 var(--mm-head); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mm-bone); cursor: pointer;
-    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); padding: 8px 2px; }
+    min-height: 40px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); padding: 8px 2px; }
 .mm-chip:hover { background: rgba(255, 255, 255, 0.12); }
 .mm-chip[aria-pressed='true'] { background: var(--mm-red); border-color: var(--mm-red-hi); color: #fff; }
 .mm-chip.impossible[aria-pressed='true'] { background: #5c0d0a; border-color: var(--mm-red-hi); }
 .mm-hint { font: 400 12px/1.35 var(--ui-font); color: var(--mm-dim); }
 .mm-seed { display: flex; gap: 6px; }
-.mm-seed input[type='text'] { background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 0; padding: 7px 10px; font-size: 13px; color: var(--mm-bone); }
+.mm-seed input[type='text'] { min-height: 40px; box-sizing: border-box; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 0; padding: 7px 10px; font-size: 13px; color: var(--mm-bone); }
 .mm-seed input[type='text']:focus { outline: 1px solid var(--mm-red-hi); }
-.mm-dice { width: 34px; flex: none; display: grid; place-items: center; cursor: pointer; color: var(--mm-bone);
+.mm-dice { width: 40px; min-height: 40px; flex: none; display: grid; place-items: center; cursor: pointer; color: var(--mm-bone);
     background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); }
 .mm-dice:hover { color: var(--mm-red-hi); }
 .mm-dice .icon { width: 18px; height: 18px; }
@@ -172,15 +172,44 @@
     .mm-left { width: min(400px, 52vw); }
     .mm-slogan { font-size: 18px; }
 }
+/* Portrait phones: use the width for the menu and let the options scroll below it. */
+@media (max-width: 600px) and (orientation: portrait) {
+    .mm-left {
+        position: absolute; left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right));
+        top: calc(max(14px, env(safe-area-inset-top)) + 54px); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 58px);
+        width: auto; gap: 12px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+        scrollbar-width: thin; scrollbar-color: rgba(233, 227, 214, 0.24) transparent;
+    }
+    .mm-logo { margin-left: 0; }
+    .mm-logo img { width: min(100%, 360px); max-height: 13vh; object-position: left center; }
+    .mm-tagline { font-size: 12px; letter-spacing: 0.2em; }
+    .mm-tagline::before, .mm-tagline::after { width: 1.4em; }
+    .mm-list { width: 100%; gap: 6px; }
+    .mm-item { min-height: 48px; }
+    .mm-item.primary { min-height: 54px; }
+    .mm-options { flex: none; padding: 12px; }
+    .mm-options-row { grid-template-columns: 66px minmax(0, 1fr); gap: 8px; }
+    .mm-chip { min-height: 44px; font-size: 11px; letter-spacing: 0.03em; }
+    .mm-seed { min-width: 0; }
+    .mm-seed input[type='text'] { min-width: 0; flex: 1; font-size: 14px; }
+    .mm-dice { width: 44px; min-height: 44px; }
+    .mm-news, .mm-slogan, .mm-foot { display: none; }
+    .mm-top { top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); gap: 6px; }
+    .mm-bank { min-height: 40px; box-sizing: border-box; padding: 6px 10px; font-size: 16px; }
+    .layer.main-menu.mm .mm-fullscreen { width: 44px; height: 44px; }
+    .mm-ticker { left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom));
+        box-sizing: border-box; max-width: none; min-height: 42px; padding: 8px 12px 8px 9px; font-size: 13px; }
+    .mm-ticker .icon { width: 20px; height: 20px; }
+}
 /* Landscape phones: logo and bars side by side would not fit; everything shrinks and the extras go. */
-@media (max-height: 560px) {
+@media (max-height: 560px) and (orientation: landscape) {
     .mm-left { top: max(10px, env(safe-area-inset-top)); bottom: 46px; gap: 8px; width: min(380px, 52vw); }
     .mm-logo img { max-height: 15vh; width: auto; }
     .mm-tagline { font-size: 11px; letter-spacing: 0.22em; }
     .mm-list { width: min(250px, 100%); }
-    .mm-item { min-height: 34px; padding: 3px 13px; font-size: 14px; gap: 11px; }
+    .mm-item { min-height: 44px; padding: 3px 13px; font-size: 14px; gap: 11px; }
     .mm-item .icon { width: 17px; height: 17px; }
-    .mm-item.primary { min-height: 38px; font-size: 16px; }
+    .mm-item.primary { min-height: 48px; font-size: 16px; }
     .mm-item.primary .icon { width: 19px; height: 19px; }
     /* Next-run options move to the empty right side of the picture. */
     .mm-options { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: 52px; width: min(330px, 40vw); padding: 8px 10px; gap: 5px; }
@@ -192,13 +221,13 @@
     .mm-bank { font-size: 16px; padding: 6px 12px; }
 }
 /* The narrowest of them: the names go above the choices, so the box stays clear of the bars. */
-@media (max-height: 560px) and (max-width: 800px) {
+@media (max-height: 560px) and (max-width: 800px) and (orientation: landscape) {
     .mm-left { width: 50vw; }
     .mm-options { width: 37vw; box-sizing: border-box; }
     .mm-options-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-    .mm-chip { font-size: 11px; letter-spacing: 0.03em; }
+    .mm-chip { min-height: 40px; font-size: 11px; letter-spacing: 0.03em; }
 }
-@media (max-height: 340px) { .mm-ticker { display: none; } } /* it would cover the last bar */
+@media (max-height: 340px) and (orientation: landscape) { .mm-ticker { display: none; } } /* it would cover the last bar */
 @media (prefers-reduced-motion: reduce) {
     .mm-art, .mm-fog, .mm-ticker .icon { animation: none; }
     .mm-item { transition: none; }

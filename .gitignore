@@ -32,3 +32,4 @@ dist-ssr
 /assets/models/*
 !/assets/models/README.md
 .env.local
+.env

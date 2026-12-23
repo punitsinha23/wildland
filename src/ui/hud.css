@@ -10,8 +10,8 @@
  */
 .hud {
     --hud-font: 'Oswald', 'Arial Narrow', system-ui, sans-serif;
-    --hud-red: #cf2020;
-    --hud-amber: #f0a21c;
+    --hud-red: var(--ui-accent-hi, #e3211a);
+    --hud-amber: var(--ui-warn, #d9a440);
     --hud-edge: 22px;
     /* A black plate with chipped, uneven edges: a small picture, stretched by its middle (border-image), so it costs nothing per frame. */
     --hud-plate: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='160'%3E%3Cfilter id='r' color-interpolation-filters='sRGB' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.09 .13' numOctaves='3' seed='7'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='7' xChannelSelector='R' yChannelSelector='G'/%3E%3C/filter%3E%3Cg filter='url(%23r)'%3E%3Crect x='5' y='5' width='310' height='150' fill='%23090807' fill-opacity='.74'/%3E%3Crect x='6' y='6' width='308' height='148' fill='none' stroke='%23d8cfbd' stroke-opacity='.3' stroke-width='1.2' stroke-dasharray='70 9 26 14 110 6 8 12'/%3E%3C/g%3E%3C/svg%3E");
@@ -211,9 +211,9 @@ body:not(.touch) .hud.has-zone .kill-feed { top: 142px; }
 @media (max-height: 620px) { body:not(.touch) .hud .gun-foot { display: none; } }
 
 /* ---------- touch: the bottom corners belong to the thumbs ---------- */
-.touch .hud { --hud-edge: 14px; }
+.touch .hud { --hud-edge: 14px; --hud-top: max(8px, env(safe-area-inset-top)); }
 .touch .hud .help, .touch .hud kbd, .touch .hud .slots { display: none; } /* items have their own touch buttons */
-.touch .hud-left { left: max(14px, env(safe-area-inset-left)); top: 8px; gap: 5px; width: auto; max-width: 30vw; }
+.touch .hud-left { left: max(14px, env(safe-area-inset-left)); top: var(--hud-top); gap: 5px; width: auto; max-width: 30vw; }
 .touch .hud .plate { border-width: 5px; border-image: var(--hud-plate) 14 fill / 7px / 1px stretch; }
 .touch .hud .vitals { gap: 4px; padding: 0 3px; }
 .touch .hud .meter { grid-template-columns: 15px 50px clamp(50px, 11vw, 100px); gap: 5px; }
@@ -230,33 +230,33 @@ body:not(.touch) .hud.has-zone .kill-feed { top: 142px; }
 .touch .hud .tip > .icon { width: 15px; height: 15px; }
 .touch .hud .tip b { font-size: 12px; margin-bottom: 0; }
 .touch .hud .tip span { font-size: 10.5px; line-height: 1.3; }
-.touch .hud .compass { width: 20vw; max-width: 180px; top: 8px; height: 22px; }
+.touch .hud .compass { width: 20vw; max-width: 180px; top: var(--hud-top); height: 22px; }
 .touch .hud .compass .strip span { font-size: 12px; line-height: 22px; }
 .touch .hud .compass-needle { top: 5px; border-width: 5px; border-top-width: 7px; border-bottom-width: 0; }
 .touch .hud .marker { top: 10px; }
 .touch .hud .marker-label { top: 36px; font-size: 12px; }
 .touch .hud .rival-marker { top: 9px; gap: 4px; }
 .touch .hud.has-rivals .marker-label { top: 52px; }
-.touch .hud .tally { right: max(14px, env(safe-area-inset-right)); top: 8px; gap: 6px; }
+.touch .hud .tally { right: max(14px, env(safe-area-inset-right)); top: var(--hud-top); gap: 6px; }
 .touch .hud .counts { gap: 10px; padding: 0 4px; }
 .touch .hud .counts > div { font-size: 13px; gap: 4px; }
 .touch .hud .counts .icon { width: 14px; height: 14px; }
 .touch .hud .pause-btn { width: 40px; height: 40px; }
 /* The map: under the buttons at the top right, and above the thumb's buttons. Nothing else goes there. */
 .touch .hud { --map: min(calc(var(--map-size, 186px) * 0.6), 30vh); }
-.touch .hud .minimap { left: auto; bottom: auto; right: max(16px, env(safe-area-inset-right)); top: 58px; width: var(--map); height: var(--map); }
-.touch .hud .kill-feed { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: 112px; }
-.touch .hud .zone-line { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: 86px; font-size: 14px; }
-.touch .hud.has-zone .kill-feed { top: 124px; }
+.touch .hud .minimap { left: auto; bottom: auto; right: max(16px, env(safe-area-inset-right)); top: calc(var(--hud-top) + 50px); width: var(--map); height: var(--map); }
+.touch .hud .kill-feed { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: calc(var(--hud-top) + 104px); }
+.touch .hud .zone-line { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: calc(var(--hud-top) + 78px); font-size: 14px; }
+.touch .hud.has-zone .kill-feed { top: calc(var(--hud-top) + 116px); }
 /* Left of the map, above the kill feed; only how long is left. */
-.touch .hud .clock { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: 58px; gap: 5px; padding: 0 4px; }
+.touch .hud .clock { right: calc(max(16px, env(safe-area-inset-right)) + var(--map) + 14px); top: calc(var(--hud-top) + 50px); gap: 5px; padding: 0 4px; }
 .touch .hud .clock b, .touch .hud .clock-left i { display: none; }
 .touch .hud .clock .icon { width: 14px; height: 14px; }
 .touch .hud .clock-left { font-size: 13px; }
 .touch .hud .feed-line { font-size: 11px; padding: 2px 7px; }
 /* Messages: between the cards on the left and the map. */
-.touch .hud .toast { top: 54px; box-sizing: border-box; width: max-content; max-width: calc(100vw - 2 * (max(14px, env(safe-area-inset-left)) + 30vw + 8px)); padding: 5px 10px; font-size: 13px; line-height: 1.3; white-space: normal; text-align: center; }
-.touch .hud.has-rivals .toast { top: 68px; }
+.touch .hud .toast { top: calc(var(--hud-top) + 46px); box-sizing: border-box; width: max-content; max-width: calc(100vw - 2 * (max(14px, env(safe-area-inset-left)) + 30vw + 8px)); padding: 5px 10px; font-size: 13px; line-height: 1.3; white-space: normal; text-align: center; }
+.touch .hud.has-rivals .toast { top: calc(var(--hud-top) + 60px); }
 .touch .hud .banner { width: max-content; top: 42%; max-width: calc(100vw - 2 * (var(--map) + 40px)); }
 .touch .hud .banner-title { font-size: clamp(20px, 6vmin, 38px); }
 .touch .hud .banner-sub { font-size: clamp(13px, 3.6vmin, 19px); margin-top: 2px; }

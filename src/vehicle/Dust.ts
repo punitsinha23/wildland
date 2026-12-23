@@ -129,6 +129,25 @@ export class Dust {
         this.life[i] *= 1 + 0.6 * dark;
     }
 
+    /** A bullet's puff off a surface at `at`, blown out along its `normal`; `surface` picks the colour. */
+    puff(at: THREE.Vector3, normal: { x: number; y: number; z: number }, surface: SurfaceType): void {
+        const r = Math.random, s = SURFACE[surface];
+        for (let k = 0; k < 5; k++) {
+            const i = this.next;
+            this.spawn(at, s, 0);
+            const out = 0.6 + r() * 1.6;
+            this.pos[i * 3] = at.x + normal.x * 0.05;
+            this.pos[i * 3 + 1] = at.y + normal.y * 0.05;
+            this.pos[i * 3 + 2] = at.z + normal.z * 0.05;
+            this.vel[i * 3] = normal.x * out + (r() - 0.5) * 0.8;
+            this.vel[i * 3 + 1] = normal.y * out + (r() - 0.5) * 0.8 + 0.3;
+            this.vel[i * 3 + 2] = normal.z * out + (r() - 0.5) * 0.8;
+            this.life[i] = 0.5 + r() * 0.7;
+            this.grav[i] = -1.05; // past -1: it barely grows (see simulate), so it stays a small puff
+            this.size[i] = 0.12 + r() * 0.14;
+        }
+    }
+
     private spawn(at: THREE.Vector3, s: (typeof SURFACE)[SurfaceType], forwardSpeed: number): void {
         const i = this.next;
         this.next = (this.next + 1) % MAX;

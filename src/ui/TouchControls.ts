@@ -2,11 +2,16 @@ import { h } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
 import { Joystick } from '@/ui/Joystick';
 import type { Action, InputManager } from '@/input/InputManager';
+import type { TouchLayout } from '@/config/Settings';
 
 /** A thumb zone; a finger can slide between the buttons of one zone without lifting. */
 type Zone = 'drive' | 'steer' | 'actions' | 'items';
 
-interface Btn { el: HTMLButtonElement; action: Action; zone: Zone }
+/** `id`: its name in a saved layout ('gas', 'fire', …). */
+interface Btn { el: HTMLButtonElement; action: Action; zone: Zone; id: string }
+
+/** These sit in different places in the car and on foot, so each place is moved on its own. */
+const PER_MODE = new Set(['fire', 'grenade', 'camera']);
 
 /**
  * On-screen controls for phones and tablets.
@@ -24,6 +29,9 @@ interface Btn { el: HTMLButtonElement; action: Action; zone: Zone }
  * slide from one button to the next (gas → brake, left → right) the way thumbs naturally rock;
  * action buttons never pick up a sliding finger, so a grenade is only thrown on purpose. Shoot
  * and grenade only show while there's something to use.
+ *
+ * The player can drag every button somewhere else (TouchLayoutEditor): its saved offset is
+ * applied on top of its usual place with `translate`, which also moves where it takes a press.
  *
  * Flipping the truck back over uses the existing "Flip upright" button, which appears
  * by itself when the truck is stuck on its side or roof. Holding the phone upright is
@@ -55,6 +63,10 @@ export class TouchControls {
     private repairCount = h('span', { class: 'tc-count' });
     private refuelBtn: Btn;
     private repairBtn: Btn;
+    private all: Btn[] = [];
+    private layout: TouchLayout = {};
+    /** Being arranged: the buttons only show where they go, and press nothing. */
+    private editing = false;
 
     /** `onLook`: a finger holding the shoot button on foot moved this far (px). */
     constructor(input: InputManager, onLook: (dx: number, dy: number) => void) {
@@ -98,6 +110,42 @@ export class TouchControls {
         document.body.append(this.el);
     }
 
+    /** Where a button's moved place is saved: per mode for the ones that move between modes. */
+    static layoutKey(id: string, onFoot: boolean): string {
+        return PER_MODE.has(id) ? `${id}.${onFoot ? 'foot' : 'car'}` : id;
+    }
+
+    /** The player's layout and button size (Settings → Controls). */
+    setLayout(layout: TouchLayout, size: number): void {
+        this.layout = layout;
+        document.body.style.setProperty('--tc-size', String(size));
+        this.place();
+    }
+
+    /** Put every button at its usual place plus the player's offset for the current mode. */
+    private place(): void {
+        for (const b of this.all) {
+            const off = this.layout[TouchControls.layoutKey(b.id, !!this.onFoot)];
+            b.el.style.translate = off ? `${off[0]}vmin ${off[1]}vmin` : '';
+        }
+    }
+
+    /**
+     * Arranging: every button of the mode shows (whatever you're carrying) and none presses
+     * anything. Returns the buttons to drag.
+     */
+    arrange(onFoot: boolean): { id: string; el: HTMLButtonElement }[] {
+        this.editing = true;
+        this.el.classList.add('tc-editing');
+        this.el.hidden = false;
+        this.onFoot = null; // so setOnFoot redoes everything
+        this.setOnFoot(onFoot, true);
+        for (const b of [this.fire, this.grenade, this.switchWeapon]) this.show(b, true);
+        this.show(this.scope, onFoot);
+        this.place();
+        return this.all.filter((b) => !b.el.hidden).map(({ id, el }) => ({ id, el }));
+    }
+
     /** Shown only while playing; hiding lets go of every button and any unread taps. */
     setVisible(show: boolean): void {
         if (!show) {
@@ -119,6 +167,7 @@ export class TouchControls {
         for (const b of this.driving) this.show(b, !onFoot);
         this.show(this.jump, onFoot && !passenger);
         this.show(this.holster, onFoot);
+        this.place();
     }
 
     /** Shoot / grenade only appear while there are rounds / grenades to use. */
@@ -154,8 +203,9 @@ export class TouchControls {
 
     private button(action: Action, zone: Zone, cls: string, content: Node, label: string): Btn {
         const el = h('button', { class: `tc-btn ${cls}`, tabindex: '-1', 'aria-label': label, 'aria-pressed': 'false' }, content);
-        const b: Btn = { el, action, zone };
+        const b: Btn = { el, action, zone, id: cls.split(' ').pop()!.replace(/^tc-/, '') };
         this.byEl.set(el, b);
+        this.all.push(b);
         return b;
     }
 
@@ -166,6 +216,7 @@ export class TouchControls {
     private zone(cls: string, ...buttons: HTMLButtonElement[]): HTMLDivElement {
         const z = h('div', { class: `tc-zone ${cls}` }, ...buttons);
         z.addEventListener('pointerdown', (e) => {
+            if (this.editing) return;
             const b = this.at(e);
             if (!b) return;
             e.preventDefault();

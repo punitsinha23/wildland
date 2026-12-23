@@ -37,6 +37,13 @@ export type CameraMode = 'chase' | 'far' | 'hood' | 'cockpit';
 export const CameraModes: CameraMode[] = ['chase', 'far', 'hood', 'cockpit'];
 export const CameraModeNames: Record<CameraMode, string> = { chase: 'Chase', far: 'Far chase', hood: 'Hood', cockpit: 'First person' };
 
+/**
+ * Touch: on-screen buttons the player has moved, by button (see TouchControls.layoutKey):
+ * how far from their usual place, in vmin (1/100 of the screen's short side), so a layout
+ * still fits after the phone turns or on another screen.
+ */
+export type TouchLayout = Partial<Record<string, [x: number, y: number]>>;
+
 export interface PlayerSettings extends QualitySettings {
     quality: QualityLevel | 'custom';
     /** Pick graphics for this device: low on phones and small screens, high on laptops/desktops. */
@@ -74,6 +81,10 @@ export interface PlayerSettings extends QualitySettings {
     aimMode: 'auto' | 'manual';
     /** Mouse-drag look speed multiplier (1 = default). */
     mouseSensitivity: number;
+    /** Touch: where the player has put the on-screen buttons. */
+    touchLayout: TouchLayout;
+    /** Touch: size of the on-screen buttons (1 = default). */
+    touchSize: number;
     /** Volumes 0..1. "engine" = engine + road rumble; "effects" = skids, landings, wind. */
     masterVolume: number;
     engineVolume: number;
@@ -94,7 +105,7 @@ const KEY = 'settings.v1';
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
         quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, brightness: 1, glare: 1, lightsEnabled: true, weather: true, tips: true, seenTips: [], playerName: '',
-        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'third', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1,
+        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'third', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,
     };

@@ -4,7 +4,7 @@ import { Time } from '@/core/Time';
 import { Debug } from '@/core/Debug';
 import { WeaponTest } from '@/ui/WeaponTest';
 import { Sky } from '@/environment/Sky';
-import { PhysicsWorld } from '@/physics/PhysicsWorld';
+import { PhysicsWorld, type RayHit } from '@/physics/PhysicsWorld';
 import { World } from '@/world/World';
 import { TunnelEntrances } from '@/world/TunnelEntrances';
 import { MountainTunnels } from '@/world/MountainTunnels';
@@ -108,6 +108,7 @@ const BLOODY_TIRE_METRES = 30;
 const _screen = new THREE.Vector3();
 const _from = new THREE.Vector3();
 const _to = new THREE.Vector3();
+const _impact = new THREE.Vector3();
 const DOWN = { x: 0, y: -1, z: 0 };
 /** Multiplayer: start spots by seat, metres to the side of the spawn point (cars side by side). */
 const SEAT_OFFSETS = [0, 6, -6, 12];
@@ -642,8 +643,20 @@ export class Game {
         if (FootGuns[gun].melee) { this.audio?.swing(muzzle); return; }
         this.audio?.footShot(FootGuns[gun].sound, muzzle);
         const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-        const reach = this.physics.castRay(muzzle, dir, FootGuns[gun].range, car)?.distance ?? FootGuns[gun].range;
-        this.weapons.addTracer(muzzle, _to.copy(muzzle).addScaledVector(dir, reach));
+        const hit = this.physics.castRay(muzzle, dir, FootGuns[gun].range, car);
+        this.weapons.addTracer(muzzle, _to.copy(muzzle).addScaledVector(dir, hit?.distance ?? FootGuns[gun].range));
+        if (hit) this.bulletImpact(hit);
+    }
+
+    /** A bullet stopped by something solid: sparks off metal and stone, a puff of whatever the ground is. */
+    private bulletImpact(hit: RayHit): void {
+        const at = _impact.set(hit.point.x, hit.point.y, hit.point.z), n = hit.normal;
+        // Anything that moves is a car: metal.
+        if (hit.collider.parent()?.isDynamic()) { this.weapons.fx.impact(at, n, 1); return; }
+        // Ground underfoot, or a wall (stone and concrete).
+        const surface = n.y < 0.6 ? 'rock' : this.world.surfaceAt(at.x, at.z, at.y);
+        if (surface !== 'water' && surface !== 'mud') this.weapons.fx.impact(at, n, surface === 'rock' || surface === 'asphalt' ? 0.5 : 0);
+        this.dust.puff(at, n, surface);
     }
 
     /** Multiplayer: this player runs the shared horde (or plays alone). */
@@ -892,6 +905,7 @@ export class Game {
     /** Push the current settings into the renderer, world, lighting and camera. Cheap when graphics didn't change. */
     applySettings(): void {
         const s = this.settings;
+        this.touch?.setLayout(s.touchLayout, s.touchSize);
         this.followCam.settings.invertY = s.invertCameraY;
         this.followCam.settings.sensitivityScale = s.mouseSensitivity;
         this.debug.setVisible(s.showDebug);
@@ -1950,6 +1964,7 @@ export class Game {
         let rival: Rival | null = null;
         let foe: RemotePlayer | null = null;
         let aim: THREE.Vector3 | null = null;
+        let missed: RayHit | null = null;
         // No rounds left: nothing to aim at (no reticle either).
         if (this.weapons.hasGun && this.weapons.ammo > 0) {
             let dx: number, dz: number;
@@ -1978,7 +1993,11 @@ export class Game {
                 aim = this.aimTarget.set(fp.x, fp.y + (foe.onFoot ? 0.3 : 0.8), fp.z);
             }
             // Manual with nothing in the crosshair: shoot where the camera looks anyway (the tracer stops at the gun's range).
-            if (!aim && manual) aim = this.weapons.muzzlePosition(this.aimTarget).addScaledVector(this.bearingDir, this.weapons.weapon.range);
+            if (!aim && manual) {
+                const from = this.weapons.muzzlePosition(this.aimTarget);
+                missed = this.physics.castRay(from, this.bearingDir, this.weapons.weapon.range, this.vehicle.body);
+                aim = from.addScaledVector(this.bearingDir, missed?.distance ?? this.weapons.weapon.range);
+            }
         }
         const pressed = this.input.consumePressed('fire');
         if (pressed && !this.weapons.hasGun) this.hud.toast('No gun yet — look for rifle rounds (blue glow)', 2, 'ammo');
@@ -1989,6 +2008,7 @@ export class Game {
         const fired = this.weapons.update(dt, aim, trigger);
         if (fired) {
             this.shotsFired++;
+            if (missed && gun.shot === 'bullet') this.bulletImpact(missed);
             this.audio?.gunshot(gun.shot === 'bullet' && gun.fireRate >= 4 ? 'rifle' : 'heavy');
             // Grenades and rockets do their damage when they land (see detonate).
             if (rival && gun.shot === 'bullet') this.rivals.hurt(rival, Math.max(1, gun.damage), true);
@@ -3644,6 +3664,7 @@ export class Game {
                 this.handleZombieReport(r);
             }
         } else if (wall) {
+            if (!gun.melee) this.bulletImpact(wall);
             const hit = wall.collider.parent()?.handle;
             const rival = this.rivals.rivals.find((o) => o.state !== 'wreck' && o.car.body.handle === hit);
             if (rival) this.rivals.hurt(rival, gun.damage, true);

@@ -32,6 +32,7 @@ import { LoadingScreen } from '@/ui/LoadingScreen';
 import { PauseMenu } from '@/ui/PauseMenu';
 import { CreditsScreen } from '@/ui/CreditsScreen';
 import { SettingsMenu } from '@/ui/SettingsMenu';
+import { TouchLayoutEditor } from '@/ui/TouchLayoutEditor';
 import { GameOverScreen } from '@/ui/GameOver';
 import { ReviveScreen } from '@/ui/ReviveScreen';
 import { carryWorld, coopWorldKey, markDown, payReviveAndSave, reviveOffer, worldMark } from '@/gameplay/Revive';
@@ -98,6 +99,8 @@ export class App {
     private loading = new LoadingScreen();
     private pauseMenu: PauseMenu;
     private settingsMenu: SettingsMenu;
+    /** Touch screens: moving the on-screen buttons (made when first opened). */
+    private touchEditor: TouchLayoutEditor | null = null;
     private gameOver: GameOverScreen;
     private results: MatchResults;
     /** What the pause menu interrupted, to go back to on Resume. */
@@ -174,7 +177,7 @@ export class App {
             hasSave: () => this.runSaved && !!this.saved,
             hasUnsaved: () => this.unsavedCoins() > 0,
         });
-        this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings(), () => this.credits.open(() => {}));
+        this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings(), () => this.credits.open(() => {}), () => this.arrangeButtons());
         applyBrightness(this.settings);
         this.gameOver = new GameOverScreen(() => this.restart(), () => this.openGarage(), () => this.toMenu());
         this.results = new MatchResults(() => this.backToLobby(), () => { this.results.hide(); this.toMenu(); });
@@ -612,6 +615,7 @@ export class App {
     }
 
     private onPauseKey(): void {
+        if (this.touchEditor?.visible) { this.touchEditor.close(); return; }
         if (this.settingsMenu.visible) { this.settingsMenu.close(); return; }
         if (this.garage.visible) { this.garage.close(); return; }
         if (this.bestScreen.visible) { this.bestScreen.close(); return; }
@@ -968,6 +972,13 @@ export class App {
             this.mainMenu.open(this.input.bindings);
         }
         this.mainMenu.setStatus(reason);
+    }
+
+    /** Settings → Controls → Arrange buttons: the settings step aside while the buttons are moved. */
+    private arrangeButtons(): void {
+        this.touchEditor ??= new TouchLayoutEditor(this.settings, this.input, () => this.applySettings());
+        this.settingsMenu.hide();
+        this.touchEditor.open(() => this.settingsMenu.reopen());
     }
 
     private openSettings(): void {

@@ -3,9 +3,9 @@ import { Ammo, startingAmmo, type AmmoType } from '@/config/Ammo';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { weaponDef, type WeaponDef, type WeaponId } from '@/config/WeaponDefs';
+import { BulletFX } from '@/gameplay/BulletFX';
 import { propMaterial } from '@/gameplay/Props';
 
-const TRACERS = 12;
 interface Projectile {
     kind: 'grenade' | 'rocket';
     mesh: THREE.Mesh;
@@ -41,11 +41,8 @@ export class Weapons {
     private muzzle = new THREE.Object3D();
     private flash: THREE.Sprite;
     private flashTime = 0;
-    private tracerGeo = new THREE.BufferGeometry();
-    private tracerPos = new Float32Array(TRACERS * 6);
-    private tracerLife = new Float32Array(TRACERS);
-    private nextTracer = 0;
-    private tracers: THREE.LineSegments;
+    /** Tracers and the sparks where bullets hit (shared with on-foot guns, rivals and friends). */
+    readonly fx: BulletFX;
     private flying: Projectile[] = [];
     private grenadeGeo: THREE.BufferGeometry;
     private rocketGeo: THREE.BufferGeometry;
@@ -63,12 +60,7 @@ export class Weapons {
         this.flash.visible = false;
         this.muzzle.add(this.flash);
 
-        this.tracerGeo.setAttribute('position', new THREE.BufferAttribute(this.tracerPos, 3).setUsage(THREE.DynamicDrawUsage));
-        this.tracers = new THREE.LineSegments(this.tracerGeo, new THREE.LineBasicMaterial({
-            color: 0xffe090, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
-        }));
-        this.tracers.frustumCulled = false;
-        scene.add(this.tracers);
+        this.fx = new BulletFX(scene);
         // Thrown grenades are shown larger than life so you can follow them.
         this.grenadeGeo = grenade ? grenade.geometry.clone().scale(2.5, 2.5, 2.5) : new THREE.SphereGeometry(0.15, 8, 6);
         // Nose cone pointing +Z (the direction of flight).
@@ -187,8 +179,7 @@ export class Weapons {
         this.cooldown -= dt;
         this.flashTime -= dt;
         this.flash.visible = this.flashTime > 0;
-        for (let i = 0; i < TRACERS; i++) this.tracerLife[i] = Math.max(0, this.tracerLife[i] - dt);
-        this.drawTracers();
+        this.fx.update(dt);
         if (!this.hasGun) return false;
 
         if (aim) {
@@ -218,15 +209,12 @@ export class Weapons {
     /** Per frame on foot, when the car's gun is left alone: let the last streaks fade. */
     idle(dt: number): void {
         this.flash.visible = false;
-        for (let i = 0; i < TRACERS; i++) this.tracerLife[i] = Math.max(0, this.tracerLife[i] - dt);
-        this.drawTracers();
+        this.fx.update(dt);
     }
 
     /** Draw a bullet's streak (RENDER space). Rivals use it too. */
     addTracer(from: THREE.Vector3, to: THREE.Vector3): void {
-        this.tracerPos.set([from.x, from.y, from.z, to.x, to.y, to.z], this.nextTracer * 6);
-        this.tracerLife[this.nextTracer] = 0.06;
-        this.nextTracer = (this.nextTracer + 1) % TRACERS;
+        this.fx.tracer(from, to);
     }
 
     /** Fire a grenade round or rocket from the window at `aim` (RENDER space). */
@@ -293,7 +281,7 @@ export class Weapons {
 
     shift(dx: number, dz: number): void {
         for (const g of this.flying) { g.from.x -= dx; g.from.z -= dz; g.to.x -= dx; g.to.z -= dz; g.mesh.position.x -= dx; g.mesh.position.z -= dz; }
-        for (let i = 0; i < TRACERS; i++) { this.tracerPos[i * 6] -= dx; this.tracerPos[i * 6 + 2] -= dz; this.tracerPos[i * 6 + 3] -= dx; this.tracerPos[i * 6 + 5] -= dz; }
+        this.fx.shift(dx, dz);
     }
 
     /** New run: selected weapon ammo plus a standard rifle as a fallback. */
@@ -308,7 +296,7 @@ export class Weapons {
         this.placeMuzzle();
         for (const g of this.flying) this.scene.remove(g.mesh);
         this.flying = [];
-        this.tracerLife.fill(0);
+        this.fx.clear();
     }
 
     /** Loading a saved game: the gun, rounds and grenades it had. */
@@ -324,17 +312,6 @@ export class Weapons {
             : this.stock.rifle > 0 ? rifle : this.def.model && this.equippedAmmo > 0 ? this.def : rifle;
         this.grenades = w.grenades;
         this.placeMuzzle();
-    }
-
-    private drawTracers(): void {
-        // Spent tracers collapse to a point (invisible) instead of resizing the buffer.
-        for (let i = 0; i < TRACERS; i++) {
-            if (this.tracerLife[i] > 0) continue;
-            this.tracerPos[i * 6 + 3] = this.tracerPos[i * 6];
-            this.tracerPos[i * 6 + 4] = this.tracerPos[i * 6 + 1];
-            this.tracerPos[i * 6 + 5] = this.tracerPos[i * 6 + 2];
-        }
-        (this.tracerGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
 }
 

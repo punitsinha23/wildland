@@ -167,9 +167,10 @@ kbd {
 .hud.has-rivals .toast { top: 84px; }
 .hud .marker[hidden], .hud .marker-label[hidden] { display: none; }
 /* Target reticle: positioned at the target with a transform; the box is centred on its origin. */
-.hud .reticle { position: absolute; left: -16px; top: -16px; width: 28px; height: 28px; border: 2px solid rgba(255, 80, 60, 0.9); border-radius: 50%;
-    box-shadow: 0 0 6px rgba(255, 60, 40, 0.8); will-change: transform; }
-.hud .reticle::after { content: ''; position: absolute; left: 12px; top: 12px; width: 4px; height: 4px; background: rgba(255, 80, 60, 0.9); border-radius: 50%; }
+.hud .reticle { position: absolute; left: -16px; top: -16px; width: 28px; height: 28px; border: 2px solid rgba(255, 80, 60, 0.98); border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(5, 6, 5, 0.82), 0 0 8px rgba(255, 60, 40, 0.85); will-change: transform; }
+.hud .reticle::after { content: ''; position: absolute; left: 12px; top: 12px; width: 4px; height: 4px; background: rgba(255, 80, 60, 0.98); border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(5, 6, 5, 0.9); }
 .hud .reticle[hidden] { display: none; }
 /* Low fuel / health: "Press [1] to …", above the vitals, pulsing until dealt with. */
 .hud .prompts { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
@@ -256,7 +257,7 @@ kbd {
 .touch canvas { touch-action: none; }
 /* Shared by the buttons and the HUD, so each knows how much room the other takes:
    --u: a button; --side: how far in from either edge the thumbs' buttons reach; --map: the minimap. */
-.touch { --u: clamp(46px, 14vmin, 78px); --gap: 10px;
+.touch { --u: calc(clamp(52px, 14vmin, 78px) * var(--tc-size, 1)); --gap: 10px;
     --edge-l: max(18px, env(safe-area-inset-left)); --edge-r: max(18px, env(safe-area-inset-right));
     --edge-b: max(16px, env(safe-area-inset-bottom));
     --side: calc(max(var(--edge-l), var(--edge-r)) + var(--u) * 3.44 + 34px); }
@@ -298,8 +299,8 @@ kbd {
 
 .tc-btn { pointer-events: auto; touch-action: none; -webkit-touch-callout: none; padding: 0; margin: 0; cursor: pointer;
     width: var(--u); height: var(--u); border-radius: 50%; display: grid; place-items: center;
-    color: rgba(255, 255, 255, 0.92); background: linear-gradient(180deg, rgba(34, 38, 35, 0.5), rgba(10, 12, 11, 0.55));
-    border: 1.5px solid rgba(255, 255, 255, 0.2); box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.96); background: linear-gradient(180deg, rgba(30, 34, 31, 0.8), rgba(8, 10, 9, 0.78));
+    border: 1.5px solid rgba(255, 255, 255, 0.34); box-shadow: 0 3px 14px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
     backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); transition: transform 0.05s, background 0.05s, border-color 0.05s; }
 .tc-btn[hidden] { display: none; }
 .tc-btn.down { transform: scale(0.95); color: #fff; border-color: var(--ui-accent-hi);
@@ -329,6 +330,26 @@ kbd {
 .tc-count { position: absolute; right: -4px; top: -4px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px;
     font: 700 11px/18px var(--ui-font); text-align: center; color: #111; background: #ffd27a; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
 .tc-item.empty .tc-count { background: rgba(255, 255, 255, 0.5); }
+
+/* Arranging the buttons (Settings → Controls → Arrange buttons): drag them anywhere. */
+.layer.touch-arrange { z-index: 40; display: block; background: rgba(6, 8, 7, 0.78); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); touch-action: none; }
+.layer.touch-arrange[hidden] { display: none; }
+.tc-editing .tc-count { display: none; }
+.touch-arrange .touch-controls { position: absolute; }
+.tc-editing .tc-stick { pointer-events: none; }
+.tc-editing .tc-btn { cursor: grab; border-style: dashed; border-color: rgba(255, 255, 255, 0.6); transition: none; }
+.tc-editing .tc-btn.dragging { cursor: grabbing; border-style: solid; border-color: var(--ui-accent-hi); box-shadow: 0 0 0 3px rgba(240, 138, 69, 0.35), 0 6px 18px rgba(0, 0, 0, 0.5); z-index: 1; }
+.tc-editing .tc-btn.moved { border-color: rgba(240, 192, 64, 0.85); }
+.tc-editing .tc-item.empty { opacity: 1; }
+.arrange-bar { position: absolute; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 2;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: calc(100vw - 24px); box-sizing: border-box;
+    padding: 8px 10px; background: rgba(10, 12, 11, 0.9); border: 1px solid var(--ui-line); border-radius: 8px; }
+.arrange-bar .tabs { margin: 0; }
+.arrange-bar .tab { min-height: 40px; }
+.arrange-size { display: flex; align-items: center; gap: 6px; color: var(--ui-text); font: 500 13px var(--ui-font); }
+.arrange-size input { width: 90px; }
+.arrange-hint { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); pointer-events: none; text-align: center;
+    color: rgba(255, 255, 255, 0.8); font: 500 15px/1.4 var(--ui-font); text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); }
 /* Refuelling bar: centre of the screen, above the speedo. */
 .hud .refuel { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); width: min(340px, 60vw); text-align: center;
     background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(240, 192, 64, 0.5); border-radius: 10px; padding: 8px 12px; }
@@ -525,6 +546,12 @@ kbd {
 @media (hover: none) {
     .vehicle-card:hover, .upgrade-card:not(.vehicle-card):hover { transform: none; }
 }
+
+/* Touch menus: keep tabs, form controls and compact purchase buttons easy to hit. */
+.touch .tab { min-height: 44px; }
+.touch .btn.small { min-height: 44px; padding-block: 8px; }
+.touch .row select { min-height: 44px; }
+.touch .tab:focus-visible { outline: 2px solid var(--ui-accent-hi); outline-offset: -2px; }
 
 /* Short laptop windows: tighten up so more fits without scrolling. */
 @media (max-height: 800px) {

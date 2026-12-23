@@ -19,12 +19,15 @@ export class SettingsMenu extends Layer {
     private tabs = {} as Record<Tab, HTMLButtonElement>;
     private keyRows = h('div', { class: 'keys' });
     private listening: HTMLButtonElement | null = null;
+    private onArrange: () => void;
 
-    constructor(settings: PlayerSettings, input: InputManager, onChange: () => void, onCredits: () => void) {
+    /** `onArrange`: open the touch-button editor (touch screens only). */
+    constructor(settings: PlayerSettings, input: InputManager, onChange: () => void, onCredits: () => void, onArrange: () => void = () => {}) {
         super('settings dim');
         this.s = settings;
         this.input = input;
         this.onChange = onChange;
+        this.onArrange = onArrange;
 
         this.pages.graphics = this.graphicsPage();
         this.pages.controls = this.controlsPage();
@@ -54,6 +57,12 @@ export class SettingsMenu extends Layer {
     /** Open on top of whatever is showing; `onClose` runs when Back / Esc closes it. */
     open(onClose: () => void): void {
         this.onClose = onClose;
+        this.refresh();
+        this.show();
+    }
+
+    /** Back from a screen it opened (the button editor), with what changed there showing. */
+    reopen(): void {
         this.refresh();
         this.show();
     }
@@ -129,7 +138,11 @@ export class SettingsMenu extends Layer {
         const tips = this.check('Tips for new players', () => s.tips, (v) => { s.tips = v; this.changed(); });
         const tipsAgain = h('div', { style: 'margin-top:10px;text-align:right' },
             h('button', { class: 'btn small', onclick: () => { s.seenTips = []; s.tips = true; this.changed(); } }, 'Show all tips again'));
-        if (isTouchDevice()) return h('div', {}, footView, invert, lookSpeed, tips, tipsAgain);
+        if (isTouchDevice()) {
+            const size = this.range('Button size', 0.8, 1.3, 0.05, () => s.touchSize, (v) => { s.touchSize = v; }, (v) => `${Math.round(v * 100)}%`, false);
+            const arrange = this.row('On-screen buttons', h('button', { class: 'btn small', onclick: () => this.onArrange() }, 'Arrange buttons'));
+            return h('div', {}, footView, invert, lookSpeed, arrange, size, tips, tipsAgain);
+        }
         return h('div', {},
             footView,
             invert,
