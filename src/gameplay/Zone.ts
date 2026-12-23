@@ -10,24 +10,22 @@ import alea from 'alea';
  */
 export const ZoneConfig = {
     /** The first circle's radius (m). Everyone starts inside it. */
-    startRadius: 5000,
+    startRadius: 1000,
     /** Where players start: this share of the first radius out from its centre, spread round the circle. */
     spawnRing: 0.62,
     /**
      * One entry per shrink. `wait`: seconds the circle stands still (the next one is already
      * shown), then it closes to `radius` over `shrink` seconds. `damage`: health per second
      * (0..1) lost outside the circle while this phase lasts. The last one closes to nothing.
-     * Slow at first (the edge moves ~6–7 m/s, a walk can almost keep up), about 28 minutes in all.
+     * The edge moves 1–4 m/s; about 11½ minutes in all. Outside it from the start, you last under a minute.
      */
     phases: [
-        { wait: 150, shrink: 240, radius: 3400, damage: 0.005 },
-        { wait: 120, shrink: 200, radius: 2200, damage: 0.008 },
-        { wait: 100, shrink: 160, radius: 1350, damage: 0.012 },
-        { wait: 90, shrink: 130, radius: 750, damage: 0.02 },
-        { wait: 75, shrink: 100, radius: 380, damage: 0.03 },
-        { wait: 60, shrink: 75, radius: 160, damage: 0.05 },
-        { wait: 45, shrink: 55, radius: 50, damage: 0.08 },
-        { wait: 35, shrink: 50, radius: 0, damage: 0.12 },
+        { wait: 90, shrink: 90, radius: 650, damage: 0.02 },
+        { wait: 70, shrink: 70, radius: 400, damage: 0.03 },
+        { wait: 60, shrink: 60, radius: 220, damage: 0.045 },
+        { wait: 50, shrink: 50, radius: 110, damage: 0.07 },
+        { wait: 40, shrink: 40, radius: 40, damage: 0.1 },
+        { wait: 30, shrink: 40, radius: 0, damage: 0.15 },
     ] as const,
     /** Damage per second after the last phase (nobody can be inside any more). */
     finalDamage: 0.25,

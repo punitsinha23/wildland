@@ -1401,6 +1401,7 @@ export class Game {
         if (outside(st.now, o.toWorldX(p.x), o.toWorldZ(p.z)) <= 0) return;
         const dmg = st.damage * Math.min(0.1, this.time.realDt);
         this.zoneHurtAt = this.time.elapsedReal;
+        this.unhurtTime = 0; // no healing back on foot while the zone eats at you
         if (this.walker) this.footHealth = Math.max(0, this.footHealth - dmg);
         else this.stats.health = Math.max(0, this.stats.health - dmg);
         this.zoneBite += dmg;

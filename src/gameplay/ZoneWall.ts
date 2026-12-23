@@ -13,7 +13,7 @@ export class ZoneWall {
     private readonly mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
 
     constructor(scene: THREE.Scene) {
-        const geometry = new THREE.CylinderGeometry(1, 1, 1, 720, 1, true); // 5 km round: ~44 m a side
+        const geometry = new THREE.CylinderGeometry(1, 1, 1, 360, 1, true); // 1 km round: ~17 m a side
         geometry.translate(0, 0.5, 0); // the bottom at y = 0, so scaling stretches it upward
         const material = new THREE.ShaderMaterial({
             uniforms: { uTime: { value: 0 }, uRadius: { value: 1 }, uHeight: { value: 1 }, uColor: { value: new THREE.Color('#3aa0ff') } },
