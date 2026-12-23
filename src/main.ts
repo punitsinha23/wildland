@@ -8,6 +8,7 @@ import "@/ui/theme.css";
 import "@/ui/hud.css";
 import { App, type Assets } from "@/core/app/App";
 import { installErrorLogging } from "@/core/ErrorLog";
+import { initAnalytics } from "@/core/Analytics";
 import { activateVehicle, vehicleConfig, vehicleDef } from "@/config/Vehicles";
 import { loadProgress } from "@/gameplay/Progression";
 import { loadVehicleModel } from "@/vehicle/VehicleModel";
@@ -27,6 +28,7 @@ import { loadWorldPropModels } from "@/world/WorldPropAssets";
 function boot() {
     // Capture uncaught errors before anything heavy starts loading.
     installErrorLogging();
+    initAnalytics();
     if (TESTING) showTestingBadge();
     const audio = new AudioManager();
     // Load only the vehicle the garage has equipped (GaragePlan.md §5.1).
