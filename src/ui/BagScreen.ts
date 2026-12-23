@@ -3,6 +3,7 @@ import { BAG_SIZE, type BagItem } from '@/gameplay/Bag';
 import { h } from '@/ui/dom';
 import { gunArt } from '@/ui/GunArt';
 import { icon } from '@/ui/Icons';
+import { AMMO_TYPES, Ammo, ammoCss, type AmmoType } from '@/config/Ammo';
 
 /** What the bag screen shows. */
 export interface BagView {
@@ -10,8 +11,8 @@ export interface BagView {
     /** The gun in your hands (on foot), or null. */
     held: FootGunId | null;
     grenades: number;
-    /** Rifle rounds carried (shared by the guns: not in a box). */
-    ammo: number;
+    /** Rounds carried of each kind (not in a box). */
+    ammo: Record<AmmoType, number>;
     closeKey: string;
 }
 
@@ -66,7 +67,8 @@ export class BagScreen {
         this.title.textContent = `Bag ${used} / ${BAG_SIZE}`;
         this.grid.replaceChildren(...v.slots.map((item, i) => this.box(item, i, v)));
         this.foot.replaceChildren(
-            h('span', { class: 'bag-ammo' }, icon('ammo'), `${v.ammo} rounds`),
+            h('span', { class: 'bag-ammo' }, ...AMMO_TYPES.map((t) => h('span', { class: 'bag-ammo-kind', style: `color:${ammoCss(t)}`, title: Ammo[t].name },
+                icon('ammo'), `${v.ammo[t]}`, h('small', {}, Ammo[t].tag)))),
             h('span', {}, 'Click: take out / use'), h('span', {}, 'Drag: move'), h('span', {}, '× or right-click: drop'),
             h('span', {}, h('kbd', {}, v.closeKey), 'close'));
     }
@@ -76,13 +78,15 @@ export class BagScreen {
         const held = gun !== null && gun === v.held;
         const el = h('div', { class: `bag-box${item ? '' : ' empty'}${held ? ' held' : ''}`, 'data-i': i });
         if (item) {
+            // A gun's box says which ammo it takes, in that ammo's colour.
+            const kind = gun ? FootGuns[gun].ammo : null;
             const [art, name, note] = gun
-                ? [gunArt(gun), FootGuns[gun].name, held ? 'In your hands' : FootGuns[gun].melee ? 'Melee' : '']
+                ? [gunArt(gun), FootGuns[gun].name, held ? 'In your hands' : FootGuns[gun].melee ? 'Melee' : kind ? '' : 'Never runs out']
                 : item === 'grenade' ? [icon('grenade'), 'Grenades', `× ${v.grenades}`]
                     : item === 'fuel' ? [icon('fuel'), 'Fuel can', 'For the car'] : [icon('medkit'), 'First-aid kit', 'Heals you'];
             const canDrop = !gun || isFoundGun(gun);
             el.append(h('button', { class: 'bag-use', onclick: () => this.on.use(i), title: gun ? `Take out the ${name}` : `Use: ${name}` },
-                art, h('b', {}, name), h('small', {}, note)));
+                art, h('b', {}, name), kind && !held ? h('small', { class: 'bag-ammo-note', style: `color:${ammoCss(kind)}` }, `${Ammo[kind].tag} · ${v.ammo[kind]}`) : h('small', {}, note)));
             if (canDrop) el.append(h('button', { class: 'bag-drop', 'aria-label': `Drop ${name}`, title: 'Drop it here', onclick: () => this.on.drop(i) }, '×'));
             el.addEventListener('contextmenu', () => { if (canDrop) this.on.drop(i); });
             el.draggable = true;

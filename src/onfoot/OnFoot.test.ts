@@ -18,7 +18,7 @@ describe('guns on foot', () => {
     const hold = (g: Firearms, seconds: number, reserve: number) => {
         let shots = 0, reloads = 0;
         for (let i = 0; i < seconds / DT; i++) {
-            const e = g.update(DT, true, reserve);
+            const e = g.update(DT, true, () => reserve);
             if (e === 'fire') { shots++; if (g.gun.id === 'm4') reserve--; }
             if (e === 'reload') reloads++;
         }
@@ -27,7 +27,7 @@ describe('guns on foot', () => {
 
     it('the M4 fires at its rate, reloads by itself, and never fires more than is carried', () => {
         const g = new Firearms();
-        g.reset(40);
+        g.reset(() => 40);
         expect(g.gun.id).toBe('m4');
         const one = hold(g, 1, 40);
         expect(one.shots).toBeGreaterThanOrEqual(FootGuns.m4.fireRate - 1);
@@ -35,13 +35,13 @@ describe('guns on foot', () => {
         const rest = hold(g, 20, one.reserve);
         expect(one.shots + rest.shots).toBe(40);
         expect(rest.reloads).toBe(1);
-        expect(g.switchGun(0)).toBe(true);
-        expect(g.switchGun(0)).toBe(false); // nothing to put in the M4
+        expect(g.switchGun(() => 0)).toBe(true);
+        expect(g.switchGun(() => 0)).toBe(false); // nothing to put in the M4
     });
 
     it('the pistol never runs out, only reloads; with no rifle ammo it is the one in hand', () => {
         const g = new Firearms();
-        g.reset(0);
+        g.reset(() => 0);
         expect(g.gun.id).toBe('pistol');
         const r = hold(g, 30, 0);
         expect(r.shots).toBeGreaterThan(40);
@@ -50,10 +50,10 @@ describe('guns on foot', () => {
 
     it('a full magazine does not reload', () => {
         const g = new Firearms();
-        g.reset(100);
-        expect(g.reload(100)).toBe(false);
+        g.reset(() => 100);
+        expect(g.reload(() => 100)).toBe(false);
         hold(g, 0.5, 100);
-        expect(g.reload(96)).toBe(true);
+        expect(g.reload(() => 96)).toBe(true);
     });
 });
 
@@ -81,11 +81,11 @@ describe('standing on a slope', () => {
 describe('guns away', () => {
     it('nothing fires or reloads until a gun is drawn again', () => {
         const g = new Firearms();
-        g.reset(40);
+        g.reset(() => 40);
         g.holster();
-        expect(g.update(DT, true, 40)).toBeNull();
-        expect(g.reload(20)).toBe(false);
-        g.draw(0); // the M4 ran dry meanwhile
+        expect(g.update(DT, true, () => 40)).toBeNull();
+        expect(g.reload(() => 20)).toBe(false);
+        g.draw(() => 0); // the M4 ran dry meanwhile
         expect(g.holstered).toBe(false);
         expect(g.gun.id).toBe('pistol');
     });
@@ -302,15 +302,15 @@ describe('zombies and a person on foot', () => {
 describe('Recoil and spread', () => {
     it('a burst widens the cone up to its cap, moving widens it, and it settles when you stop', () => {
         const guns = new Firearms();
-        guns.reset(120);
+        guns.reset(() => 120);
         const s = FootGuns.m4.recoil.spread;
         expect(guns.spread(0)).toBeCloseTo(s.base);
         expect(guns.spread(1)).toBeGreaterThan(guns.spread(0));
-        for (let n = 0; n < 60; n++) guns.update(1 / 60, true, 120);
+        for (let n = 0; n < 60; n++) guns.update(1 / 60, true, () => 120);
         const burst = guns.spread(0);
         expect(burst).toBeGreaterThan(s.base + s.perShot * 2);
         expect(burst).toBeLessThanOrEqual(s.base + s.max + 1e-9);
-        for (let n = 0; n < 120; n++) guns.update(1 / 60, false, 120);
+        for (let n = 0; n < 120; n++) guns.update(1 / 60, false, () => 120);
         expect(guns.spread(0)).toBeLessThan(s.base + 0.001);
     });
 });

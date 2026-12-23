@@ -67,25 +67,27 @@ describe('the bag', () => {
     });
 });
 
+const all300 = () => 300;
+
 describe('guns from the bag', () => {
     it('take one out, drop one, and Q goes through them in the bag order', () => {
         const g = new Firearms();
-        g.reset(300);
+        g.reset(all300);
         g.take('ak47');
         g.take('uzi');
-        expect(g.hold('m4', 300)).toBe(true);
-        expect(g.next(300, ['m4', 'uzi', 'ak47', 'pistol'])).toBe('uzi');
-        expect(g.hold('m24', 300)).toBe(false); // not carried
-        g.hold('ak47', 300);
-        expect(g.drop('ak47', 300, ['m4', 'uzi', 'pistol'])).toBe(true);
+        expect(g.hold('m4', all300)).toBe(true);
+        expect(g.next(all300, ['m4', 'uzi', 'ak47', 'pistol'])).toBe('uzi');
+        expect(g.hold('m24', all300)).toBe(false); // not carried
+        g.hold('ak47', all300);
+        expect(g.drop('ak47', all300, ['m4', 'uzi', 'pistol'])).toBe(true);
         expect(g.has('ak47')).toBe(false);
         expect(g.gun.id).not.toBe('ak47');
-        expect(g.drop('pistol' as never, 300)).toBe(false);
+        expect(g.drop('pistol' as never, all300)).toBe(false);
     });
 
     it('test mode lends a gun without putting it in the bag', () => {
         const g = new Firearms();
-        g.reset(300);
+        g.reset(all300);
         g.tryOut('m82b');
         expect(g.gun.id).toBe('m82b');
         expect(g.foundGuns).toEqual([]);

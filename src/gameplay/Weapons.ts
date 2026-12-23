@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Ammo, startingAmmo, type AmmoType } from '@/config/Ammo';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { weaponDef, type WeaponDef, type WeaponId } from '@/config/WeaponDefs';
@@ -32,7 +33,8 @@ export class Weapons {
     grenades = 0;
     private def: WeaponDef = weaponDef('rifle');
     private activeDef: WeaponDef = weaponDef('rifle');
-    private rifleAmmo = 0;
+    /** Rounds carried of each kind (the car's rifle fires rifle rounds); the garage weapon's are its own. */
+    private stock = startingAmmo();
     private equippedAmmo = 0;
     private cooldown = 0;
     /** All weapons fire from a side window; shop weapons are ammo upgrades, not roof mounts. */
@@ -81,8 +83,12 @@ export class Weapons {
     get weaponId(): WeaponId { return this.def.id; }
     get activeWeaponId(): WeaponId { return this.activeDef.id; }
     get weapon(): WeaponDef { return this.activeDef; }
-    get ammo(): number { return this.activeDef.model ? this.equippedAmmo : this.rifleAmmo; }
-    get rifleAmmoCount(): number { return this.rifleAmmo; }
+    get ammo(): number { return this.activeDef.model ? this.equippedAmmo : this.stock.rifle; }
+    get rifleAmmoCount(): number { return this.stock.rifle; }
+    /** Rounds carried of a kind (null: a gun that needs none). */
+    ammoOf(type: AmmoType | null): number { return type ? this.stock[type] : 0; }
+    /** All four kinds (for saves and the bag). */
+    get ammoStock(): Record<AmmoType, number> { return { ...this.stock }; }
     get equippedAmmoCount(): number { return this.equippedAmmo; }
     get equippedWeapon(): WeaponDef { return this.def; }
     get hasEquippedWeapon(): boolean { return this.def.model !== null; }
@@ -92,7 +98,7 @@ export class Weapons {
         const rifle = weaponDef('rifle');
         let nextDef = this.activeDef;
         if (this.activeDef.model && this.equippedAmmo <= 0) nextDef = rifle;
-        else if (!this.activeDef.model && this.rifleAmmo <= 0 && this.def.model && this.equippedAmmo > 0) nextDef = this.def;
+        else if (!this.activeDef.model && this.stock.rifle <= 0 && this.def.model && this.equippedAmmo > 0) nextDef = this.def;
         if (nextDef !== this.activeDef) {
             this.activeDef = nextDef;
             this.cooldown = 0;
@@ -100,14 +106,14 @@ export class Weapons {
         }
     }
 
-    /** Rifle ammo fired by hand, on foot. */
-    spendRifle(rounds = 1): void { this.rifleAmmo = Math.max(0, this.rifleAmmo - rounds); }
+    /** Rounds fired by hand, on foot. */
+    spend(type: AmmoType, rounds = 1): void { this.stock[type] = Math.max(0, this.stock[type] - rounds); }
 
     /** Switch between the garage weapon and standard rifle when both have ammunition. */
     switchWeapon(): boolean {
         if (!this.def.model) return false;
         const next = this.activeDef.model ? weaponDef('rifle') : this.def;
-        const rounds = next.model ? this.equippedAmmo : this.rifleAmmo;
+        const rounds = next.model ? this.equippedAmmo : this.stock.rifle;
         if (rounds <= 0) return false;
         this.activeDef = next;
         this.cooldown = 0;
@@ -144,16 +150,15 @@ export class Weapons {
         this.muzzle.position.set(-window.side, window.height, window.forward);
     }
 
-    /** Blue ammo pickups are rifle ammo and never refill the garage equipped weapon. */
-    addAmmo(): number {
-        this.hasGun = true;
-        const rifle = weaponDef('rifle');
-        const before = this.rifleAmmo;
-        this.rifleAmmo = Math.min(rifle.ammo.max, this.rifleAmmo + rifle.ammo.perPickup);
-        return this.rifleAmmo - before;
+    /** A box of ammo of one kind (never refills the garage weapon). Returns the rounds added. */
+    addAmmo(type: AmmoType = 'rifle', boxes = 1): number {
+        if (type === 'rifle') this.hasGun = true;
+        const before = this.stock[type];
+        this.stock[type] = Math.min(Ammo[type].max, before + Ammo[type].perPickup * boxes);
+        return this.stock[type] - before;
     }
-    /** Compatibility name used by the pickup/event layer. */
-    addGun(): number { return this.addAmmo(); }
+    /** Compatibility name used by the pickup/event layer: a box of rifle rounds. */
+    addGun(): number { return this.addAmmo('rifle'); }
 
     addGrenades(n = 1): number {
         const before = this.grenades;
@@ -161,7 +166,9 @@ export class Weapons {
         return this.grenades - before;
     }
 
-    get canTakeAmmo(): boolean { return this.rifleAmmo < weaponDef('rifle').ammo.max; }
+    /** Room for more of this kind? */
+    canTake(type: AmmoType): boolean { return this.stock[type] < Ammo[type].max; }
+    get canTakeAmmo(): boolean { return this.canTake('rifle'); }
     get canTakeGun(): boolean { return this.canTakeAmmo; }
     get canTakeGrenade(): boolean { return this.grenades < GameplayConfig.weapons.maxGrenades; }
 
@@ -193,7 +200,7 @@ export class Weapons {
         if (!trigger || this.cooldown > 0 || this.ammo <= 0) return false;
         this.cooldown = 1 / this.activeDef.fireRate;
         if (this.activeDef.model) this.equippedAmmo--;
-        else this.rifleAmmo--;
+        else this.stock.rifle--;
         this.flashTime = 0.05;
         this.flash.material.rotation = Math.random() * Math.PI;
         this.flash.scale.setScalar((this.activeDef.shot === 'bullet' ? 0.35 : 0.6) + Math.random() * 0.3);
@@ -293,7 +300,7 @@ export class Weapons {
     reset(): void {
         this.hasGun = true;
         const rifle = weaponDef('rifle');
-        this.rifleAmmo = rifle.ammo.start;
+        this.stock = startingAmmo();
         this.equippedAmmo = this.def.model ? this.def.ammo.start : 0;
         this.activeDef = this.def.model ? this.def : rifle;
         this.grenades = 0;
@@ -305,14 +312,16 @@ export class Weapons {
     }
 
     /** Loading a saved game: the gun, rounds and grenades it had. */
-    restore(w: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; equippedAmmo?: number; activeWeaponId?: WeaponId }): void {
+    restore(w: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; equippedAmmo?: number; activeWeaponId?: WeaponId; stock?: Partial<Record<AmmoType, number>> }): void {
         this.hasGun = w.hasGun;
         const rifle = weaponDef('rifle');
-        this.rifleAmmo = w.rifleAmmo ?? (this.def.model ? rifle.ammo.start : w.ammo);
+        // (Saves from before the four kinds have only the rifle rounds: the rest start empty.)
+        this.stock = { ...startingAmmo(), pistol: 0, shells: 0, sniper: 0, ...w.stock };
+        this.stock.rifle = w.stock?.rifle ?? w.rifleAmmo ?? (this.def.model ? rifle.ammo.start : w.ammo);
         this.equippedAmmo = w.equippedAmmo ?? (this.def.model ? w.ammo : 0);
         this.activeDef = w.activeWeaponId === this.def.id && this.def.model && this.equippedAmmo > 0
             ? this.def
-            : this.rifleAmmo > 0 ? rifle : this.def.model && this.equippedAmmo > 0 ? this.def : rifle;
+            : this.stock.rifle > 0 ? rifle : this.def.model && this.equippedAmmo > 0 ? this.def : rifle;
         this.grenades = w.grenades;
         this.placeMuzzle();
     }

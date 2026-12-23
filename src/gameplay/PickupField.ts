@@ -5,14 +5,19 @@ import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
-import { pickupsInCell, type PickupSpot, type PickupType } from '@/gameplay/PickupPlacement';
+import { AMMO_PICKUP, AMMO_PICKUPS, ammoOfPickup, isAmmoPickup, pickupsInCell, type PickupSpot, type PickupType } from '@/gameplay/PickupPlacement';
+import { AMMO_TYPES, Ammo, type AmmoType } from '@/config/Ammo';
 
 /** A model as instanceable parts: each part becomes one InstancedMesh (one draw call). */
 interface ModelPart { geometry: THREE.BufferGeometry; material: THREE.Material }
 
 interface Kind {
     parts: THREE.InstancedMesh[];
-    beam: THREE.InstancedMesh;
+    /** A glowing outline round each part, in the pickup's colour. */
+    outlines: THREE.InstancedMesh[];
+    /** A soft glow round the whole thing, facing the camera. */
+    halo: THREE.InstancedMesh;
+    colour: THREE.Color;
     active: PickupSpot[];
 }
 
@@ -36,14 +41,17 @@ const MAX_PER_KIND = 128;
 const MAX_COINS = 96;
 /** Coins stay where they fell for this long (s): drive over them to pick them up. */
 const COIN_LIFETIME = 120;
-const BEAM_HEIGHT = 11;
-const TYPES: PickupType[] = ['fuel', 'repair', 'gun', 'grenade', ...FOUND_GUN_IDS];
-/** Beam colour per pickup: orange fuel, green repair, blue ammo, red grenade, and gold for a gun. */
-const BEAM_COLOUR: Record<PickupType, number> = { fuel: 0xffa040, repair: 0x6cff8a, gun: 0x60b0ff, grenade: 0xff5050, ...Object.fromEntries(FOUND_GUN_IDS.map((id) => [id, 0xffd23c])) as Record<FoundGunId, number> };
+const TYPES: PickupType[] = ['fuel', 'repair', ...AMMO_PICKUPS, 'grenade', ...FOUND_GUN_IDS];
+/** Glow colour per pickup: orange fuel, green repair, red grenade, gold for a gun, and each kind of ammo its own (see Ammo). */
+const GLOW_COLOUR: Record<PickupType, number> = {
+    fuel: 0xffa040, repair: 0x6cff8a, grenade: 0xff5050,
+    ...Object.fromEntries(AMMO_TYPES.map((t) => [AMMO_PICKUP[t], Ammo[t].colour])) as Record<(typeof AMMO_PICKUP)[AmmoType], number>,
+    ...Object.fromEntries(FOUND_GUN_IDS.map((id) => [id, 0xffd23c])) as Record<FoundGunId, number>,
+};
 
 /**
  * The pickups around the car: which ones exist (from the seeded placement), drawing them
- * (bobbing, spinning, with a light beam so you can find them), and collecting them.
+ * (bobbing, spinning, shining with a coloured outline and glow so you can find them), and collecting them.
  *
  * Works in WORLD coordinates and converts to render space each frame, so floating-origin
  * shifts need no special handling.
@@ -71,15 +79,16 @@ export class PickupField {
         this.origin = origin;
         this.spawnX = spawnWX;
         this.spawnZ = spawnWZ;
-        const beamGeo = new THREE.CylinderGeometry(0.25, 0.35, 1, 12, 1, true).translate(0, 0.5, 0);
+        const haloGeo = new THREE.PlaneGeometry(1, 1);
         for (const type of TYPES) {
-            const beam = new THREE.InstancedMesh(beamGeo, beamMaterial(BEAM_COLOUR[type]), MAX_PER_KIND);
-            beam.frustumCulled = false; // instances spread over ~1 km; one big bound isn't worth computing
-            beam.count = 0;
-            beam.renderOrder = 2;
-            this.group.add(beam);
-            this.kinds[type] = { parts: [], beam, active: [] };
-            this.setModel(type, type === 'repair' ? placeholderRepairKit() : placeholderFuelCan()); // gun/grenade get real models via setModel
+            const colour = new THREE.Color(GLOW_COLOUR[type]);
+            const halo = new THREE.InstancedMesh(haloGeo, haloMaterial(colour), MAX_PER_KIND);
+            halo.frustumCulled = false; // instances spread over ~1 km; one big bound isn't worth computing
+            halo.count = 0;
+            halo.renderOrder = 2;
+            this.group.add(halo);
+            this.kinds[type] = { parts: [], outlines: [], halo, colour, active: [] };
+            this.setModel(type, type === 'repair' ? placeholderRepairKit() : isAmmoPickup(type) ? ammoBox(ammoOfPickup(type)) : placeholderFuelCan()); // grenade and the found guns get real models via setModel
         }
         const coin = new THREE.CylinderGeometry(0.2, 0.2, 0.05, 16).rotateX(Math.PI / 2);
         this.coins = new THREE.InstancedMesh(coin, new THREE.MeshStandardMaterial({
@@ -131,12 +140,20 @@ export class PickupField {
     /** Swap a pickup type's model. */
     setModel(type: PickupType, parts: ModelPart[]): void {
         const k = this.kinds[type];
-        for (const m of k.parts) { this.group.remove(m); m.dispose(); }
+        for (const m of [...k.parts, ...k.outlines]) { this.group.remove(m); m.dispose(); }
         k.parts = parts.map((p) => {
             const m = new THREE.InstancedMesh(p.geometry, p.material, MAX_PER_KIND);
             m.castShadow = true;
             m.frustumCulled = false;
             m.count = 0;
+            this.group.add(m);
+            return m;
+        });
+        k.outlines = parts.map((p) => {
+            const m = new THREE.InstancedMesh(withOutlineNormals(p.geometry), outlineMaterial(k.colour), MAX_PER_KIND);
+            m.frustumCulled = false;
+            m.count = 0;
+            m.renderOrder = 1;
             this.group.add(m);
             return m;
         });
@@ -286,6 +303,8 @@ export class PickupField {
         this.coins.count = coins;
         this.coins.instanceMatrix.needsUpdate = true;
 
+        // Every glow breathes together, slowly.
+        glowPulse.value = 0.75 + 0.25 * Math.sin(this.time * 2.6);
         for (const type of TYPES) {
             const k = this.kinds[type];
             // Seeded pickups nearby plus any of this type dropped during the run.
@@ -299,12 +318,12 @@ export class PickupField {
                 _quat.setFromAxisAngle(UP, this.time * 1.1 + phase);
                 _mat.compose(_pos, _quat, ONE);
                 for (const m of k.parts) m.setMatrixAt(i, _mat);
-                _pos.set(x, p.y + 1.15, z); // starts above the can so it never hides it
-                _scale.set(1, BEAM_HEIGHT, 1);
-                _mat.compose(_pos, IDENTITY, _scale);
-                k.beam.setMatrixAt(i, _mat);
+                for (const m of k.outlines) m.setMatrixAt(i, _mat);
+                _pos.y += 0.3; // round the middle of the thing (the shader turns it to the camera)
+                _mat.compose(_pos, IDENTITY, HALO_SIZE);
+                k.halo.setMatrixAt(i, _mat);
             });
-            for (const m of [...k.parts, k.beam]) {
+            for (const m of [...k.parts, ...k.outlines, k.halo]) {
                 m.count = Math.min(list.length, MAX_PER_KIND);
                 m.instanceMatrix.needsUpdate = true;
             }
@@ -316,24 +335,99 @@ const UP = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
 const IDENTITY = new THREE.Quaternion();
 const _pos = new THREE.Vector3();
-const _scale = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _mat = new THREE.Matrix4();
 
-/** Soft additive light beam that fades out upwards. */
-function beamMaterial(color: number): THREE.MeshBasicMaterial {
-    const h = 64;
-    const data = new Uint8Array(h * 4);
-    for (let i = 0; i < h; i++) {
-        const t = i / (h - 1);
-        const a = Math.round(255 * Math.pow(1 - t, 1.6) * Math.min(1, t * 5));
-        data.set([a, a, a, 255], i * 4);
+/** How bright the glows are this moment (they breathe slowly): shared by every outline and halo. */
+const glowPulse = { value: 1 };
+const HALO_SIZE = new THREE.Vector3(1.9, 1.9, 1.9);
+/** Outline width (m). */
+const OUTLINE = 0.03;
+
+/**
+ * Normals for the outline: the average at each corner of all the faces meeting there, so pushing the
+ * outline out along them leaves no gaps at the corners of boxy models.
+ */
+function withOutlineNormals(source: THREE.BufferGeometry): THREE.BufferGeometry {
+    const geo = source.clone();
+    if (!geo.getAttribute('normal')) geo.computeVertexNormals();
+    const pos = geo.getAttribute('position'), nor = geo.getAttribute('normal');
+    const sums = new Map<string, THREE.Vector3>(), key = (i: number) => `${pos.getX(i).toFixed(3)},${pos.getY(i).toFixed(3)},${pos.getZ(i).toFixed(3)}`;
+    for (let i = 0; i < pos.count; i++) {
+        const k = key(i);
+        const v = sums.get(k) ?? sums.set(k, new THREE.Vector3()).get(k)!;
+        v.x += nor.getX(i); v.y += nor.getY(i); v.z += nor.getZ(i);
     }
-    const alpha = new THREE.DataTexture(data, 1, h);
-    alpha.needsUpdate = true;
-    return new THREE.MeshBasicMaterial({
-        color, alphaMap: alpha, transparent: true, opacity: 0.2, depthWrite: false,
-        blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    const out = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+        const v = sums.get(key(i))!, l = v.length() || 1;
+        out.set([v.x / l, v.y / l, v.z / l], i * 3);
+    }
+    geo.setAttribute('outlineNormal', new THREE.BufferAttribute(out, 3));
+    return geo;
+}
+
+/** The outline: the model's back faces pushed out a little, in flat colour, so a rim of it shows all round. */
+function outlineMaterial(colour: THREE.Color): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+        uniforms: { uColor: { value: colour }, uPulse: glowPulse, uWidth: { value: OUTLINE } },
+        vertexShader: /* glsl */ `
+            attribute vec3 outlineNormal;
+            uniform float uWidth;
+            void main() {
+                vec4 p = vec4(position + outlineNormal * uWidth, 1.0);
+                #ifdef USE_INSTANCING
+                    p = instanceMatrix * p;
+                #endif
+                gl_Position = projectionMatrix * modelViewMatrix * p;
+            }`,
+        fragmentShader: /* glsl */ `
+            uniform vec3 uColor;
+            uniform float uPulse;
+            void main() {
+                // Brighter than white at the peak, so it glows (blooms) a little after dark.
+                gl_FragColor = vec4(uColor * (0.9 + 1.1 * uPulse), 1.0);
+                #include <colorspace_fragment>
+            }`,
+        side: THREE.BackSide,
+        fog: false,
+    });
+}
+
+/** The halo: a soft round glow that always faces the camera, so a pickup shines from further away. */
+function haloMaterial(colour: THREE.Color): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+        uniforms: { uColor: { value: colour }, uPulse: glowPulse },
+        vertexShader: /* glsl */ `
+            varying vec2 vUv;
+            void main() {
+                vUv = uv;
+                vec4 centre = vec4(0.0, 0.0, 0.0, 1.0);
+                float size = 1.0;
+                #ifdef USE_INSTANCING
+                    centre = instanceMatrix * centre;
+                    size = length(instanceMatrix[0].xyz);
+                #endif
+                vec4 view = modelViewMatrix * centre;
+                // Never smaller than a few pixels' worth far off: you still see it shining across a field.
+                size = max(size, -view.z * 0.045);
+                view.xy += position.xy * size;
+                gl_Position = projectionMatrix * view;
+            }`,
+        fragmentShader: /* glsl */ `
+            uniform vec3 uColor;
+            uniform float uPulse;
+            varying vec2 vUv;
+            void main() {
+                float r = length(vUv - 0.5) * 2.0;
+                float a = pow(max(0.0, 1.0 - r), 2.2) * (0.35 + 0.35 * uPulse);
+                gl_FragColor = vec4(uColor * a, 1.0);
+                #include <colorspace_fragment>
+            }`,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
     });
 }
 
@@ -365,6 +459,46 @@ function placeholderFuelCan(): ModelPart[] {
         [new THREE.BoxGeometry(0.06, 0.1, 0.08).translate(0.14, 0.81, 0), dark],
         [new THREE.CylinderGeometry(0.055, 0.065, 0.16, 10).rotateZ(-0.5).translate(0.25, 0.84, 0), brass], // spout
     ])];
+}
+
+/**
+ * A box of ammo: an olive army ammo can with a carry handle, a band in its kind's colour (the same as
+ * its glow and the HUD) and its rounds standing on the lid, so it never passes for a gun. The kinds
+ * differ by that colour first; the can's size and the rounds on top back it up: a long can of tall
+ * rounds for the sniper, fat red shells, short pistol rounds, rifle rounds.
+ */
+function ammoBox(kind: AmmoType): ModelPart[] {
+    const olive = 0x4d5a2c, rim = 0x3a4421, dark = 0x22251a, band = Ammo[kind].colour, brass = 0xc9a03c, tip = 0x9a6a32, red = 0xb3262a;
+    // The can: length × height × depth.
+    const [l, hgt, d] = kind === 'sniper' ? [0.95, 0.34, 0.3] : kind === 'pistol' ? [0.55, 0.36, 0.3] : kind === 'shells' ? [0.62, 0.42, 0.34] : [0.7, 0.44, 0.34];
+    const top = hgt + 0.07;
+    const rounds: [THREE.BufferGeometry, number][] = [];
+    const spots = [-0.16, -0.06, 0.04, 0.14].map((x, i) => [x * l / 0.7, i % 2 ? 0.05 : -0.05]);
+    for (const [x, z] of spots) {
+        if (kind === 'shells') { // fat red shells with brass heads
+            rounds.push([new THREE.CylinderGeometry(0.045, 0.045, 0.14, 10).translate(x, top + 0.07, z), red]);
+            rounds.push([new THREE.CylinderGeometry(0.048, 0.048, 0.035, 10).translate(x, top + 0.0175, z), brass]);
+        } else {
+            const len = kind === 'sniper' ? 0.24 : kind === 'pistol' ? 0.08 : 0.16, r = kind === 'sniper' ? 0.032 : 0.03;
+            rounds.push([new THREE.CylinderGeometry(r, r, len, 8).translate(x, top + len / 2, z), brass]);
+            rounds.push([new THREE.ConeGeometry(r, len * 0.45, 8).translate(x, top + len + len * 0.225, z), tip]);
+        }
+    }
+    const part = coloured([
+        [new THREE.BoxGeometry(l, hgt, d).translate(0, hgt / 2, 0), olive],                  // the can
+        [new THREE.BoxGeometry(l + 0.04, 0.07, d + 0.04).translate(0, hgt + 0.02, 0), rim],  // the lid
+        [new THREE.BoxGeometry(l + 0.012, 0.1, d + 0.012).translate(0, hgt * 0.55, 0), band], // its colour
+        [new THREE.BoxGeometry(0.1, 0.16, 0.06).translate(l / 2 - 0.02, hgt * 0.85, 0), dark], // the latch
+        [new THREE.BoxGeometry(0.3, 0.04, 0.05).translate(0, hgt + 0.1, -d * 0.3), dark],      // handle grip
+        [new THREE.BoxGeometry(0.04, 0.06, 0.05).translate(-0.13, hgt + 0.07, -d * 0.3), dark],
+        [new THREE.BoxGeometry(0.04, 0.06, 0.05).translate(0.13, hgt + 0.07, -d * 0.3), dark],
+        ...rounds,
+    ]);
+    const m = part.material as THREE.MeshStandardMaterial;
+    m.metalness = 0.35;
+    m.roughness = 0.6;
+    m.emissive.setHex(0x0a0c04);
+    return [part];
 }
 
 /** Green toolbox with a white cross. */

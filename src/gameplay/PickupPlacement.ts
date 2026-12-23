@@ -2,9 +2,32 @@ import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { FoundWeapons } from '@/config/FoundWeapons';
 import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
+import { AMMO_TYPES, type AmmoType } from '@/config/Ammo';
 
-/** Seeded pickups. Fuel and repair can be carried in the inventory; `gun` is ammo; the found guns are for your hands. */
-export type PickupType = 'fuel' | 'repair' | 'gun' | 'grenade' | FoundGunId;
+/**
+ * Seeded pickups. Fuel and repair can be carried in the inventory; the found guns are for your hands.
+ * A box of ammo is one of four kinds: `gun` is rifle rounds (its old name, kept so saved games and
+ * rivals still know it), then pistol rounds, shotgun shells and sniper rounds.
+ */
+export type PickupType = 'fuel' | 'repair' | 'gun' | 'pistolAmmo' | 'shells' | 'sniperAmmo' | 'grenade' | FoundGunId;
+
+/** The pickup for each kind of ammo, and back. */
+export const AMMO_PICKUP: Record<AmmoType, 'gun' | 'pistolAmmo' | 'shells' | 'sniperAmmo'> = { rifle: 'gun', pistol: 'pistolAmmo', shells: 'shells', sniper: 'sniperAmmo' };
+export const AMMO_PICKUPS: readonly PickupType[] = AMMO_TYPES.map((t) => AMMO_PICKUP[t]);
+export type AmmoPickup = 'gun' | 'pistolAmmo' | 'shells' | 'sniperAmmo';
+export function isAmmoPickup(type: PickupType | string): type is AmmoPickup { return AMMO_PICKUPS.includes(type as PickupType); }
+export function ammoOfPickup(type: AmmoPickup): AmmoType;
+export function ammoOfPickup(type: PickupType | string): AmmoType | null;
+export function ammoOfPickup(type: PickupType | string): AmmoType | null {
+    return AMMO_TYPES.find((t) => AMMO_PICKUP[t] === type) ?? null;
+}
+
+/** Which kind a box of ammo is (`which`: random 0..1); towns have more of the rarer kinds. */
+export function ammoKind(which: number, town: boolean, cfg = GameplayConfig.pickups.ammoKinds): AmmoType {
+    const shares = town ? cfg.town : cfg.wild;
+    let pick = which * AMMO_TYPES.reduce((sum, t) => sum + shares[t], 0);
+    return AMMO_TYPES.find((t) => (pick -= shares[t]) < 0) ?? 'rifle';
+}
 
 /** The guns lying in the world (no melee weapons yet). */
 const WORLD_GUNS = FOUND_GUN_IDS.filter((id) => FoundWeapons[id].kind !== 'melee');
@@ -71,7 +94,10 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
         if (score > bestScore) {
             bestScore = score;
             // (The id keeps the first kind, so saved games still know what was taken.)
-            best = { id: `${type}:${cx}:${cz}`, type: type === 'gun' ? ammoOrGun(hash01(cx, cz, 17, seed), hash01(cx, cz, 19, seed), town, cfg.foundGuns) : type, x, z, y: smp.height };
+            // (The id keeps 'gun' for every box of ammo: saved games still know what was taken.)
+            let kind = type === 'gun' ? ammoOrGun(hash01(cx, cz, 17, seed), hash01(cx, cz, 19, seed), town, cfg.foundGuns) : type;
+            if (kind === 'gun') kind = AMMO_PICKUP[ammoKind(hash01(cx, cz, 23, seed), town, cfg.ammoKinds)];
+            best = { id: `${type}:${cx}:${cz}`, type: kind, x, z, y: smp.height };
         }
     }
     if (best) out.push(best);

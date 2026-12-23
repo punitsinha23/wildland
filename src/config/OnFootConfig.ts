@@ -1,3 +1,4 @@
+import { AMMO_FOR_KIND, type AmmoType } from '@/config/Ammo';
 import { FoundWeapons, type FoundWeaponId, type PackWeapon } from '@/config/FoundWeapons';
 /** Getting out of the car: walking, the guns in your hands, and what zombies do to a person. */
 
@@ -64,10 +65,12 @@ export interface FootGun {
     model: string;
     /** Whose hands and moves it uses. */
     rig: 'm4' | 'pistol';
-    /** Shots in a full magazine. All draw on the ammo you carry, `rounds` for each shot; the pistol never runs out. */
+    /** Shots in a full magazine. Each shot takes `rounds` of its `ammo` kind (see Ammo); the pistol never runs out. */
     magazine: number;
     unlimited: boolean;
     rounds: number;
+    /** The ammo it fires (null: none needed, the pistol and melee weapons). */
+    ammo: AmmoType | null;
     /** Bullets in one shot (the shotgun). */
     pellets?: number;
     /** The shot (see AudioManager's CUTS), and whatever is heard after it. */
@@ -106,7 +109,7 @@ export interface FootGun {
 
 const BaseGuns: Record<'m4' | 'pistol', FootGun> = {
     m4: {
-        id: 'm4', name: 'M4', rig: 'm4', optic: optic('x2'), model: 'models/hands/m4.glb', magazine: 30, unlimited: false, rounds: 1, sound: { cut: 'rifle' },
+        id: 'm4', name: 'M4', rig: 'm4', optic: optic('x2'), model: 'models/hands/m4.glb', magazine: 30, unlimited: false, rounds: 1, ammo: 'rifle', sound: { cut: 'rifle' },
         fireRate: 9, damage: 1, range: 90, reloadSeconds: 2.6, drawSpeed: 1.4,
         recoil: { climb: 0.0075, side: 0.0035, recover: 0.6, punch: 0.01, roll: 0.012, back: 0.035, tilt: 0.05,
             spread: { base: 0.003, perShot: 0.0045, max: 0.04, moving: 0.012, settle: 6 } },
@@ -119,7 +122,7 @@ const BaseGuns: Record<'m4' | 'pistol', FootGun> = {
         inHand: { size: 1, cupped: false },
     },
     pistol: {
-        id: 'pistol', name: 'Pistol', rig: 'pistol', optic: optic('dot'), model: 'models/hands/pistol.glb', magazine: 9, unlimited: true, rounds: 0, sound: { cut: 'pistol' },
+        id: 'pistol', name: 'Pistol', rig: 'pistol', optic: optic('dot'), model: 'models/hands/pistol.glb', magazine: 9, unlimited: true, rounds: 0, ammo: null, sound: { cut: 'pistol' },
         fireRate: 3.2, damage: 1, range: 50, reloadSeconds: 1.6, drawSpeed: 2,
         recoil: { climb: 0.018, side: 0.004, recover: 0.85, punch: 0.03, roll: 0.02, back: 0.05, tilt: 0.16,
             spread: { base: 0.004, perShot: 0.012, max: 0.035, moving: 0.01, settle: 5 } },
@@ -155,6 +158,7 @@ function found(id: FoundGunId, { view = [0.01, 0], sight: kind, ...stats }: Stat
     const out = (up: number, ahead: number): [number, number, number] => [at[0], at[1] + (up * size) / 100 / b.scale, at[2] + (ahead * size) / 100 / b.scale];
     return {
         ...b, ...stats, id, at, size, melee, unlimited: melee,
+        ammo: AMMO_FOR_KIND[pack.kind], rounds: melee ? 0 : 1, // one round of its own kind a shot
         optic: typeof kind === 'number' ? { kind: 'long', zoom: kind, spread: 0.02 } : optic(kind),
         turn: melee ? [-RAISED, 0, pack.flat ? Math.PI / 2 : 0] : [0, 0, 0],
         eye: [b.eye[0] + (view[2] ?? 0) / b.scale, b.eye[1] + view[0] / b.scale, b.eye[2] - view[1] / b.scale],
@@ -204,7 +208,7 @@ const FOUND: Record<FoundGunId, Stats> = {
     an94: { name: 'AN-94', sight: 'x3', magazine: 30, rounds: 1, fireRate: 6, damage: 2, range: 110, reloadSeconds: 2.6, sound: { cut: 'ak47', pitch: 0.92 }, hit: HITS.rifle, recoil: kick(1.1, { ...RIFLE, base: 0.003, perShot: 0.004 }) },
     scarl: { name: 'SCAR-L', sight: 'holo', magazine: 30, rounds: 1, fireRate: 11, damage: 1, range: 100, reloadSeconds: 2.4, sound: { cut: 'scar' }, recoil: kick(0.9, { ...RIFLE, perShot: 0.004 }), view: [0.035, 0.01] },
     g36: { name: 'G36', sight: 'x3', magazine: 30, rounds: 1, fireRate: 9.5, damage: 1, range: 130, reloadSeconds: 2.3, sound: { cut: 'g36' }, recoil: kick(0.6, { ...RIFLE, base: 0.002, perShot: 0.002 }), view: [0.055, 0.04] },
-    m14: { name: 'M14', sight: 'x4', magazine: 20, rounds: 2, fireRate: 3.5, damage: 3, range: 170, reloadSeconds: 2.8, sound: { cut: 'semi', pitch: 0.82, far: true }, hit: HITS.marksman, recoil: kick(2.4, { ...RIFLE, base: 0.002, perShot: 0.01 }) },
+    m14: { name: 'M14', sight: 'x4', magazine: 20, rounds: 1, fireRate: 3.5, damage: 3, range: 170, reloadSeconds: 2.8, sound: { cut: 'semi', pitch: 0.82, far: true }, hit: HITS.marksman, recoil: kick(2.4, { ...RIFLE, base: 0.002, perShot: 0.01 }) },
     groza: { name: 'Groza', sight: 'holo', magazine: 30, rounds: 1, fireRate: 10, damage: 2, range: 60, reloadSeconds: 3, sound: { cut: 'groza' }, hit: HITS.pinning, recoil: kick(1.8, { ...RIFLE, base: 0.007 }), view: [0.075, 0.07, 0.02] },
     m249: { name: 'M249', sight: 'holo', magazine: 100, rounds: 1, fireRate: 11, damage: 2, range: 100, reloadSeconds: 5.5, sound: { cut: 'mg', far: true }, hit: HITS.pinning, recoil: kick(1.5, { ...RIFLE, base: 0.012, moving: 0.035, max: 0.07 }), view: [0.04, 0.03] },
     // Empties itself in two seconds: close up only.
@@ -212,16 +216,16 @@ const FOUND: Record<FoundGunId, Stats> = {
     // Pistols: quick to reload and steady on the move.
     g18: { name: 'Glock 18', sight: 'dot', magazine: 17, rounds: 1, fireRate: 13, damage: 1, range: 40, reloadSeconds: 1.4, sound: { cut: 'smg', pitch: 1.1 }, recoil: kick(1.1, { ...PISTOL, base: 0.01, perShot: 0.006 }) },
     m9: { name: 'M9', sight: 'iron', magazine: 15, rounds: 1, fireRate: 4.5, damage: 2, range: 60, reloadSeconds: 1.5, sound: { cut: 'semi', pitch: 1.12 }, recoil: kick(2, PISTOL, { recover: 0.85 }) },
-    deagle: { name: 'Desert Eagle', sight: 'holo', magazine: 7, rounds: 2, fireRate: 2.6, damage: 4, range: 70, reloadSeconds: 1.7, sound: { cut: 'handgun', pitch: 0.85, far: true }, hit: HITS.magnum, recoil: kick(4.5, PISTOL, { ...ONE_SHOT, back: 0.06, tilt: 0.26 }) },
-    revolver: { name: 'Revolver', sight: 'iron', magazine: 6, rounds: 2, fireRate: 2, damage: 5, range: 80, reloadSeconds: 2.8, sound: { cut: 'handgun', pitch: 0.75, far: true }, hit: HITS.magnum, recoil: kick(5, PISTOL, { ...ONE_SHOT, back: 0.06, tilt: 0.3 }) },
+    deagle: { name: 'Desert Eagle', sight: 'holo', magazine: 7, rounds: 1, fireRate: 2.6, damage: 4, range: 70, reloadSeconds: 1.7, sound: { cut: 'handgun', pitch: 0.85, far: true }, hit: HITS.magnum, recoil: kick(4.5, PISTOL, { ...ONE_SHOT, back: 0.06, tilt: 0.26 }) },
+    revolver: { name: 'Revolver', sight: 'iron', magazine: 6, rounds: 1, fireRate: 2, damage: 5, range: 80, reloadSeconds: 2.8, sound: { cut: 'handgun', pitch: 0.75, far: true }, hit: HITS.magnum, recoil: kick(5, PISTOL, { ...ONE_SHOT, back: 0.06, tilt: 0.3 }) },
     // A handful of pellets: clears what's in front of you, useless across a field.
-    shotgun: { name: 'M1014 shotgun', sight: 'holo', magazine: 7, rounds: 4, pellets: 8, fireRate: 1.8, damage: 1, range: 28, reloadSeconds: 3, sound: { cut: 'shotgun', far: true, then: { cut: 'pump', after: 0.32 } }, hit: HITS.buckshot, recoil: kick(5.5, SHOTGUN, ONE_SHOT), view: [0.015, 0] },
-    sawnoff: { name: 'Sawn-off', sight: 'iron', magazine: 2, rounds: 4, pellets: 12, fireRate: 4, damage: 1, range: 14, reloadSeconds: 1.8, sound: { cut: 'shotgun', pitch: 0.9, far: true }, hit: { ...HITS.buckshot, throw: 10, lift: 3 }, recoil: kick(6.5, { ...SHOTGUN, base: 0.1, max: 0.13 }, ONE_SHOT), view: [0.02, 0.04] },
+    shotgun: { name: 'M1014 shotgun', sight: 'holo', magazine: 7, rounds: 1, pellets: 8, fireRate: 1.8, damage: 1, range: 28, reloadSeconds: 3, sound: { cut: 'shotgun', far: true, then: { cut: 'pump', after: 0.32 } }, hit: HITS.buckshot, recoil: kick(5.5, SHOTGUN, ONE_SHOT), view: [0.015, 0] },
+    sawnoff: { name: 'Sawn-off', sight: 'iron', magazine: 2, rounds: 1, pellets: 12, fireRate: 4, damage: 1, range: 14, reloadSeconds: 1.8, sound: { cut: 'shotgun', pitch: 0.9, far: true }, hit: { ...HITS.buckshot, throw: 10, lift: 3 }, recoil: kick(6.5, { ...SHOTGUN, base: 0.1, max: 0.13 }, ONE_SHOT), view: [0.02, 0.04] },
     // One careful shot at a time, from far away and through its scope.
-    kar98k: { name: 'Kar98k', magazine: 5, rounds: 4, fireRate: 0.9, damage: 5, range: 220, reloadSeconds: 3, sound: { cut: 'kar98k', far: true, then: { cut: 'kar98kBolt', after: 0.45 } }, sight: 3.5, hit: HITS.sniper, recoil: kick(6, SNIPER, ONE_SHOT), view: [0.025, 0.03] },
-    m24: { name: 'M24', magazine: 5, rounds: 4, fireRate: 1.1, damage: 5, range: 240, reloadSeconds: 2.9, sound: { cut: 'sniper', pitch: 1.06, far: true, then: { cut: 'bolt', after: 0.4 } }, sight: 4, hit: HITS.sniper, recoil: kick(6, SNIPER, ONE_SHOT), view: [0.06, 0.05] },
-    sniper: { name: 'AWM sniper', magazine: 5, rounds: 5, fireRate: 0.8, damage: 7, range: 280, reloadSeconds: 3.2, sound: { cut: 'sniper', far: true, then: { cut: 'bolt', after: 0.45 } }, sight: 5, hit: { ...HITS.sniper, pierce: 3 }, recoil: kick(6.5, SNIPER, ONE_SHOT), view: [0.025, 0.03] },
-    m82b: { name: 'M82 Barrett', magazine: 10, rounds: 8, fireRate: 1.3, damage: 9, range: 320, reloadSeconds: 4, sound: { cut: 'sniper', pitch: 0.8, far: true }, sight: 6, hit: HITS.antiMaterial, recoil: kick(8, SNIPER, ONE_SHOT), view: [0.07, 0.07] },
+    kar98k: { name: 'Kar98k', magazine: 5, rounds: 1, fireRate: 0.9, damage: 5, range: 220, reloadSeconds: 3, sound: { cut: 'kar98k', far: true, then: { cut: 'kar98kBolt', after: 0.45 } }, sight: 3.5, hit: HITS.sniper, recoil: kick(6, SNIPER, ONE_SHOT), view: [0.025, 0.03] },
+    m24: { name: 'M24', magazine: 5, rounds: 1, fireRate: 1.1, damage: 5, range: 240, reloadSeconds: 2.9, sound: { cut: 'sniper', pitch: 1.06, far: true, then: { cut: 'bolt', after: 0.4 } }, sight: 4, hit: HITS.sniper, recoil: kick(6, SNIPER, ONE_SHOT), view: [0.06, 0.05] },
+    sniper: { name: 'AWM sniper', magazine: 5, rounds: 1, fireRate: 0.8, damage: 7, range: 280, reloadSeconds: 3.2, sound: { cut: 'sniper', far: true, then: { cut: 'bolt', after: 0.45 } }, sight: 5, hit: { ...HITS.sniper, pierce: 3 }, recoil: kick(6.5, SNIPER, ONE_SHOT), view: [0.025, 0.03] },
+    m82b: { name: 'M82 Barrett', magazine: 10, rounds: 1, fireRate: 1.3, damage: 9, range: 320, reloadSeconds: 4, sound: { cut: 'sniper', pitch: 0.8, far: true }, sight: 6, hit: HITS.antiMaterial, recoil: kick(8, SNIPER, ONE_SHOT), view: [0.07, 0.07] },
     // Blades are quick, heavy things slow; long ones keep them off you.
     knife: melee('Combat knife', 2, 3, 2.1, HITS.blade),
     kitchenknife: melee('Kitchen knife', 2, 2.7, 2.2, HITS.blade),

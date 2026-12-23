@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { Sky as ThreeSky } from 'three/addons/objects/Sky.js';
 import type { DayNight } from '@/environment/DayNight';
+import { SkyProbe } from '@/environment/SkyProbe';
 
 /**
- * Sky dome, sun/moon light (with a shadow box that follows the car), ambient light and fog.
- * Colours and directions come from DayNight every frame.
+ * Sky dome, sun/moon light (with a shadow box that follows the car), sky light and fog.
+ * Colours and directions come from DayNight every frame. The sky light is image-based (SkyProbe:
+ * light from the whole sky and reflections on every PBR material); the hemisphere light only adds
+ * a little for the few materials that don't take an environment map.
  */
 export class Sky {
     readonly sun: THREE.DirectionalLight;
@@ -18,25 +21,29 @@ export class Sky {
     private scene: THREE.Scene;
     private renderer: THREE.WebGLRenderer;
     private moonColor = new THREE.Color(0.55, 0.65, 1);
+    private probe: SkyProbe;
+    private lastElapsed = 0;
 
     constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
         this.scene = scene;
         this.renderer = renderer;
         this.sun = new THREE.DirectionalLight(0xfff1dd, 3);
         this.hemi = new THREE.HemisphereLight(0xbfd8ff, 0x5a4a32, 0.8);
+        this.probe = new SkyProbe(renderer);
+        this.scene.environment = this.probe.texture; // before any shader compiles: none needs a rebuild
 
         this.sky.scale.setScalar(1000);
         const u = this.sky.material.uniforms;
         // Haze around the sun: less of it and more concentrated than the defaults, so looking
         // towards the sun gives a halo, not a sky that's white from edge to edge.
-        u['mieCoefficient'].value = 0.0025;
+        u['mieCoefficient'].value = 0.002;
         u['mieDirectionalG'].value = 0.88;
         // The stock sky shader makes the sun disc up to ~60 000× white. That overflows the HDR
         // buffer (a black dot in the sun) and floods the whole screen with bloom. Cap it: still
         // far brighter than white, so the sun and its halo keep a soft glare.
         this.sky.material.fragmentShader = this.sky.material.fragmentShader.replace(
             'gl_FragColor = vec4( texColor, 1.0 );',
-            'gl_FragColor = vec4( min( texColor, vec3( 24.0 ) ), 1.0 );');
+            'gl_FragColor = vec4( min( texColor, vec3( 16.0 ) ), 1.0 );');
         this.sky.material.needsUpdate = true;
         this.scene.add(this.sky);
 
@@ -165,7 +172,10 @@ export class Sky {
 
         this.hemi.color.copy(st.hemiSky);
         this.hemi.groundColor.copy(st.hemiGround);
-        this.hemi.intensity = st.hemiIntensity;
+        this.hemi.intensity = st.hemiIntensity * 0.2;
+        // Sky light: the probe sees the sun's real direction (below the horizon too: no glow then).
+        this.probe.update(dn, dn.sunDirection, Math.max(0, elapsed - this.lastElapsed), this.gloom);
+        this.lastElapsed = elapsed;
         (this.scene.fog as THREE.FogExp2).color.copy(st.fogColor);
         this.renderer.toneMappingExposure = st.exposure;
     }
@@ -209,9 +219,11 @@ export class Sky {
 
     /** Inside a tunnel (0..1): black air that swallows the headlights. Call after setRain. */
     setGloom(gloom: number): void {
+        this.gloom = gloom;
         const fog = this.scene.fog as THREE.FogExp2;
         fog.density = THREE.MathUtils.lerp(fog.density, 0.014, gloom);
     }
+    private gloom = 0;
     private baseFog = 0.0022;
     private rain = 0;
     private cloud = 0;

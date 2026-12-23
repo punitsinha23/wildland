@@ -6,6 +6,7 @@ import { formatDistance, formatTime } from '@/gameplay/RunStats';
 import { Minimap, type MinimapView } from '@/ui/Minimap';
 import { badgeImage } from '@/config/Badges';
 import { gunArt, type GunArtId } from '@/ui/GunArt';
+import { Ammo, ammoCss, type AmmoType } from '@/config/Ammo';
 
 export interface HudState {
     speedKmh: number;
@@ -51,7 +52,7 @@ export interface HudState {
     /** Anything to shoot with? null: no gun yet. (For the crosshair.) */
     ammo: number | null;
     /** The gun in use (null hides the panel). `reserve`: rounds besides the loaded ones; null: none to show, Infinity: endless. */
-    gun: { art: GunArtId; name: string; loaded: number; reserve: number | null } | null;
+    gun: { art: GunArtId; name: string; loaded: number; reserve: number | null; /** The ammo it fires (null: none needed). */ ammo?: AmmoType | null } | null;
     /** On foot with the guns put away. */
     holstered: boolean;
     holsterKey: string;
@@ -340,7 +341,7 @@ export class HUD {
         this.set('cans', `${s.fuelCans}|${s.fuelKey}`, () => this.slot(this.canSlot, 'fuel', s.fuelCans, s.fuelKey));
         this.set('xp', s.xp, (v) => { this.xpCount.textContent = v.toLocaleString('en'); });
         this.set('coins', s.coins, (v) => { this.coinCount.textContent = String(v); });
-        this.set('gun', s.gun ? `${s.gun.art}|${s.gun.loaded}|${s.gun.reserve}|${s.otherGun?.name}|${s.otherGun?.rounds}|${s.switchKey}` : s.holstered ? `away|${s.holsterKey}` : '', () => this.drawGun(s));
+        this.set('gun', s.gun ? `${s.gun.art}|${s.gun.ammo}|${s.gun.loaded}|${s.gun.reserve}|${s.otherGun?.name}|${s.otherGun?.rounds}|${s.switchKey}` : s.holstered ? `away|${s.holsterKey}` : '', () => this.drawGun(s));
         this.set('kills', s.kills, (v) => { this.killCount.textContent = String(v); });
         this.set('distance', formatDistance(s.distance), (v) => { this.distanceCount.textContent = String(v); });
         this.set('nights', s.nights, (v) => { this.nightCount.textContent = String(v); });
@@ -421,8 +422,12 @@ export class HUD {
         this.gun.classList.toggle('empty', s.gun?.loaded === 0);
         if (s.gun) {
             const rounds = (n: number) => (n === Infinity ? '∞' : String(n));
+            // The ammo's colour and name, the same as its pickup's glow and box.
+            const kind = s.gun.ammo ?? null, colour = kind ? ammoCss(kind) : undefined;
             this.gun.replaceChildren(gunArt(s.gun.art),
-                h('div', { class: 'gun-count' }, icon('ammo'), h('b', {}, rounds(s.gun.loaded)), s.gun.reserve === null ? '' : `/ ${rounds(s.gun.reserve)}`),
+                h('div', { class: 'gun-count' }, tinted(icon('ammo'), colour),
+                    kind ? h('span', { class: 'ammo-tag', style: `color:${colour};border-color:${colour}` }, Ammo[kind].tag) : '',
+                    h('b', {}, rounds(s.gun.loaded)), s.gun.reserve === null ? '' : `/ ${rounds(s.gun.reserve)}`),
                 h('div', { class: 'gun-foot' }, h('span', {}, s.gun.name),
                     s.otherGun && h('span', {}, h('kbd', {}, s.switchKey), `${s.otherGun.name} ${rounds(s.otherGun.rounds)}`)));
         } else if (s.holstered) {
@@ -484,9 +489,9 @@ export class HUD {
     }
 
     /** Big message across the middle of the screen (start of a run, nightfall). */
-    banner(title: string, subtitle: string, seconds = 5, symbol?: IconName): void {
+    banner(title: string, subtitle: string, seconds = 5, symbol?: IconName, colour?: string): void {
         this.bannerEl.replaceChildren(
-            h('div', { class: 'banner-title' }, ...(symbol ? [icon(symbol)] : []), title),
+            h('div', { class: 'banner-title' }, ...(symbol ? [tinted(icon(symbol), colour)] : []), title),
             h('div', { class: 'banner-sub' }, subtitle));
         this.bannerEl.classList.add('show');
         this.bannerTimer = seconds;
@@ -532,8 +537,10 @@ export class HUD {
     }
 
     /** Short message at the top of the screen. */
-    toast(text: string, seconds = 1.6, symbol?: IconName): void {
-        this.toastEl.replaceChildren(...(symbol ? [icon(symbol)] : []), text);
+    /** `colour`: an ammo kind's colour (see Ammo), for the icon and the edge. */
+    toast(text: string, seconds = 1.6, symbol?: IconName, colour?: string): void {
+        this.toastEl.replaceChildren(...(symbol ? [tinted(icon(symbol), colour)] : []), text);
+        this.toastEl.style.borderLeft = colour ? `4px solid ${colour}` : '';
         this.toastEl.classList.add('show');
         this.toastTimer = seconds;
     }
@@ -562,4 +569,10 @@ export class HUD {
             this.strip.append(label);
         }
     }
+}
+
+/** An icon in a colour of its own (an ammo kind's), or as it is. */
+function tinted<T extends Element>(el: T, colour?: string): T {
+    if (colour) (el as unknown as HTMLElement).style.color = colour;
+    return el;
 }

@@ -48,7 +48,8 @@ import { Rain } from '@/environment/Rain';
 import { Tips, type TipId } from '@/config/Tips';
 import type { RunSnapshot } from '@/gameplay/SaveGame';
 import { EventBus, type GameEvents } from '@/gameplay/Events';
-import type { PickupType } from '@/gameplay/PickupPlacement';
+import { ammoOfPickup, isAmmoPickup, type PickupType } from '@/gameplay/PickupPlacement';
+import { AMMO_TYPES, Ammo, ammoCss, type AmmoType } from '@/config/Ammo';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type ZombieTarget, type ZombieType } from '@/gameplay/zombies/ZombieManager';
 import { RivalManager, rivalLoot, type Rival } from '@/gameplay/rivals/RivalManager';
@@ -70,7 +71,7 @@ import { NetPlay } from '@/net/NetPlay';
 import { FOOT_COUNT, type FootState, type GameMode, type GameMsg, readTrade, type CarTrade } from '@/net/Protocol';
 import type { NetSession } from '@/net/NetSession';
 import { DEFAULT_HIT, FOOT_GUN_IDS, FOUND_GUN_IDS, type ZombieHit, FootGuns, isFoundGun, OnFootConfig, type FootGun, type FootGunId } from '@/config/OnFootConfig';
-import { Firearms } from '@/onfoot/Firearms';
+import { Firearms, type Reserve } from '@/onfoot/Firearms';
 import { Bag, type Carrying } from '@/gameplay/Bag';
 import { BagScreen } from '@/ui/BagScreen';
 import { Hands, flashTexture } from '@/onfoot/Hands';
@@ -332,6 +333,8 @@ export class Game {
     private footstepClock = 0;
     private hands: Hands;
     private firearms = new Firearms();
+    /** Rounds carried for a gun on foot: of the kind of ammo it fires. */
+    private readonly reserve: Reserve = (id) => this.weapons.ammoOf(FootGuns[id].ammo);
     private lookControls: LookControls;
     /** The player's own health, as opposed to the truck's (stats.health), and seconds since it was last hurt. */
     private footHealth = 1;
@@ -453,11 +456,10 @@ export class Game {
         }
         this.explosions = new Explosions(this.scene);
         this.weapons = new Weapons(this.scene, this.vehicle.root, o.props?.grenade, weaponDef(o.weaponId));
-        // Rifle and grenade pickups use the real models (shown bigger than life so they're easy to spot).
+        // Grenade pickups use the real model (bigger than life so it's easy to spot); ammo is a can (PickupField).
         if (o.props) {
             this.houses = new Houses(this.scene, this.physics, this.world.generator, this.world.origin, o.props);
             this.houses.update(this.spawnWX, this.spawnWZ);
-            this.pickups.setModel('gun', [{ geometry: o.props.rifle.geometry.clone().scale(1.4, 1.4, 1.4), material: propMaterial }]);
             for (const id of FOUND_GUN_IDS) this.pickups.setModel(id, [{ geometry: o.props.rifle.geometry.clone().scale(1.4, 1.4, 1.4), material: propMaterial }]); // until their own are loaded
             this.pickups.setModel('grenade', [{ geometry: o.props.grenade.geometry.clone().scale(4, 4, 4), material: propMaterial }]);
         }
@@ -943,19 +945,26 @@ export class Game {
         this.events.on('pickup', (e) => {
             const touch = !!this.touch;
             if (isFoundGun(e.type)) {
-                const name = FootGuns[e.type].name, rounds = e.amount > 0 ? `+${e.amount} rounds` : 'ammo full';
+                const g = FootGuns[e.type], kind = g.ammo, colour = kind ? ammoCss(kind) : undefined;
                 this.audio?.pickup('repair');
-                if (e.stored) this.hud.toast(`${name}: ${rounds}`, 2, 'ammo'); // had it already
-                else this.hud.banner(`${name} found`, this.walker ? 'It\'s in your hands.' : 'Get out of the car to use it.', 3.5, 'ammo');
+                if (e.stored) { // had it already: its ammo
+                    if (kind) this.hud.toast(`${g.name}: ${e.amount > 0 ? `+${e.amount} ${Ammo[kind].name.toLowerCase()}` : `${Ammo[kind].name.toLowerCase()} full`}`, 2, 'ammo', colour);
+                    return;
+                }
+                const uses = kind ? `Uses ${Ammo[kind].name.toLowerCase()} (${Ammo[kind].colourName} glow).` : g.melee ? 'No ammo needed.' : '';
+                this.hud.banner(`${g.name} found`, `${this.walker ? 'It\'s in your hands.' : 'Get out of the car to use it.'} ${uses}`, 4, 'ammo', colour);
                 return;
             }
-            if (e.type === 'gun' || e.type === 'grenade') {
+            if (isAmmoPickup(e.type)) {
+                const kind = ammoOfPickup(e.type);
                 this.audio?.pickup('repair');
-                const key = keyLabel(this.input.bindings[e.type === 'gun' ? 'fire' : 'grenade'][0]);
-                this.hud.toast(e.type === 'gun'
-                    ? `Rifle: +${e.amount} rounds — ${touch ? 'hold the Shoot button' : `hold ${key} to shoot`}`
-                    : `Grenade (${this.weapons.grenades}) — ${touch ? 'tap the Grenade button' : `press ${key} to throw`}`,
-                2.6, e.type === 'gun' ? 'ammo' : 'grenade');
+                this.hud.toast(`${Ammo[kind].name} +${e.amount} — ${this.ammoUsers(kind)}`, 2.8, 'ammo', ammoCss(kind));
+                return;
+            }
+            if (e.type === 'grenade') {
+                this.audio?.pickup('repair');
+                const key = keyLabel(this.input.bindings.grenade[0]);
+                this.hud.toast(`Grenade (${this.weapons.grenades}) — ${touch ? 'tap the Grenade button' : `press ${key} to throw`}`, 2.6, 'grenade');
                 return;
             }
             this.audio?.pickup(e.type);
@@ -1022,6 +1031,7 @@ export class Game {
                 ammo: this.weapons.ammo,
                 grenades: this.weapons.grenades,
                 rifleAmmo: this.weapons.rifleAmmoCount,
+                stock: this.weapons.ammoStock,
                 equippedAmmo: this.weapons.equippedAmmoCount,
                 found: this.firearms.foundGuns,
                 bag: this.bag.save(),
@@ -1089,6 +1099,8 @@ export class Game {
         if (saved) {
             Object.assign(this.stats, structuredClone(saved.stats), { inventory: Object.assign(inv, saved.stats.inventory) });
             this.weapons.restore({ ...saved.weapons, activeWeaponId: saved.activeWeaponId });
+            // A save from before the four kinds of ammo: a box for each gun already found, so none is left empty.
+            if (!saved.weapons.stock) for (const t of new Set((saved.weapons.found ?? []).map((g) => FootGuns[g].ammo))) if (t && t !== 'rifle') this.weapons.addAmmo(t);
             this.dayNight.time = saved.timeOfDay;
             this.pickups.restoreCollected(saved.collected);
             this.killsAtDusk = saved.killsAtDusk;
@@ -1102,7 +1114,7 @@ export class Game {
                 wx = dry.x; wz = dry.z;
             }
         }
-        this.firearms.reset(this.weapons.rifleAmmoCount, saved?.weapons.found);
+        this.firearms.reset(this.reserve, saved?.weapons.found);
         this.bag.restore(saved?.weapons.bag);
         this.bag.sync(this.carrying);
         this.leftBehind = [];
@@ -1860,8 +1872,8 @@ export class Game {
             if (!aim && manual) aim = this.weapons.muzzlePosition(this.aimTarget).addScaledVector(this.bearingDir, this.weapons.weapon.range);
         }
         const pressed = this.input.consumePressed('fire');
-        if (pressed && !this.weapons.hasGun) this.hud.toast('No gun yet — look for a rifle (blue beam)', 2, 'ammo');
-        else if (pressed && this.weapons.ammo <= 0) this.hud.toast('Out of ammo — find another rifle', 2, 'ammo');
+        if (pressed && !this.weapons.hasGun) this.hud.toast('No gun yet — look for rifle rounds (blue glow)', 2, 'ammo');
+        else if (pressed && this.weapons.ammo <= 0) this.outOf(this.weapons.weapon.model ? null : 'rifle', this.weapons.weapon.name);
         // Automatic aim only pulls the trigger when it has a target (no wasted rounds).
         const trigger = this.input.isDown('fire') && (manual || this.aimHandle >= 0 || rival !== null || foe !== null);
         const gun = this.weapons.weapon;
@@ -1904,7 +1916,7 @@ export class Game {
         }
 
         if (this.input.consumePressed('grenade')) {
-            if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for red beams', 2, 'grenade');
+            if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for a red glow', 2, 'grenade');
             else this.weapons.throw(this.grenadeTarget());
         }
         for (const p of this.weapons.updateGrenades(dt, (x, z) => this.groundNearCar(x, z))) this.detonate(p.x, p.y, p.z, p.kind, p.radius);
@@ -2147,8 +2159,8 @@ export class Game {
             return true;
         };
         const accept = (t: PickupType, id: string) => this.leftBehind.some((l) => l.id === id) ? false
-            : isFoundGun(t) ? (this.firearms.has(t) ? !FootGuns[t].melee && this.weapons.canTakeGun : room('gun') && !!(carrying.guns = [...carrying.guns, t]))
-            : t === 'gun' ? this.weapons.canTakeGun
+            : isFoundGun(t) ? (this.firearms.has(t) ? !!FootGuns[t].ammo && this.weapons.canTake(FootGuns[t].ammo) : room('gun') && !!(carrying.guns = [...carrying.guns, t]))
+            : isAmmoPickup(t) ? this.weapons.canTake(ammoOfPickup(t))
             : t === 'grenade' ? this.weapons.canTakeGrenade && room('grenade')
                 : t === 'fuel' ? room('fuel') // cans are poured by hand (it takes time)
                     : !full(t) || room(t);
@@ -2167,12 +2179,15 @@ export class Game {
                 continue;
             }
             if (isFoundGun(p.type)) {
-                const fresh = this.firearms.take(p.type);
+                const fresh = this.firearms.take(p.type), g = FootGuns[p.type];
+                // A new gun comes with enough of its ammo for a full magazine; one you have gives a box of it.
+                const boxes = g.ammo && fresh ? Math.max(1, Math.ceil(g.magazine / Ammo[g.ammo].perPickup)) : 1;
+                const amount = g.ammo ? this.weapons.addAmmo(g.ammo, boxes) : 0;
                 if (fresh && this.walker) { this.lowerScope(); this.hands.equip(p.type); }
-                this.events.emit('pickup', { type: p.type, id: p.id, amount: FootGuns[p.type].melee ? 0 : this.weapons.addGun(), stored: !fresh });
+                this.events.emit('pickup', { type: p.type, id: p.id, amount, stored: !fresh });
                 continue;
             }
-            if (p.type === 'gun') { this.events.emit('pickup', { type: 'gun', id: p.id, amount: this.weapons.addGun(), stored: false }); continue; }
+            if (isAmmoPickup(p.type)) { const kind = ammoOfPickup(p.type); this.events.emit('pickup', { type: p.type, id: p.id, amount: this.weapons.addAmmo(kind), stored: false }); continue; }
             if (p.type === 'grenade') { this.events.emit('pickup', { type: 'grenade', id: p.id, amount: this.weapons.addGrenades(1), stored: false }); continue; }
             if (p.type === 'fuel' || full(p.type)) {
                 inv[p.type]++;
@@ -2339,7 +2354,7 @@ export class Game {
         if (!this.bagScreen.open) return;
         this.bagScreen.show({
             slots: this.bag.slots, held: this.walker && !this.firearms.holstered ? this.firearms.gun.id : null,
-            grenades: this.weapons.grenades, ammo: this.weapons.rifleAmmoCount, closeKey: keyLabel(this.input.bindings.bag[0]),
+            grenades: this.weapons.grenades, ammo: this.weapons.ammoStock, closeKey: keyLabel(this.input.bindings.bag[0]),
         });
     }
 
@@ -2363,7 +2378,7 @@ export class Game {
         if (item.startsWith('gun:')) {
             const id = item.slice(4) as FootGunId, guns = this.firearms;
             if (!this.walker) { this.hud.toast('Get out of the car to use it', 1.8, 'car'); return; }
-            if (!guns.hold(id, this.weapons.rifleAmmoCount)) { this.hud.toast(`No rounds for the ${FootGuns[id].name}`, 1.6, 'ammo'); return; }
+            if (!guns.hold(id, this.reserve)) { this.outOf(FootGuns[id].ammo, FootGuns[id].name); return; }
             this.lowerScope();
             this.hands.equip(id);
             this.closeBag();
@@ -2386,7 +2401,7 @@ export class Game {
         const x = o.toWorldX(this.me.x + Math.sin(yaw) * ahead), z = o.toWorldZ(this.me.z + Math.cos(yaw) * ahead);
         let count = 1, type: Parameters<PickupField['drop']>[0];
         if (gun && isFoundGun(gun)) {
-            const reserve = this.weapons.rifleAmmoCount, wasHeld = this.firearms.gun.id === gun;
+            const reserve = this.reserve, wasHeld = this.firearms.gun.id === gun;
             if (!this.firearms.drop(gun, reserve, this.bag.guns.filter((g) => g !== gun))) return;
             if (wasHeld && this.walker) { this.lowerScope(); this.hands.equip(this.firearms.gun.id); }
             type = gun;
@@ -2413,7 +2428,7 @@ export class Game {
 
     private tryWeapon(id: FootGunId): void {
         if (!this.testingWeapons) return;
-        while (this.weapons.canTakeGun && this.weapons.addGun() > 0);
+        for (const t of AMMO_TYPES) while (this.weapons.canTake(t) && this.weapons.addAmmo(t) > 0);
         this.firearms.tryOut(id);
         this.lowerScope();
         this.hands.equip(id);
@@ -2772,7 +2787,7 @@ export class Game {
         }
         if (this.walker) {
             if (this.input.consumePressed('holster')) this.toggleHolster();
-            if (this.input.consumePressed('reset') && this.firearms.reload(this.weapons.rifleAmmoCount)) this.hands.reload();
+            if (this.input.consumePressed('reset') && this.firearms.reload(this.reserve)) this.hands.reload();
             if (this.input.consumePressed('camera') && this.riding === null) this.switchFootView();
         }
         this.input.consumePressed('holster'); // on foot only
@@ -2940,7 +2955,7 @@ export class Game {
     private toggleHolster(): void {
         const guns = this.firearms;
         if (guns.holstered) {
-            guns.draw(this.weapons.rifleAmmoCount);
+            guns.draw(this.reserve);
             this.hands.equip(guns.gun.id);
         } else {
             guns.holster();
@@ -3331,13 +3346,26 @@ export class Game {
         this.bite = 0;
     }
 
+    /** Which of your guns a kind of ammo is for ("for M4, AK-47"), or that none is yet. */
+    private ammoUsers(kind: AmmoType): string {
+        const mine = FOOT_GUN_IDS.filter((id) => FootGuns[id].ammo === kind && this.firearms.has(id)).map((id) => FootGuns[id].name);
+        if (kind === 'rifle') mine.unshift('car rifle');
+        return mine.length ? `for ${mine.slice(0, 3).join(', ')}${mine.length > 3 ? '…' : ''}` : 'no gun for these yet';
+    }
+
+    /** Nothing to fire: say which ammo, and the colour of the glow to look for. */
+    private outOf(kind: AmmoType | null, gun: string): void {
+        if (!kind) { this.hud.toast(`No rounds left for the ${gun}`, 2, 'ammo'); return; }
+        this.hud.toast(`Out of ${Ammo[kind].name.toLowerCase()} for the ${gun} — look for a ${Ammo[kind].colourName} glow`, 2.6, 'ammo', ammoCss(kind));
+    }
+
     /** The HUD's gun panel on foot: rounds in the magazine and in reserve (the pistol never runs out). */
     private footGuns(guns: Firearms): Pick<HudState, 'ammo' | 'gun' | 'otherGun'> {
-        const all = this.weapons.rifleAmmoCount, id = guns.gun.id;
+        const all = this.reserve, id = guns.gun.id;
         if (guns.holstered) return { ammo: 1, gun: null, otherGun: null };
         const loaded = guns.loaded(id, all), next = guns.next(all, this.bag.guns);
         return {
-            ammo: 1, gun: { art: id, name: guns.gun.name, loaded, reserve: guns.gun.melee ? null : guns.shots(id, all) - loaded },
+            ammo: 1, gun: { art: id, name: guns.gun.name, loaded, reserve: guns.gun.melee ? null : guns.shots(id, all) - loaded, ammo: guns.gun.ammo },
             otherGun: next ? { name: FootGuns[next].name, rounds: guns.shots(next, all) } : null,
         };
     }
@@ -3346,7 +3374,7 @@ export class Game {
     private carGuns(): Pick<HudState, 'ammo' | 'gun' | 'otherGun'> {
         const w = this.weapons;
         if (!w.hasGun && !w.hasEquippedWeapon) return { ammo: null, gun: null, otherGun: null };
-        const rifle = { art: 'rifle' as const, name: 'Rifle', loaded: w.rifleAmmoCount, reserve: null };
+        const rifle = { art: 'rifle' as const, name: 'Rifle', loaded: w.rifleAmmoCount, reserve: null, ammo: 'rifle' as const };
         const mounted = w.hasEquippedWeapon ? { art: w.equippedWeapon.id, name: w.equippedWeapon.name, loaded: w.equippedAmmoCount, reserve: null } : null;
         const ammo = w.hasGun ? w.ammo : null;
         if (!mounted) return { ammo, gun: rifle, otherGun: null };
@@ -3362,7 +3390,7 @@ export class Game {
         const guns = this.firearms;
         // Empty hands: reaching for the trigger (or the other gun) takes a gun out first.
         if (guns.holstered && (fire || this.input.consumePressed('switchWeapon'))) this.toggleHolster();
-        const swap = () => { if (!guns.switchGun(this.weapons.rifleAmmoCount, this.bag.guns)) return false; this.hands.equip(guns.gun.id); return true; };
+        const swap = () => { if (!guns.switchGun(this.reserve, this.bag.guns)) return false; this.hands.equip(guns.gun.id); return true; };
         if (this.input.consumePressed('switchWeapon') && !swap()) this.hud.toast('No rounds for your other guns', 1.4, 'ammo');
         // The scope: a tap raises it and the next one lowers it, so the hand is free to aim (most touchpads
         // don't move the pointer while a key or button is held). Held for longer, it comes down on letting go.
@@ -3376,11 +3404,11 @@ export class Game {
         if (guns.holstered || guns.reloading || guns.gun.melee) this.scoping = false;
         // A swing lands a moment after it starts.
         if (this.swingLands > 0 && (this.swingLands -= dt) <= 0 && guns.gun.melee && !guns.holstered) this.bullet(w, guns.gun);
-        const event = guns.update(dt, this.input.isDown('fire'), this.weapons.rifleAmmoCount);
+        const event = guns.update(dt, this.input.isDown('fire'), this.reserve);
         if (event === 'reload') this.hands.reload();
         else if (event === 'empty') {
-            const was = guns.gun.name;
-            if (swap()) this.hud.toast(`${was} empty — ${guns.gun.name} out`, 1.6, 'ammo');
+            const was = guns.gun;
+            if (swap()) this.hud.toast(`Out of ${was.ammo ? Ammo[was.ammo].name.toLowerCase() : 'rounds'} — ${guns.gun.name} out`, 2, 'ammo', was.ammo ? ammoCss(was.ammo) : undefined);
         }
         else if (event === 'fire') {
             if (guns.gun.melee) this.audio?.swing(); else this.audio?.footShot(guns.gun.sound);
@@ -3388,7 +3416,7 @@ export class Game {
         }
 
         if (this.input.consumePressed('grenade')) {
-            if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for red beams', 2, 'grenade');
+            if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for a red glow', 2, 'grenade');
             else {
                 // Where you look, as far as an arm can throw; never through a wall.
                 const eye = new THREE.Vector3(), dir = new THREE.Vector3(), reach = GameplayConfig.weapons.throwRange;
@@ -3422,7 +3450,7 @@ export class Game {
     /** Fire the gun in hand: one bullet, or the shotgun's pellets. */
     private shootFrom(w: Walker): void {
         const gun = this.firearms.gun;
-        if (!this.testingWeapons) this.weapons.spendRifle(gun.rounds);
+        if (!this.testingWeapons && gun.ammo) this.weapons.spend(gun.ammo, gun.rounds);
         if (gun.melee) this.swingLands = OnFootConfig.melee.lands;
         else for (let n = 0; n < (gun.pellets ?? 1); n++) this.bullet(w, gun);
         this.hands.fire();
