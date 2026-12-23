@@ -42,6 +42,8 @@ export class NetSession {
     myId = 0;
     match: MatchInfo | null = null;
     onRoom?: (room: RoomInfo) => void;
+    /** The server accepted a room creation request (including reopening a saved world). */
+    onCreated?: (room: RoomInfo) => void;
     onStart?: (match: MatchInfo) => void;
     /** The match is over (a battle was won): back to the lobby, still in the room. */
     onEnd?: () => void;
@@ -56,6 +58,7 @@ export class NetSession {
     private token = '';
     /** What to send once connected, when there's no room to rejoin yet (create / join). */
     private pending: (() => void) | null = null;
+    private creatingRoom = false;
 
     constructor(url = relayUrl()) {
         this.client = new NetClient(url);
@@ -88,10 +91,12 @@ export class NetSession {
 
     /** Open a room; `code` asks for that code (used if it's free). */
     create(name: string, vehicle: string, code?: string): void {
+        this.creatingRoom = true;
         this.connectThen(() => this.client.send(code ? { t: 'create', v: PROTOCOL_VERSION, name, vehicle, code } : { t: 'create', v: PROTOCOL_VERSION, name, vehicle }));
     }
 
     join(code: string, name: string, vehicle: string): void {
+        this.creatingRoom = false;
         this.connectThen(() => this.client.send({ t: 'join', v: PROTOCOL_VERSION, code, name, vehicle }));
     }
 
@@ -141,6 +146,8 @@ export class NetSession {
                 this.room = m.room;
                 this.persist();
                 this.onRoom?.(m.room);
+                if (this.creatingRoom) this.onCreated?.(m.room);
+                this.creatingRoom = false;
                 return;
             case 'room':
                 this.room = m.room;

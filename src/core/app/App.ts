@@ -15,9 +15,10 @@ import {
 } from '@/gameplay/Progression';
 import type { WeaponId } from '@/config/WeaponDefs';
 import { vehicleDef, type VehicleId } from '@/config/Vehicles';
-import type { UpgradeId } from '@/config/UpgradeConfig';
+import { Upgrades, type UpgradeId } from '@/config/UpgradeConfig';
 import type * as THREE from 'three';
 import { Game } from '@/core/Game';
+import { gameAnalytics } from '@/analytics/GameAnalytics';
 import { InputManager, resolveBindings } from '@/input/InputManager';
 import type { AudioManager } from '@/audio/AudioManager';
 import type { VegetationAsset } from '@/world/VegetationAssets';
@@ -42,7 +43,7 @@ import { h } from '@/ui/dom';
 import { inviteCode, NetSession } from '@/net/NetSession';
 import type { MatchInfo } from '@/net/Protocol';
 import { toDifficultyLevel } from '@/gameplay/Difficulty';
-import { posthog, gameLog } from '@/core/Analytics';
+import { gameLog } from '@/core/Analytics';
 
 
 export interface Assets {
@@ -239,9 +240,30 @@ export class App {
             return;
         }
         this.game.events.on('died', ({ reason }) => this.died(reason));
+        // Track meaningful in-run actions. Keep these as gameplay facts only; pickup ids and
+        // player supplied text/identifiers are intentionally not sent to analytics.
+        this.game.events.on('pickup', ({ type, amount, stored }) => {
+            gameAnalytics.pickupCollected({
+                item_type: type,
+                amount: Math.round(amount * 100) / 100,
+                stored,
+                multiplayer: this.game!.multiplayer,
+            });
+        });
+        this.game.events.on('used', ({ type, amount, auto }) => {
+            gameAnalytics.itemUsed({
+                item_type: type,
+                amount: Math.round(amount * 100) / 100,
+                automatic: auto,
+                multiplayer: this.game!.multiplayer,
+            });
+        });
+        this.game.events.on('fuelEmpty', () => {
+            gameAnalytics.fuelEmpty({ multiplayer: this.game!.multiplayer });
+        });
         this.game.events.on('runOver', ({ reason }) => {
             const runStats = this.game!.stats;
-            posthog.capture('run_ended', {
+            gameAnalytics.track('run_ended', {
                 reason,
                 difficulty: this.game!.difficulty,
                 multiplayer: this.game!.multiplayer,
@@ -267,7 +289,7 @@ export class App {
             this.tooPoor = undefined;
         });
         this.game.events.on('battleOver', ({ standings, won, prize }) => {
-            posthog.capture('battle_finished', { won, prize, players: standings.length });
+            gameAnalytics.track('battle_finished', { won, prize, players: standings.length });
             this.finalizeCurrentRun(); // multiplayer banks everything collected, the prize included
             this.pauseMenu.hide();
             this.results.open(standings, won, prize, this.progress.bank);
@@ -346,7 +368,8 @@ export class App {
         this.runSaved = false;
         this.runFinished = false;
         this.game!.difficulty = this.settings.difficulty;
-        posthog.capture('run_started', { difficulty: this.settings.difficulty, vehicle: this.progress.equipped, weapon: this.progress.equippedWeapon });
+        gameAnalytics.track('run_started', { difficulty: this.settings.difficulty, vehicle: this.progress.equipped, weapon: this.progress.equippedWeapon });
+        gameAnalytics.gameStarted({ difficulty: this.settings.difficulty, vehicle: this.progress.equipped, weapon: this.progress.equippedWeapon, multiplayer: false });
         gameLog.info('run started', { difficulty: this.settings.difficulty, vehicle: this.progress.equipped });
         this.mainMenu.hide();
         this.waitForWorld();
@@ -393,7 +416,8 @@ export class App {
         this.runId = s.runId;
         this.runSaved = true;
         this.runFinished = false;
-        posthog.capture('run_continued', { vehicle: s.vehicleId, difficulty: s.difficulty });
+        gameAnalytics.track('run_continued', { vehicle: s.vehicleId, difficulty: s.difficulty ?? this.settings.difficulty });
+        gameAnalytics.gameStarted({ difficulty: s.difficulty ?? this.settings.difficulty, vehicle: s.vehicleId, weapon: this.progress.equippedWeapon ?? 'rifle', multiplayer: false });
         this.mainMenu.hide();
         this.game.restart('loading', s);
         this.waitForWorld();
@@ -422,7 +446,10 @@ export class App {
     }
 
     private showBadges(badges: readonly Badge[]): void {
-        for (const b of badges) this.badgePopup.add(b, `+${b.xp.toLocaleString('en')} XP`);
+        for (const b of badges) {
+            gameAnalytics.badgeEarned({ badge_id: b.id, xp: b.xp });
+            this.badgePopup.add(b, `+${b.xp.toLocaleString('en')} XP`);
+        }
     }
 
     /** For the game-over screen: what coming back would have cost. */
@@ -435,7 +462,7 @@ export class App {
         const game = this.game!, coop = game.multiplayer;
         this.trackPlay(true); // a rank reached just now can pay for it
         this.diedOf = reason;
-        posthog.capture('player_died', { reason, multiplayer: coop });
+        gameAnalytics.track('player_died', { reason, multiplayer: coop });
         if (coop) this.progress = markDown(this.world);
         else {
             this.world = this.runId;
@@ -465,7 +492,7 @@ export class App {
             return;
         }
         game.stats.coins -= res.fromRun;
-        posthog.capture('revive_purchased', { coins_paid: res.fromRun, multiplayer: game.multiplayer });
+        gameAnalytics.respawnPurchased({ coins_paid: res.fromRun, multiplayer: game.multiplayer });
         if (!game.multiplayer && this.runSaved && this.saved) saves.save(SAVED_RUN_KEY, this.saved);
         this.revive.hide();
         this.audio?.coin();
@@ -507,7 +534,7 @@ export class App {
         this.mainMenu.setSaved(describeRun(this.saved));
         if (this.garage.visible) this.garage.render(this.progress);
         this.pauseMenu.flashSaved(res.added);
-        posthog.capture('run_saved', { coins_banked: res.added });
+        gameAnalytics.track('run_saved', { coins_banked: res.added });
         this.pauseMenu.setSaveStatus(this.saveStatus());
         if (res.added > 0) this.audio?.coin();
     }
@@ -689,6 +716,8 @@ export class App {
 
     /** Buy the next level of an upgrade: the truck changes at once (between runs, so nothing jumps). */
     private buy(id: UpgradeId): void {
+        const oldLevel = this.progress.upgrades[id];
+        const coinCost = Upgrades.find((upgrade) => upgrade.id === id)?.costs[oldLevel ?? 0] ?? 0;
         const res = purchaseUpgrade(id);
         this.progress = res.progress;
         this.mainMenu.setBank(this.progress.bank);
@@ -703,7 +732,8 @@ export class App {
             return;
         }
         this.applyProgress();
-        posthog.capture('upgrade_purchased', { upgrade_id: id });
+        gameAnalytics.track('upgrade_purchased', { upgrade_id: id });
+        gameAnalytics.purchaseCompleted({ purchase_type: 'upgrade', item_id: id, coin_cost: coinCost });
         this.garage.render(this.progress);
         this.audio?.coin();
     }
@@ -725,7 +755,8 @@ export class App {
             return;
         }
         this.garage.setError(null);
-        posthog.capture('vehicle_purchased', { vehicle_id: id, price: def.price });
+        gameAnalytics.track('vehicle_purchased', { vehicle_id: id, price: def.price });
+        gameAnalytics.purchaseCompleted({ purchase_type: 'vehicle', item_id: id, coin_cost: def.price });
         this.garage.render(this.progress);
         this.audio?.coin();
         this.showBadges(Badges.filter((b) => res.progress.badges.includes(b.id) && !had.includes(b.id)));
@@ -774,7 +805,11 @@ export class App {
         this.mainMenu.setBank(this.progress.bank);
         if (!res.ok) { this.garage.setError('Could not save purchase — browser storage is blocked or full.'); this.garage.render(this.progress); return; }
         this.garage.render(this.progress);
-        if (res.bought) { posthog.capture('weapon_purchased', { weapon_id: id, price: HandGunPrices[id] ?? 0 }); this.audio?.coin(); }
+        if (res.bought) {
+            gameAnalytics.track('weapon_purchased', { weapon_id: id, price: HandGunPrices[id] ?? 0 });
+            gameAnalytics.purchaseCompleted({ purchase_type: 'weapon', item_id: id, coin_cost: HandGunPrices[id] ?? 0 });
+            this.audio?.coin();
+        }
     }
 
     private pickHandGun(id: FoundGunId | null): void {
@@ -814,6 +849,7 @@ export class App {
 
     private listenSession(s: NetSession): void {
         s.onRoom = (room) => this.lobby.roomChanged(room);
+        s.onCreated = (room) => gameAnalytics.multiplayerWorldCreated({ players: room.players.length });
         s.onError = (reason) => {
             this.lobby.error(reason);
             if (!this.lobby.visible && this.pending === 'match') this.matchClosed(reason);
@@ -879,7 +915,8 @@ export class App {
         this.mainMenu.hide();
         this.lobby.hide();
         game.startNet(session, match);
-        posthog.capture('match_started', { mode: match.mode, difficulty: match.difficulty, players: session.players.length });
+        gameAnalytics.track('match_started', { mode: match.mode, difficulty: match.difficulty, players: session.players.length });
+        gameAnalytics.gameStarted({ difficulty: String(match.difficulty), vehicle: this.progress.equipped, weapon: this.progress.equippedWeapon, multiplayer: true });
         gameLog.info('multiplayer match started', { mode: match.mode, players: session.players.length });
         game.difficulty = toDifficultyLevel(match.difficulty);
         // Carrying on a saved co-op world (a room opened from it, or back into the room where friends
@@ -958,7 +995,8 @@ export class App {
         this.runSaved = false;
         this.runFinished = false;
         this.applyProgress();
-        posthog.capture('run_restarted', { difficulty: this.settings.difficulty, multiplayer: this.game.multiplayer });
+        gameAnalytics.track('run_restarted', { difficulty: this.settings.difficulty, multiplayer: this.game.multiplayer });
+        gameAnalytics.gameStarted({ difficulty: this.settings.difficulty, vehicle: this.progress.equipped, weapon: this.progress.equippedWeapon, multiplayer: this.game.multiplayer });
         this.pauseMenu.hide();
         this.gameOver.hide();
         this.game.restart();
