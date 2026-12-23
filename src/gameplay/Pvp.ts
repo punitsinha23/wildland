@@ -6,22 +6,27 @@
  * Friendly fire is only on in the PvP mode.
  */
 export const PvpConfig = {
-    /** Health (0..1) per rifle bullet (a weapon's `damage` multiplies it): ~40 rifle rounds to wreck a full truck. */
-    bulletDamage: 0.025,
+    /** Health (0..1) per rifle bullet (a weapon's `damage` multiplies it): ~65 rifle rounds to wreck a full truck. */
+    bulletDamage: 0.015,
     /** Health at the centre of a grenade / rocket blast, falling to 0 at its edge. */
-    blastDamage: 0.45,
+    blastDamage: 0.3,
     /** Ramming: closing speeds below this (m/s, ~22 km/h) are a bump; above it, health per extra m/s, capped. */
     ramSafeSpeed: 6,
-    ramDamagePerSpeed: 0.025,
-    ramMaxDamage: 0.4,
-    /** Someone out of their car takes this many times the damage: from bullets, and from blasts. */
-    footBullets: 4,
-    footBlast: 2,
+    ramDamagePerSpeed: 0.015,
+    ramMaxDamage: 0.25,
+    /**
+     * Someone out of their car takes this many times the damage: from bullets, and from blasts.
+     * On foot that's ~33 M4 hits or ~17 AK-47 hits to kill; a sniper takes 3–5 to the body.
+     */
+    footBullets: 2,
+    footBlast: 1.5,
     /** …and a bullet in the head this many times more again. */
-    footHead: 2.5,
+    footHead: 2,
+    /** Each shotgun pellet does this share of a bullet (a shot is many pellets: not a one-shot kill). */
+    pelletShare: 0.5,
     /** Running them over: below this speed (m/s) it's a nudge; above it, health per extra m/s. */
     runOverSafeSpeed: 4,
-    runOverPerSpeed: 0.08,
+    runOverPerSpeed: 0.05,
     /** Seconds before the same two cars can ram-hurt each other again (one crash, not one per frame). */
     ramCooldown: 1,
     /** Going down within this many seconds of a player's hit counts as their kill. */

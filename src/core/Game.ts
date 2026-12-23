@@ -3599,7 +3599,7 @@ export class Game {
         const foe = this.footFoe(eye, dir, target?.distance ?? reach);
         if (foe) {
             reach = foe.distance;
-            this.hitPlayer(foe.id, PvpConfig.bulletDamage * gun.damage * (foe.head ? PvpConfig.footHead : 1), gun.name);
+            this.hitPlayer(foe.id, PvpConfig.bulletDamage * gun.damage * (foe.head ? PvpConfig.footHead : 1) * ((gun.pellets ?? 1) > 1 ? PvpConfig.pelletShare : 1), gun.name);
             const at = new THREE.Vector3().copy(eye).addScaledVector(dir, reach);
             this.blood.wound(at.x, at.y, at.z, dir.x, dir.z);
             this.audio?.hitZombie(at.x, at.y, at.z, 0.5);
