@@ -40,6 +40,7 @@ import { h } from '@/ui/dom';
 import { inviteCode, NetSession } from '@/net/NetSession';
 import type { MatchInfo } from '@/net/Protocol';
 import { toDifficultyLevel } from '@/gameplay/Difficulty';
+import { posthog, gameLog } from '@/core/Analytics';
 
 
 export interface Assets {
@@ -237,6 +238,18 @@ export class App {
         }
         this.game.events.on('died', ({ reason }) => this.died(reason));
         this.game.events.on('runOver', ({ reason }) => {
+            const runStats = this.game!.stats;
+            posthog.capture('run_ended', {
+                reason,
+                difficulty: this.game!.difficulty,
+                multiplayer: this.game!.multiplayer,
+                time_seconds: Math.round(runStats.time),
+                distance_m: Math.round(runStats.distance),
+                kills: runStats.kills,
+                coins: runStats.coins,
+                nights: runStats.nights,
+            });
+            gameLog.info('run ended', { reason, time_seconds: Math.round(runStats.time), multiplayer: this.game!.multiplayer });
             const kept = this.savedCoins(), lost = this.unsavedCoins();
             const res = this.finalizeCurrentRun();
             // The run is over: its save goes with it. (A multiplayer run has none; the save is a single-player one.)
@@ -252,6 +265,7 @@ export class App {
             this.tooPoor = undefined;
         });
         this.game.events.on('battleOver', ({ standings, won, prize }) => {
+            posthog.capture('battle_finished', { won, prize, players: standings.length });
             this.finalizeCurrentRun(); // multiplayer banks everything collected, the prize included
             this.pauseMenu.hide();
             this.results.open(standings, won, prize, this.progress.bank);
@@ -330,6 +344,8 @@ export class App {
         this.runSaved = false;
         this.runFinished = false;
         this.game!.difficulty = this.settings.difficulty;
+        posthog.capture('run_started', { difficulty: this.settings.difficulty, vehicle: this.progress.equipped, weapon: this.progress.equippedWeapon });
+        gameLog.info('run started', { difficulty: this.settings.difficulty, vehicle: this.progress.equipped });
         this.mainMenu.hide();
         this.waitForWorld();
     }
@@ -375,6 +391,7 @@ export class App {
         this.runId = s.runId;
         this.runSaved = true;
         this.runFinished = false;
+        posthog.capture('run_continued', { vehicle: s.vehicleId, difficulty: s.difficulty });
         this.mainMenu.hide();
         this.game.restart('loading', s);
         this.waitForWorld();
@@ -416,6 +433,7 @@ export class App {
         const game = this.game!, coop = game.multiplayer;
         this.trackPlay(true); // a rank reached just now can pay for it
         this.diedOf = reason;
+        posthog.capture('player_died', { reason, multiplayer: coop });
         if (coop) this.progress = markDown(this.world);
         else {
             this.world = this.runId;
@@ -445,6 +463,7 @@ export class App {
             return;
         }
         game.stats.coins -= res.fromRun;
+        posthog.capture('revive_purchased', { coins_paid: res.fromRun, multiplayer: game.multiplayer });
         if (!game.multiplayer && this.runSaved && this.saved) saves.save(SAVED_RUN_KEY, this.saved);
         this.revive.hide();
         this.audio?.coin();
@@ -486,6 +505,7 @@ export class App {
         this.mainMenu.setSaved(describeRun(this.saved));
         if (this.garage.visible) this.garage.render(this.progress);
         this.pauseMenu.flashSaved(res.added);
+        posthog.capture('run_saved', { coins_banked: res.added });
         this.pauseMenu.setSaveStatus(this.saveStatus());
         if (res.added > 0) this.audio?.coin();
     }
@@ -681,6 +701,7 @@ export class App {
             return;
         }
         applyUpgrades(this.progress.upgrades);
+        posthog.capture('upgrade_purchased', { upgrade_id: id });
         this.garage.render(this.progress);
         this.audio?.coin();
     }
@@ -702,6 +723,7 @@ export class App {
             return;
         }
         this.garage.setError(null);
+        posthog.capture('vehicle_purchased', { vehicle_id: id, price: def.price });
         this.garage.render(this.progress);
         this.audio?.coin();
         this.showBadges(Badges.filter((b) => res.progress.badges.includes(b.id) && !had.includes(b.id)));
@@ -745,7 +767,7 @@ export class App {
         if (!res.ok) { this.garage.setError('Could not save purchase — browser storage is blocked or full.'); this.garage.render(this.progress); return; }
         this.garage.render(this.progress);
         if (res.bought) this.showBadges(Badges.filter((b) => res.progress.badges.includes(b.id) && !had.includes(b.id)));
-        if (res.bought) { this.audio?.coin(); void this.showWeapon(id); }
+        if (res.bought) { posthog.capture('weapon_purchased', { weapon_id: id, price: weaponDef(id).price }); this.audio?.coin(); void this.showWeapon(id); }
     }
 
     private equipWeapon(id: WeaponId): void {
@@ -852,6 +874,8 @@ export class App {
         this.mainMenu.hide();
         this.lobby.hide();
         game.startNet(session, match);
+        posthog.capture('match_started', { mode: match.mode, difficulty: match.difficulty, players: session.players.length });
+        gameLog.info('multiplayer match started', { mode: match.mode, players: session.players.length });
         game.difficulty = toDifficultyLevel(match.difficulty);
         // Carrying on a saved co-op world (a room opened from it, or back into the room where friends
         // are still playing it): our truck comes back where it was. The clock is the host's either way.
@@ -929,6 +953,7 @@ export class App {
         this.runSaved = false;
         this.runFinished = false;
         applyUpgrades(this.progress.upgrades);
+        posthog.capture('run_restarted', { difficulty: this.settings.difficulty, multiplayer: this.game.multiplayer });
         this.pauseMenu.hide();
         this.gameOver.hide();
         this.game.restart();

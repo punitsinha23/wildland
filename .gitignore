@@ -31,3 +31,4 @@ dist-ssr
 /*.glb
 /assets/models/*
 !/assets/models/README.md
+.env.local
