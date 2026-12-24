@@ -3,8 +3,8 @@ import { Ammo, startingAmmo, type AmmoType } from '@/config/Ammo';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { weaponDef, type WeaponDef, type WeaponId } from '@/config/WeaponDefs';
-import { BulletFX } from '@/gameplay/BulletFX';
-import { propMaterial } from '@/gameplay/Props';
+import { BulletFX } from '@/gameplay/weapons/BulletFX';
+import { propMaterial } from '@/gameplay/props/Props';
 
 interface Projectile {
     kind: 'grenade' | 'rocket';

@@ -4,8 +4,8 @@ import { isTouchDevice } from '@/input/InputManager';
 import { badgeArt } from '@/ui/BadgeArt';
 import { h, Layer } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
-import { formatDistance, formatTime, newRunStats } from '@/gameplay/RunStats';
-import type { Progress } from '@/gameplay/Progression';
+import { formatDistance, formatTime, newRunStats } from '@/gameplay/run/RunStats';
+import type { Progress } from '@/gameplay/career/Progression';
 
 const num = (n: number) => n.toLocaleString('en');
 

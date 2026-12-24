@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Circle } from '@/gameplay/Zone';
+import type { Circle } from '@/gameplay/battle/Zone';
 
 /** How far the wall reaches below and above the camera (m): it follows you up and down, so it never ends in sight. */
 const BELOW = 200;

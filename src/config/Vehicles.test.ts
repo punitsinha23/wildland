@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { activateVehicle, vehicleConfig, vehicleDef } from '@/config/Vehicles';
-import { applyUpgrades } from '@/gameplay/Progression';
+import { applyUpgrades } from '@/gameplay/career/Progression';
 
 afterEach(() => {
     // These tests use the live configs; put the starter back with no upgrades.

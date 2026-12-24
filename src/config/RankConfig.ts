@@ -1,4 +1,4 @@
-import type { DifficultyLevel } from '@/gameplay/Difficulty';
+import type { DifficultyLevel } from '@/gameplay/run/Difficulty';
 
 /** XP, levels and ranks (BadgePlan.md). XP only ever goes up; level and rank are worked out from it. */
 export const XpConfig = {

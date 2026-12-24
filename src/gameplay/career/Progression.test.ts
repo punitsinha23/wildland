@@ -23,7 +23,7 @@ import {
     sanitizeProgress,
     saveProgress,
     upgradeLevel,
-} from '@/gameplay/Progression';
+} from '@/gameplay/career/Progression';
 import {
     clearSavedRun,
     loadSavedRun,
@@ -32,9 +32,9 @@ import {
     saveRunAndBank,
     writeSavedRun,
     type RunSnapshot,
-} from '@/gameplay/SaveGame';
-import { difficulty } from '@/gameplay/Difficulty';
-import { newRunStats } from '@/gameplay/RunStats';
+} from '@/gameplay/run/SaveGame';
+import { difficulty } from '@/gameplay/run/Difficulty';
+import { newRunStats } from '@/gameplay/run/RunStats';
 
 class MemorySaveService implements SaveService {
     data = new Map<string, string>();
@@ -465,7 +465,7 @@ describe('character upgrades and the armory\'s hand guns', () => {
 
     it('upgrades the character, and swapping vehicles does not stack zombie or character upgrades', async () => {
         const { OnFootConfig } = await import('@/config/OnFootConfig');
-        const { refreshUpgradeBase } = await import('@/gameplay/Progression');
+        const { refreshUpgradeBase } = await import('@/gameplay/career/Progression');
         const run = OnFootConfig.runSpeed, kill = GameplayConfig.zombies.killSpeed;
         applyUpgrades({ legs: 2, ram: 2, toughness: 5 });
         expect(OnFootConfig.runSpeed).toBeCloseTo(run * 1.08);
@@ -479,7 +479,7 @@ describe('character upgrades and the armory\'s hand guns', () => {
     });
 
     it('buys a hand gun once, picks it to start with, and keeps it through a save', async () => {
-        const { buyHandGun, pickHandGun, newProgress, sanitizeProgress } = await import('@/gameplay/Progression');
+        const { buyHandGun, pickHandGun, newProgress, sanitizeProgress } = await import('@/gameplay/career/Progression');
         const { HandGunPrices } = await import('@/config/Armory');
         const p = newProgress();
         p.bank = HandGunPrices.ak47! - 1;
@@ -502,7 +502,7 @@ describe('character upgrades and the armory\'s hand guns', () => {
 
 describe('the old car guns', () => {
     it('are refunded once, and the save forgets them', async () => {
-        const { loadProgress, newProgress } = await import('@/gameplay/Progression');
+        const { loadProgress, newProgress } = await import('@/gameplay/career/Progression');
         const data = new Map<string, string>();
         const store = {
             storageKey: (k: string) => k,

@@ -4,7 +4,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { RivalConfig } from '@/config/RivalConfig';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { FloatingOrigin } from '@/core/FloatingOrigin';
-import type { PickupSpot } from '@/gameplay/PickupPlacement';
+import type { PickupSpot } from '@/gameplay/pickups/PickupPlacement';
 import { RivalManager, emptyRivalReport, rivalLoot, type RivalContext } from '@/gameplay/rivals/RivalManager';
 import { RivalCars } from '@/gameplay/rivals/RivalCars';
 import { chooseHeading, type RivalGround } from '@/gameplay/rivals/RivalDriver';

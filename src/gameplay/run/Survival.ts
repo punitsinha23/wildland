@@ -1,4 +1,4 @@
-import type { RunStats } from '@/gameplay/RunStats';
+import type { RunStats } from '@/gameplay/run/RunStats';
 import type { VehicleConfigType } from '@/config/VehicleConfig';
 
 /**

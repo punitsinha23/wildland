@@ -84,6 +84,9 @@ export function keyLabel(code: string | undefined): string {
 }
 
 /** A phone or tablet (touch is the main input, no hover): shows the on-screen controls. */
+/** Wheel travel (px) that counts as one notch: a mouse gives ~100 a click, a trackpad a little at a time. */
+const WHEEL_NOTCH = 50;
+
 export function isTouchDevice(): boolean {
     return typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
 }
@@ -100,6 +103,9 @@ export class InputManager {
     readonly stick = { x: 0, y: 0, run: false };
     /** While set, the next key press goes here instead of to the game (key rebinding). */
     private capture: ((code: string) => void) | null = null;
+    /** Mouse wheel: whole notches not yet read (+ = towards you), and the part of one so far. */
+    private notches = 0;
+    private wheelPart = 0;
 
     constructor() {
         addEventListener('keydown', (e) => {
@@ -126,6 +132,14 @@ export class InputManager {
             this.pressed.add(`Mouse${e.button}`); this.down.add(`Mouse${e.button}`);
         });
         addEventListener('mouseup', (e) => this.down.delete(`Mouse${e.button}`));
+        // The wheel, over the game only (not a menu that scrolls). Smooth trackpads add up to notches.
+        addEventListener('wheel', (e) => {
+            if (!document.pointerLockElement && !(e.target instanceof HTMLCanvasElement)) return;
+            this.wheelPart += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 600 : e.deltaY;
+            const whole = Math.trunc(this.wheelPart / WHEEL_NOTCH);
+            this.notches += whole;
+            this.wheelPart -= whole * WHEEL_NOTCH;
+        }, { passive: true });
         addEventListener('blur', () => this.clear());
     }
 
@@ -155,12 +169,20 @@ export class InputManager {
         return key || tap;
     }
 
+    /** Mouse-wheel notches since the last read: + scrolled towards you (down), − away (up). */
+    consumeWheel(): number {
+        const n = this.notches;
+        this.notches = 0;
+        return n;
+    }
+
     /** Forget held keys and unread presses (window lost focus: we'd never see their keyup). */
     clear(): void {
         this.down.clear();
         this.pressed.clear();
         this.virtualDown.clear();
         this.virtualPressed.clear();
+        this.notches = this.wheelPart = 0;
         this.setStick(0, 0, false);
     }
 
@@ -171,6 +193,7 @@ export class InputManager {
     clearPresses(): void {
         this.pressed.clear();
         this.virtualPressed.clear();
+        this.notches = this.wheelPart = 0;
     }
 
     /** Send the next key press to `cb` (Esc included, so the caller can treat it as cancel). */

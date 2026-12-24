@@ -1,6 +1,6 @@
 import { h, Layer } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
-import type { ReviveOffer } from '@/gameplay/Revive';
+import type { ReviveOffer } from '@/gameplay/revive/Revive';
 
 /** You were probably still shooting or steering: the buttons take no presses for this long (ms). */
 const GRACE = 800;

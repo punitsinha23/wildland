@@ -32,37 +32,37 @@ import { Birds } from '@/environment/Birds';
 import type { VegetationAsset } from '@/world/VegetationAssets';
 import { WorldProps } from '@/world/WorldProps';
 import { CameraModeNames, CameraModes, AutoQuality, saveSettings, type CameraMode, type PlayerSettings } from '@/config/Settings';
-import { runXp } from '@/gameplay/Career';
-import { addDriving, newRunStats, type RunStats } from '@/gameplay/RunStats';
+import { runXp } from '@/gameplay/career/Career';
+import { addDriving, newRunStats, type RunStats } from '@/gameplay/run/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { PickupField } from '@/gameplay/PickupField';
-import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
-import { RespawnConfig, respawnSpot } from '@/gameplay/Respawn';
-import { Battle, BattleConfig } from '@/gameplay/Battle';
-import { outside, Zone, ZoneConfig, type ZoneState } from '@/gameplay/Zone';
-import { ZoneWall } from '@/gameplay/ZoneWall';
-import { blastDamage, killCredit, PvpConfig, ramDamage, ramming, type LastHit } from '@/gameplay/Pvp';
+import { PickupField } from '@/gameplay/pickups/PickupField';
+import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/run/Survival';
+import { RespawnConfig, respawnSpot } from '@/gameplay/revive/Respawn';
+import { Battle, BattleConfig } from '@/gameplay/battle/Battle';
+import { outside, Zone, ZoneConfig, type ZoneState } from '@/gameplay/battle/Zone';
+import { ZoneWall } from '@/gameplay/battle/ZoneWall';
+import { blastDamage, killCredit, PvpConfig, ramDamage, ramming, type LastHit } from '@/gameplay/battle/Pvp';
 import { RemotePlayer, seatOf, type Ride } from '@/net/RemotePlayer';
-import { baseValue } from '@/gameplay/Progression';
-import { difficulty, toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
+import { baseValue } from '@/gameplay/career/Progression';
+import { difficulty, toDifficultyLevel, type DifficultyLevel } from '@/gameplay/run/Difficulty';
 import { Weather } from '@/environment/Weather';
 import { Rain } from '@/environment/Rain';
 import { Tips, type TipId } from '@/config/Tips';
-import type { RunSnapshot } from '@/gameplay/SaveGame';
-import { EventBus, type GameEvents } from '@/gameplay/Events';
-import { ammoOfPickup, isAmmoPickup, type PickupType } from '@/gameplay/PickupPlacement';
+import type { RunSnapshot } from '@/gameplay/run/SaveGame';
+import { EventBus, type GameEvents } from '@/gameplay/run/Events';
+import { ammoOfPickup, isAmmoPickup, type PickupType } from '@/gameplay/pickups/PickupPlacement';
 import { AMMO_TYPES, Ammo, ammoCss, type AmmoType } from '@/config/Ammo';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type ZombieTarget, type ZombieType } from '@/gameplay/zombies/ZombieManager';
 import { RivalManager, rivalLoot, type Rival } from '@/gameplay/rivals/RivalManager';
 import { RivalCars } from '@/gameplay/rivals/RivalCars';
-import { boxDistance, carBox, FoundCars, isDead, type ParkedCar } from '@/gameplay/FoundCars';
+import { boxDistance, carBox, FoundCars, isDead, type ParkedCar } from '@/gameplay/pickups/FoundCars';
 import { FoundCarConfig } from '@/config/FoundCarConfig';
 import { RivalConfig } from '@/config/RivalConfig';
-import { Explosions } from '@/gameplay/Explosions';
-import { Weapons } from '@/gameplay/Weapons';
+import { Explosions } from '@/gameplay/weapons/Explosions';
+import { Weapons } from '@/gameplay/weapons/Weapons';
 import { weaponDef, type WeaponId } from '@/config/WeaponDefs';
-import { propMaterial, type Props } from '@/gameplay/Props';
+import { propMaterial, type Props } from '@/gameplay/props/Props';
 import { Houses, type Obstacle } from '@/world/Houses';
 import { loadBuildings } from '@/world/BuildingAssets';
 import { ColonyBuildings, TownBuildings } from '@/world/TownBuildings';
@@ -74,7 +74,7 @@ import { FOOT_COUNT, type FootState, type GameMode, type GameMsg, readTrade, typ
 import type { NetSession } from '@/net/NetSession';
 import { DEFAULT_HIT, FOOT_GUN_IDS, FOUND_GUN_IDS, type ZombieHit, FootGuns, isFoundGun, OnFootConfig, type FootGun, type FootGunId, type FoundGunId } from '@/config/OnFootConfig';
 import { Firearms, type Reserve } from '@/onfoot/Firearms';
-import { Bag, type Carrying } from '@/gameplay/Bag';
+import { Bag, type Carrying } from '@/gameplay/bag/Bag';
 import { BagScreen } from '@/ui/BagScreen';
 import { Hands, flashTexture } from '@/onfoot/Hands';
 import { LookControls } from '@/onfoot/LookControls';
@@ -190,6 +190,12 @@ export class Game {
     /** Looking through the 2× scope (on foot), and how far it's up to the eye, 0 … 1. */
     private scoping = false;
     private scope = 0;
+    /** Mouse-wheel notches of scope zoom (0 = the optic's own), the value shown as it eases there, and for which gun. */
+    private scopeStep = 0;
+    private scopeStepShown = 0;
+    private scopeGun = '';
+    /** When the wheel last switched gun (real seconds), so one flick of a trackpad switches once. */
+    private wheelSwitchAt = -1;
     /** Seconds its button has been held. */
     private scopeHeld = 0;
     private settings: PlayerSettings;
@@ -1071,7 +1077,7 @@ export class Game {
             || this.rivals.hunting(o.toWorldX(p.x), o.toWorldZ(p.z), RivalConfig.senses.spotDay);
     }
 
-    /** The run as it is now, for a saved game (see gameplay/SaveGame.ts). */
+    /** The run as it is now, for a saved game (see gameplay/run/SaveGame.ts). */
     snapshot(): RunSnapshot {
         const stats = structuredClone(this.stats);
         // Mid-refuel: count the can as poured (the rest of it would be lost otherwise).
@@ -1953,7 +1959,7 @@ export class Game {
         if (this.walker) { this.updateFootGuns(this.walker, dt); return; }
         const w = GameplayConfig.weapons;
         this.weapons.prepare();
-        if (this.input.consumePressed('switchWeapon')) {
+        if (this.input.consumePressed('switchWeapon') || this.wheelSwitch()) {
             if (this.weapons.switchWeapon()) this.hud.toast(`${this.weapons.weapon.name} selected`, 1.2, 'ammo');
             else if (this.weapons.hasEquippedWeapon) this.hud.toast('That weapon has no ammo', 1.2, 'ammo');
         }
@@ -2673,7 +2679,8 @@ export class Game {
             if (Math.abs(this.scope - (this.scoping ? 1 : 0)) < 0.01) this.scope = this.scoping ? 1 : 0;
             this.hud.setScope(this.scope, this.firearms.gun.optic.kind);
             if (playing && !this.down) this.walker.steer(this.runSteer(), dt);
-            this.walker.render(this.time.alpha, dt, this.camera, 1 + (this.firearms.gun.optic.zoom - 1) * this.scope);
+            this.scopeStepShown += (this.scopeStep - this.scopeStepShown) * Math.min(1, this.time.realDt * OnFootConfig.wheel.ease);
+            this.walker.render(this.time.alpha, dt, this.camera, 1 + (this.scopeZoom() - 1) * this.scope);
             this.audio?.setBreathing(this.stamina.breathing);
             this.showSoldier(this.walker, dt);
             this.followCam.applyShake(dt);
@@ -3082,6 +3089,21 @@ export class Game {
     /** Killed on foot: nothing more to do but fall. */
     private get down(): boolean { return this.walker !== null && this.footHealth <= 0; }
 
+    /** How much closer the scope brings things now: the optic's own zoom, changed by the wheel. */
+    private scopeZoom(): number {
+        const z = this.firearms.gun.optic.zoom;
+        return Math.max(1.25, z * (1 + OnFootConfig.wheel.step * this.scopeStepShown));
+    }
+
+    /** One notch of the wheel to switch gun (all the notches read are used up: one switch per flick). */
+    private wheelSwitch(): boolean {
+        if (!this.input.consumeWheel()) return false;
+        const now = this.time.elapsedReal;
+        if (now - this.wheelSwitchAt < OnFootConfig.wheel.switchEvery) return false;
+        this.wheelSwitchAt = now;
+        return true;
+    }
+
     /** Away from the scope, at once. */
     private lowerScope(): void {
         this.scoping = false;
@@ -3370,7 +3392,8 @@ export class Game {
         if (this.down) return;
         const k = 0.0022 * this.settings.mouseSensitivity * (this.touch ? 2 : 1);
         if (dx) this.lookedAt = this.time.elapsedReal;
-        const near = 1 + (OnFootConfig.scope.slow - 1) * this.scope; // finer aim through the scope
+        // Finer aim through the scope, finer still the closer it's zoomed.
+        const near = (1 + (OnFootConfig.scope.slow - 1) * this.scope) * (1 + (this.scopeZoom() / this.firearms.gun.optic.zoom - 1) * this.scope);
         this.walker?.look(-dx * k / near, -dy * k / near * (this.settings.invertCameraY ? -1 : 1));
     }
 
@@ -3538,6 +3561,15 @@ export class Game {
         else {
             if (this.scopeHeld > OnFootConfig.scope.hold) this.scoping = false;
             this.scopeHeld = 0;
+        }
+        // The wheel: closer or further through the scope; otherwise the next gun.
+        if (guns.gun.id !== this.scopeGun) { this.scopeGun = guns.gun.id; this.scopeStep = this.scopeStepShown = 0; }
+        if (this.scoping) {
+            const max = OnFootConfig.wheel.steps;
+            this.scopeStep = Math.max(-max, Math.min(max, this.scopeStep - this.input.consumeWheel())); // away from you = closer
+        } else if (this.wheelSwitch()) {
+            if (guns.holstered) this.toggleHolster();
+            else if (!swap()) this.hud.toast('No rounds for your other guns', 1.4, 'ammo');
         }
         if (guns.holstered || guns.reloading || guns.gun.melee) this.scoping = false;
         // A swing lands a moment after it starts.

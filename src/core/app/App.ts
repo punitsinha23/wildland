@@ -5,14 +5,14 @@ import { BrowserManager } from './BrowserManager';
 import { Garage } from '@/ui/Garage';
 import { saves } from '@/core/SaveService';
 import { Badges, type Badge } from '@/config/Badges';
-import { creditPlay } from '@/gameplay/Career';
+import { creditPlay } from '@/gameplay/career/Career';
 import { BadgePopup } from '@/ui/BadgePopup';
-import { clearSavedRun, describeRun, loadCoopWorld, loadSavedRun, SAVED_RUN_KEY, saveCoopWorld, saveRunAndBank, type CoopWorld, type SavedRun } from '@/gameplay/SaveGame';
+import { clearSavedRun, describeRun, loadCoopWorld, loadSavedRun, SAVED_RUN_KEY, saveCoopWorld, saveRunAndBank, type CoopWorld, type SavedRun } from '@/gameplay/run/SaveGame';
 import { MatchResults } from '@/ui/MatchResults';
 import {
     applyUpgrades, equipVehicleAndSave, pickHandGunAndSave, purchaseHandGun, finalizeAndSaveRun, recordPlay, recordSkipped, loadProgress, newRunId, PROGRESS_KEY,
     purchaseUpgrade, purchaseVehicle, type BestKey, type Progress,
-} from '@/gameplay/Progression';
+} from '@/gameplay/career/Progression';
 import type { WeaponId } from '@/config/WeaponDefs';
 import { vehicleDef, type VehicleId } from '@/config/Vehicles';
 import { Upgrades, type UpgradeId } from '@/config/UpgradeConfig';
@@ -24,7 +24,7 @@ import type { AudioManager } from '@/audio/AudioManager';
 import type { VegetationAsset } from '@/world/VegetationAssets';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import type { ZombieType } from '@/gameplay/zombies/ZombieManager';
-import type { Props } from '@/gameplay/Props';
+import type { Props } from '@/gameplay/props/Props';
 import type { Group } from 'three';
 import { applyBrightness, loadSettings, saveSettings, type PlayerSettings } from '@/config/Settings';
 import { MainMenu } from '@/ui/MainMenu';
@@ -35,7 +35,7 @@ import { SettingsMenu } from '@/ui/SettingsMenu';
 import { TouchLayoutEditor } from '@/ui/TouchLayoutEditor';
 import { GameOverScreen } from '@/ui/GameOver';
 import { ReviveScreen } from '@/ui/ReviveScreen';
-import { carryWorld, coopWorldKey, markDown, payReviveAndSave, reviveOffer, worldMark } from '@/gameplay/Revive';
+import { carryWorld, coopWorldKey, markDown, payReviveAndSave, reviveOffer, worldMark } from '@/gameplay/revive/Revive';
 import { BestScreen } from '@/ui/BestScreen';
 import { GuideScreen } from '@/ui/GuideScreen';
 import { keyLabel } from '@/input/InputManager';
@@ -43,7 +43,7 @@ import { Lobby } from '@/ui/Lobby';
 import { h } from '@/ui/dom';
 import { inviteCode, NetSession } from '@/net/NetSession';
 import type { MatchInfo } from '@/net/Protocol';
-import { toDifficultyLevel } from '@/gameplay/Difficulty';
+import { toDifficultyLevel } from '@/gameplay/run/Difficulty';
 import { gameLog } from '@/core/Analytics';
 
 
@@ -124,7 +124,7 @@ export class App {
     private runId = newRunId();
     /** True once the current run has been finalized (or when sitting on the main menu). */
     private runFinished = true;
-    /** The one saved game (see gameplay/SaveGame.ts); it always belongs to the current or last run. */
+    /** The one saved game (see gameplay/run/SaveGame.ts); it always belongs to the current or last run. */
     private saved: SavedRun | null = loadSavedRun();
     /** The run being played has a save (it was saved, or continued from one). */
     private runSaved = false;

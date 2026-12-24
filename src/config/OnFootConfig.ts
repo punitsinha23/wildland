@@ -267,6 +267,12 @@ export const OnFootConfig = {
     sprintFov: 10,
     /** Looking through the scope: how much closer things are, the seconds it takes to raise, how fast you still walk, and how much steadier the gun is. */
     scope: { zoom: 2, hold: 0.35, slow: 1.35, seconds: 0.16, walk: 0.55, spread: 0.3, recoil: 0.6 },
+    /**
+     * The mouse wheel through a scope: each notch adds or takes `step` of the optic's own magnification
+     * (an x4 goes from 2 to 6), up to `steps` notches either way; it settles in about 1/`ease` s.
+     * Not looking through one, a notch switches gun, at most one every `switchEvery` s.
+     */
+    wheel: { step: 0.25, steps: 2, ease: 14, switchEvery: 0.2 },
     acceleration: 12,
     /** Letting go of the keys stops you this fast (per second). */
     stopping: 20,

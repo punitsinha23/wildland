@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SaveService } from '@/core/SaveService';
-import { creditRunCoins, loadProgress, newProgress, PROGRESS_KEY, saveProgress } from '@/gameplay/Progression';
-import { carryWorld, coopWorldKey, markDown, payRevive, payReviveAndSave, revivePrice, reviveOffer, worldMark } from '@/gameplay/Revive';
+import { creditRunCoins, loadProgress, newProgress, PROGRESS_KEY, saveProgress } from '@/gameplay/career/Progression';
+import { carryWorld, coopWorldKey, markDown, payRevive, payReviveAndSave, revivePrice, reviveOffer, worldMark } from '@/gameplay/revive/Revive';
 
 function memory(canSave = () => true): SaveService {
     const m = new Map<string, string>();

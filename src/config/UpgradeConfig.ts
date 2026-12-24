@@ -7,7 +7,7 @@ import type { IconName } from '@/ui/Icons';
  * `path` points into the tunable configs: `vehicle.<…>` is VehicleConfig, `zombies.<…>` is
  * GameplayConfig.zombies, `foot.<…>` is OnFootConfig (the character). A level of `mul: 0.1` means +10% of the ORIGINAL value per level
  * (level 3 → ×1.3); negative values reduce it. Levels never compound, so the numbers in
- * `perLevel` stay true at every level. See gameplay/Progression.ts for how they're applied.
+ * `perLevel` stay true at every level. See gameplay/career/Progression.ts for how they're applied.
  */
 export interface UpgradeEffect {
     path: string;

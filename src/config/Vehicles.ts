@@ -1,6 +1,6 @@
 import { VehicleConfig, type VehicleConfigType } from '@/config/VehicleConfig';
 import { VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
-import { refreshUpgradeBase } from '@/gameplay/Progression';
+import { refreshUpgradeBase } from '@/gameplay/career/Progression';
 
 export { VEHICLE_IDS, type VehicleId };
 

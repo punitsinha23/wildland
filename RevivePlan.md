@@ -6,7 +6,7 @@ When you die you can pay coins to come back and carry on with the same run.
 |---|---|---|---|---|---|
 | Coins | 50 | 100 | 200 | 400 | 800 |
 
-The first price and the doubling are in `ReviveConfig` (`src/gameplay/Revive.ts`).
+The first price and the doubling are in `ReviveConfig` (`src/gameplay/revive/Revive.ts`).
 
 ## Rules
 - **Alone:** the game stands still while you choose "Come back" or "End run". Without enough coins

@@ -1,6 +1,6 @@
 import { isTouchDevice } from '@/input/InputManager';
 import { saves } from '@/core/SaveService';
-import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
+import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/run/Difficulty';
 import { WorldConfig } from '@/config/WorldConfig';
 
 /** Graphics quality presets (Plan §4) plus player settings, saved to localStorage. */

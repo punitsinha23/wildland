@@ -1,8 +1,8 @@
 import { Badges, type Badge, type Career } from '@/config/Badges';
 import { levelOf, Ranks, XpConfig, type Rank } from '@/config/RankConfig';
-import type { DifficultyLevel } from '@/gameplay/Difficulty';
-import type { Progress } from '@/gameplay/Progression';
-import { newRunStats, type RunStats } from '@/gameplay/RunStats';
+import type { DifficultyLevel } from '@/gameplay/run/Difficulty';
+import type { Progress } from '@/gameplay/career/Progression';
+import { newRunStats, type RunStats } from '@/gameplay/run/RunStats';
 
 /**
  * XP, badges and career totals (BadgePlan.md): pure rules on `Progress`, like the coin rules.

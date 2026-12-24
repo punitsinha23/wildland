@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RespawnConfig, respawnSpot } from '@/gameplay/Respawn';
+import { RespawnConfig, respawnSpot } from '@/gameplay/revive/Respawn';
 
 const died = { x: 1000, z: 1000 };
 const anywhere = () => true;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { outside, Zone, ZoneConfig } from '@/gameplay/Zone';
+import { outside, Zone, ZoneConfig } from '@/gameplay/battle/Zone';
 
 describe('battle zone', () => {
     const center = { x: 1000, z: -500 };

@@ -1,6 +1,6 @@
 # Wildlands — Garage Expansion Plan (Vehicles & Armory)
 
-Turn the garage from an upgrades-only screen into the game's long-term goal: **buy new vehicles**, **buy shop-only weapons**, and **equip them for every run**. Coins already bank when you save or when a run ends (see `gameplay/Progression.ts`), so everything here is bought from the same bank.
+Turn the garage from an upgrades-only screen into the game's long-term goal: **buy new vehicles**, **buy shop-only weapons**, and **equip them for every run**. Coins already bank when you save or when a run ends (see `gameplay/career/Progression.ts`), so everything here is bought from the same bank.
 
 Status: **Phase 3 implementation underway** (as of 2026-12-03; see the checklist in §8). Vehicle/upgrade work is complete; the Armory shop, ownership, run saves, roof mounting, and weapon firing are now connected. Remaining Phase 3 work is visual asset review, per-weapon audio, and gameplay verification.
 
@@ -61,9 +61,9 @@ Status: **Phase 3 implementation underway** (as of 2026-12-03; see the checklist
 | `core/Game.ts` | Builds one `Vehicle` in the constructor; `Weapons` is given `vehicle.root`; the cockpit dashboard is added to `vehicle.root`. | Needs `setVehicle()` to swap at the menu: remove the old body and model, build the new one, re-attach the dashboard and weapons. |
 | `gameplay/zombies/ZombieManager.ts` | Truck hit box is hard-coded: `CAR_HALF_WIDTH 1.05`, `CAR_FRONT 2.25`, `CAR_BACK −2.9`. | Must come from the active vehicle's size. |
 | `camera/FollowCamera.ts` | `hoodOffset (0, 1.5, 0.4)` and `cockpitOffset (0.24, 0.97, −0.45)` are tuned for the jeep; the first-person dashboard lives in `Game.ts`. | Per-vehicle camera seats, derived from the model with optional overrides. |
-| `gameplay/Progression.ts` | Upgrade "stock" values are snapshotted **once at module load** (`base` map). | After switching vehicles the stock values change, so the snapshot must be re-taken from the active vehicle. |
-| `gameplay/Weapons.ts` + `GameplayConfig.weapons` | One hard-coded rifle (fire rate 6/s, range 35 m) firing from the side windows, plus grenades. | Becomes data-driven: a list of weapon definitions (§6). |
-| `gameplay/SaveGame.ts` | Saves stats, weapons (`hasGun`, `ammo`, `grenades`), position, time. | Also save `vehicleId` and `weaponId`. |
+| `gameplay/career/Progression.ts` | Upgrade "stock" values are snapshotted **once at module load** (`base` map). | After switching vehicles the stock values change, so the snapshot must be re-taken from the active vehicle. |
+| `gameplay/weapons/Weapons.ts` + `GameplayConfig.weapons` | One hard-coded rifle (fire rate 6/s, range 35 m) firing from the side windows, plus grenades. | Becomes data-driven: a list of weapon definitions (§6). |
+| `gameplay/run/SaveGame.ts` | Saves stats, weapons (`hasGun`, `ammo`, `grenades`), position, time. | Also save `vehicleId` and `weaponId`. |
 | `ui/Garage.ts` | Upgrade cards, personal bests, bank. | Becomes three tabs. |
 
 ---
@@ -117,7 +117,7 @@ The current rifle becomes the `rifle` entry, with the same numbers as `GameplayC
 
 ### 4.3 Progress and saves
 
-`Progress` (in `gameplay/Progression.ts`) gains:
+`Progress` (in `gameplay/career/Progression.ts`) gains:
 
 ```ts
 owned: { vehicles: VehicleId[]; weapons: WeaponId[] };   // starts ['drifter'], ['rifle']
@@ -125,7 +125,7 @@ equipped: { vehicle: VehicleId; weapon: WeaponId };      // starts drifter / rif
 ```
 
 - `loadProgress` defaults missing fields, so old saves get the starting kit. `buyVehicle` and `buyWeapon` go through the same atomic "reload → check bank → spend → save" path as `purchaseUpgrade`.
-- `SavedRun` (in `gameplay/SaveGame.ts`) gains `vehicleId` and `weaponId`. Continuing a save uses those. If a saved run's vehicle is somehow no longer owned, fall back to the equipped one.
+- `SavedRun` (in `gameplay/run/SaveGame.ts`) gains `vehicleId` and `weaponId`. Continuing a save uses those. If a saved run's vehicle is somehow no longer owned, fall back to the equipped one.
 
 ---
 
@@ -189,7 +189,7 @@ Every vehicle must pass the existing handling checks in `vehicle/Handling.test.t
 
 **`BE1–5` and the other `MG` variants:** render the whole pack to a contact sheet first. If `BE*` are blades, they become a cosmetic **ram bumper** for the existing Ram upgrade. Spare MG models can be tiers or looks.
 
-### 6.3 Code (`gameplay/Weapons.ts`)
+### 6.3 Code (`gameplay/weapons/Weapons.ts`)
 - Constructor takes the active `WeaponDef` (and `setWeapon(def)` for swapping at the menu).
 - `update()` uses `def.fireRate`, `def.range`, `def.cone`. `bullet` keeps today's hit-scan path (with `pierce` and `damage`); `grenade` reuses the existing grenade arc; `rocket` is a fast straight projectile that calls the existing `Game.detonate()`.
 - Tracers, muzzle flash and the gunshot sound per weapon (the RPG and launcher get a "thump").
@@ -307,7 +307,7 @@ These are first guesses. Tune them after playtesting so there's always something
 - `config/VehicleConfig.ts` (becomes the active copy)
 - `vehicle/VehicleModel.ts`, `vehicle/Vehicle.ts`
 - `core/Game.ts`, `core/App.ts`, `main.ts`
-- `gameplay/Weapons.ts`, `gameplay/Progression.ts`, `gameplay/SaveGame.ts`
+- `gameplay/weapons/Weapons.ts`, `gameplay/career/Progression.ts`, `gameplay/run/SaveGame.ts`
 - `gameplay/zombies/ZombieManager.ts`, `camera/FollowCamera.ts`
 - `ui/Garage.ts`, `ui/MainMenu.ts`, `ui/ui.css`
 - `config/GameplayConfig.ts`, `config/Credits.ts`, `.gitignore`, `Plan.md` (link to this plan)

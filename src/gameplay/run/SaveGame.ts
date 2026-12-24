@@ -4,10 +4,10 @@ import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, type WeaponId } from '@/config/WeaponIds';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
-import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/Difficulty';
-import { sanitizeFoundCars, type FoundCarsSave } from '@/gameplay/FoundCars';
-import { newRunStats, type RunStats } from '@/gameplay/RunStats';
-import { creditPlay } from '@/gameplay/Career';
+import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/run/Difficulty';
+import { sanitizeFoundCars, type FoundCarsSave } from '@/gameplay/pickups/FoundCars';
+import { newRunStats, type RunStats } from '@/gameplay/run/RunStats';
+import { creditPlay } from '@/gameplay/career/Career';
 import {
     creditRunCoins,
     loadProgress,
@@ -15,7 +15,7 @@ import {
     nonNegNum,
     saveProgress,
     type Progress,
-} from '@/gameplay/Progression';
+} from '@/gameplay/career/Progression';
 
 /**
  * A saved run: everything needed to carry on where the player left off (coins, kills,

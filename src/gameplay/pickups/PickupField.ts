@@ -5,7 +5,7 @@ import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
-import { AMMO_PICKUP, AMMO_PICKUPS, ammoOfPickup, isAmmoPickup, pickupsInCell, type PickupSpot, type PickupType } from '@/gameplay/PickupPlacement';
+import { AMMO_PICKUP, AMMO_PICKUPS, ammoOfPickup, isAmmoPickup, pickupsInCell, type PickupSpot, type PickupType } from '@/gameplay/pickups/PickupPlacement';
 import { AMMO_TYPES, Ammo, type AmmoType } from '@/config/Ammo';
 
 /** A model as instanceable parts: each part becomes one InstancedMesh (one draw call). */

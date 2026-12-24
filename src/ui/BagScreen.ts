@@ -1,5 +1,5 @@
 import { FootGuns, isFoundGun, type FootGunId } from '@/config/OnFootConfig';
-import { BAG_SIZE, type BagItem } from '@/gameplay/Bag';
+import { BAG_SIZE, type BagItem } from '@/gameplay/bag/Bag';
 import { h } from '@/ui/dom';
 import { gunArt } from '@/ui/GunArt';
 import { icon } from '@/ui/Icons';

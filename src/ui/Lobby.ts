@@ -2,7 +2,7 @@ import { h, Layer } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
 import { vehicleDef } from '@/config/Vehicles';
 import { inviteLink, type NetSession } from '@/net/NetSession';
-import type { CoopWorld, SavedRun } from '@/gameplay/SaveGame';
+import type { CoopWorld, SavedRun } from '@/gameplay/run/SaveGame';
 import type { NetStatus } from '@/net/NetClient';
 import {
     CODE_LENGTH, GAME_MODES, MAX_PLAYERS, MODE_INFO, NAME_MAX, PLAYER_COLORS, type RoomInfo,

@@ -1,7 +1,7 @@
 import { h, Layer } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
 import { Upgrades, type UpgradeId } from '@/config/UpgradeConfig';
-import { ownsVehicle, nextCost, upgradeLevel, type Progress } from '@/gameplay/Progression';
+import { ownsVehicle, nextCost, upgradeLevel, type Progress } from '@/gameplay/career/Progression';
 import { Vehicles, type VehicleId } from '@/config/Vehicles';
 import { vehiclePreview } from '@/ui/GaragePreviews';
 import { FootGuns, type FoundGunId } from '@/config/OnFootConfig';

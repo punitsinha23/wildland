@@ -10,8 +10,8 @@ import type { NetSession } from '@/net/NetSession';
 import { packCar, PLAYER_COLORS, unpackCar, type FootState, type GameMsg, type MatchInfo } from '@/net/Protocol';
 import { RemoteCars, RemotePlayer, type RemoteBodies, type Ride } from '@/net/RemotePlayer';
 import type { CarHits, ZombieManager, ZombieReport, ZombieTarget } from '@/gameplay/zombies/ZombieManager';
-import type { FriendPlace } from '@/gameplay/Respawn';
-import { BattleConfig } from '@/gameplay/Battle';
+import type { FriendPlace } from '@/gameplay/revive/Respawn';
+import { BattleConfig } from '@/gameplay/battle/Battle';
 
 /** Own car updates per second while driving, and while paused / on the game-over screen. */
 const SEND_HZ = 20;

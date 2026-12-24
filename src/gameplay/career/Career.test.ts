@@ -3,10 +3,10 @@ import { Upgrades } from '@/config/UpgradeConfig';
 import { VEHICLE_IDS } from '@/config/VehicleIds';
 import { REMOVED_WEAPON_PRICES, WEAPON_IDS } from '@/config/WeaponIds';
 import type { SaveService } from '@/core/SaveService';
-import { awardBadges, creditPlay, MAX_PLAYED, newCareer, runXp, skipPlay } from '@/gameplay/Career';
-import { finalizeAndSaveRun, loadProgress, newProgress, PROGRESS_KEY, purchaseVehicle, recordPlay, sanitizeProgress, saveProgress } from '@/gameplay/Progression';
-import { newRunStats, type RunStats } from '@/gameplay/RunStats';
-import { loadSavedRun, saveRunAndBank } from '@/gameplay/SaveGame';
+import { awardBadges, creditPlay, MAX_PLAYED, newCareer, runXp, skipPlay } from '@/gameplay/career/Career';
+import { finalizeAndSaveRun, loadProgress, newProgress, PROGRESS_KEY, purchaseVehicle, recordPlay, sanitizeProgress, saveProgress } from '@/gameplay/career/Progression';
+import { newRunStats, type RunStats } from '@/gameplay/run/RunStats';
+import { loadSavedRun, saveRunAndBank } from '@/gameplay/run/SaveGame';
 
 const run = (s: Partial<RunStats>): RunStats => ({ ...newRunStats(), time: 60, ...s });
 

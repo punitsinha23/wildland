@@ -1,4 +1,4 @@
-import type { PickupType } from '@/gameplay/PickupPlacement';
+import type { PickupType } from '@/gameplay/pickups/PickupPlacement';
 
 /** Everything that happens in a run that more than one system cares about (HUD, sound, later the network). */
 export interface GameEvents {

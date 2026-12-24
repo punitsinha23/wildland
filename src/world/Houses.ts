@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
-import { propMaterial, type Props } from '@/gameplay/Props';
+import { propMaterial, type Props } from '@/gameplay/props/Props';
 import { weather } from '@/render/Weathering';
 import { HOUSE_TYPES, HouseConfig, housesInCell, type HouseSpot, type HouseType } from '@/world/HousePlacement';
 

@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import { VehicleConfig } from '@/config/VehicleConfig';
-import { boxesOverlap, carBox } from '@/gameplay/FoundCars';
+import { boxesOverlap, carBox } from '@/gameplay/pickups/FoundCars';
 import type { Vehicle } from '@/vehicle/Vehicle';
 
 /** Overlapping by more than this (m) isn't a bump any more: they're inside each other. */

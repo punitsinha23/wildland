@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blastDamage, killCredit, PvpConfig, ramDamage, ramming } from '@/gameplay/Pvp';
+import { blastDamage, killCredit, PvpConfig, ramDamage, ramming } from '@/gameplay/battle/Pvp';
 
 describe('PvP', () => {
     it('blasts hurt most at the centre and nothing past the edge', () => {

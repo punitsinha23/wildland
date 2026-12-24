@@ -2,7 +2,7 @@ import type { OpticKind } from '@/config/OnFootConfig';
 import { h } from '@/ui/dom';
 import { fullscreenButton } from '@/ui/Screen';
 import { icon, type IconName } from '@/ui/Icons';
-import { formatDistance, formatTime } from '@/gameplay/RunStats';
+import { formatDistance, formatTime } from '@/gameplay/run/RunStats';
 import { Minimap, type MinimapView } from '@/ui/Minimap';
 import { badgeImage } from '@/config/Badges';
 import { gunArt, type GunArtId } from '@/ui/GunArt';

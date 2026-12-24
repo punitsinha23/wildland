@@ -6,15 +6,15 @@ import { HAND_GUN_IDS, HandGunPrices, isHandGun } from '@/config/Armory';
 import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, REMOVED_WEAPON_PRICES, WEAPON_IDS, type WeaponId } from '@/config/WeaponIds';
 import { isBadgeId, type Career } from '@/config/Badges';
-import { awardBadges, creditPlay, MAX_PLAYED, newCareer, skipPlay, type Earned } from '@/gameplay/Career';
-import type { DifficultyLevel } from '@/gameplay/Difficulty';
+import { awardBadges, creditPlay, MAX_PLAYED, newCareer, skipPlay, type Earned } from '@/gameplay/career/Career';
+import type { DifficultyLevel } from '@/gameplay/run/Difficulty';
 import { saves, type SaveService } from '@/core/SaveService';
 import { TESTING, TESTING_COINS } from '@/config/Testing';
 
 /** What the Drifter cost before it was removed: refunded to anyone who bought it. */
 const REMOVED_DRIFTER_PRICE = 500;
-import { newRunStats, type RunStats } from '@/gameplay/RunStats';
-import type { WorldMark } from '@/gameplay/Revive';
+import { newRunStats, type RunStats } from '@/gameplay/run/RunStats';
+import type { WorldMark } from '@/gameplay/revive/Revive';
 
 /**
  * Progress kept between runs (M8): banked coins, upgrade levels and personal bests.
@@ -65,7 +65,7 @@ export interface Progress {
     career: Career;
     /** How much of each recent run is already in `career` and `xp` (keyed by runId, like `credited`). */
     played: Record<string, Career>;
-    /** Paid comebacks per world (gameplay/Revive.ts). */
+    /** Paid comebacks per world (gameplay/revive/Revive.ts). */
     worlds: Record<string, WorldMark>;
 }
 

@@ -3,7 +3,7 @@ import { icon, type IconName } from '@/ui/Icons';
 import { fullscreenButton, homeScreenButton } from '@/ui/Screen';
 import { APP_VERSION } from '@/config/Version';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { DIFFICULTY_LEVELS, type DifficultyLevel } from '@/gameplay/Difficulty';
+import { DIFFICULTY_LEVELS, type DifficultyLevel } from '@/gameplay/run/Difficulty';
 import type { Bindings } from '@/input/InputManager';
 import { MenuBackdrop } from '@/ui/MenuBackdrop';
 import '@/ui/menu.css';

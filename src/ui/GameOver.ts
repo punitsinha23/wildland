@@ -1,7 +1,7 @@
 import { h, Layer } from '@/ui/dom';
 import { icon } from '@/ui/Icons';
-import { formatDistance, formatTime, type RunStats } from '@/gameplay/RunStats';
-import type { BestKey } from '@/gameplay/Progression';
+import { formatDistance, formatTime, type RunStats } from '@/gameplay/run/RunStats';
+import type { BestKey } from '@/gameplay/career/Progression';
 
 /** What the run was worth: coins kept (saved) and lost (not), the bank total and any personal bests broken. */
 export interface RunResult { bank: number; kept: number; lost: number; records: BestKey[]; savedOk?: boolean; /** Why there was no coming back. */ note?: string }

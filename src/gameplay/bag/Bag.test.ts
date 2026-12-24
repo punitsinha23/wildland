@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { Bag, BAG_SIZE, type Carrying } from '@/gameplay/Bag';
+import { Bag, BAG_SIZE, type Carrying } from '@/gameplay/bag/Bag';
 import { Firearms } from '@/onfoot/Firearms';
-import { sanitizeSavedRun } from '@/gameplay/SaveGame';
+import { sanitizeSavedRun } from '@/gameplay/run/SaveGame';
 
 const carry = (c: Partial<Carrying> = {}): Carrying => ({ guns: ['m4', 'pistol'], fuel: 0, repair: 0, grenades: 0, ...c });
 

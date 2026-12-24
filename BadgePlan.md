@@ -169,9 +169,9 @@ A badge without a picture (no `shape` in `config/Badges.ts`) shows a plain metal
 
 ## 6. How it fits the code
 
-**Progress (`gameplay/Progression.ts`)** gains earned badge ids, total XP, career totals (kills, headshots, rivals, metres, battles won), and how much of each run has already been counted, keyed by `runId` like `credited` is for coins. `sanitizeProgress` checks all of it. Level and rank are worked out from XP, not saved.
+**Progress (`gameplay/career/Progression.ts`)** gains earned badge ids, total XP, career totals (kills, headshots, rivals, metres, battles won), and how much of each run has already been counted, keyed by `runId` like `credited` is for coins. `sanitizeProgress` checks all of it. Level and rank are worked out from XP, not saved.
 
-**Run stats (`gameplay/RunStats.ts`)** gain headshots, roadkills, the spawn point and the farthest distance from it. They are stored in the run save, so Continue keeps them. (The spawn point itself comes with step 2.)
+**Run stats (`gameplay/run/RunStats.ts`)** gain headshots, roadkills, the spawn point and the farthest distance from it. They are stored in the run save, so Continue keeps them. (The spawn point itself comes with step 2.)
 
 **Details to get right**
 - **Writing to disk:** badges save the moment they're earned. XP and career totals save every 10 seconds, and at save, quit and death.

@@ -136,7 +136,7 @@ export interface ZombieContext {
     night: number;
     /** Seconds into the run (the horde grows). */
     runTime: number;
-    /** Difficulty (see gameplay/Difficulty.ts): zombie speed multiplier, and extra zombies by day. */
+    /** Difficulty (see gameplay/run/Difficulty.ts): zombie speed multiplier, and extra zombies by day. */
     pace?: number;
     dayExtra?: number;
     /** Difficulty level: multiplies how many zombies there are, and how fast they're replaced. */

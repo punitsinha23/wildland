@@ -1,5 +1,5 @@
 /**
- * Coming back after dying, alone or in co-op, once it's paid for (gameplay/Revive.ts): on foot, a bit
+ * Coming back after dying, alone or in co-op, once it's paid for (gameplay/revive/Revive.ts): on foot, a bit
  * away from the horde, which doesn't notice you for a moment. Kills, weapons and the run clock are
  * kept, and the world (time of day, weather, the horde, pickups) is not touched at all: in co-op it
  * never stopped for the others.

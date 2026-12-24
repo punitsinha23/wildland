@@ -1,9 +1,9 @@
 import { isFoundGun } from '@/config/OnFootConfig';
 import { describe, it, expect } from 'vitest';
 import { TerrainGenerator } from '@/world/TerrainGenerator';
-import { pickupsInCell } from '@/gameplay/PickupPlacement';
-import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/Survival';
-import { newRunStats } from '@/gameplay/RunStats';
+import { pickupsInCell } from '@/gameplay/pickups/PickupPlacement';
+import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/run/Survival';
+import { newRunStats } from '@/gameplay/run/RunStats';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
 

@@ -50,8 +50,8 @@ menu ──Play──▶ (loading) ──▶ playing ⇄ paused (Esc)
 
 App owns:
 - All menu screens (MainMenu, PauseMenu, SettingsMenu, Garage, GameOver, Credits, Guide, LoadingScreen).
-- Long-term progress (`gameplay/Progression.ts`): coin bank, upgrades, owned/equipped vehicle, personal bests.
-- The saved run (`gameplay/SaveGame.ts`).
+- Long-term progress (`gameplay/career/Progression.ts`): coin bank, upgrades, owned/equipped vehicle, personal bests.
+- The saved run (`gameplay/run/SaveGame.ts`).
 - Global listeners: pause on blur / tab switch / phone turned upright, bank coins on page close, sync between browser tabs (`storage` event).
 - Listens to `game.events.on('runOver')` to show Game Over and bank coins.
 
@@ -79,7 +79,7 @@ Game rules use *simulated* time (`steps × fixedDt`) so they stay in step with p
 
 1. **Direct calls from Game** — the main pattern. Game owns every system and calls them in order.
 2. **Callbacks injected at construction** — e.g. `Vehicle` gets `(x, z) => world.surfaceAt(x, z)`, `Birds` and `BloodFX` get a height function, `ZombieManager` gets height/slope/water queries.
-3. **`EventBus`** ([gameplay/Events.ts](src/gameplay/Events.ts)) for one-off happenings:
+3. **`EventBus`** ([gameplay/run/Events.ts](src/gameplay/run/Events.ts)) for one-off happenings:
 
    | Event | Emitted by | Handled by |
    |---|---|---|
@@ -142,12 +142,12 @@ Everything is a deterministic function of `(seed, x, z)`.
 ### `src/gameplay/`
 | Area | Files |
 |---|---|
-| Survival | [Survival.ts](src/gameplay/Survival.ts) (pure fuel/damage/refill math), [RunStats.ts](src/gameplay/RunStats.ts) (per-run fuel, health, coins, kills, distance), [Difficulty.ts](src/gameplay/Difficulty.ts) (scaling per night) |
-| Pickups | [PickupPlacement.ts](src/gameplay/PickupPlacement.ts) (seeded spots), [PickupField.ts](src/gameplay/PickupField.ts) (draw + collect) |
+| Survival | [Survival.ts](src/gameplay/run/Survival.ts) (pure fuel/damage/refill math), [RunStats.ts](src/gameplay/run/RunStats.ts) (per-run fuel, health, coins, kills, distance), [Difficulty.ts](src/gameplay/run/Difficulty.ts) (scaling per night) |
+| Pickups | [PickupPlacement.ts](src/gameplay/pickups/PickupPlacement.ts) (seeded spots), [PickupField.ts](src/gameplay/pickups/PickupField.ts) (draw + collect) |
 | Zombies | [ZombieManager.ts](src/gameplay/zombies/ZombieManager.ts) (spawn, AI, attacks, deaths → `ZombieReport`), [ZombieRenderer.ts](src/gameplay/zombies/ZombieRenderer.ts) (GPU-instanced skinning), [ZombieAsset.ts](src/gameplay/zombies/ZombieAsset.ts) (loads baked animation assets), [HordePhysics.ts](src/gameplay/zombies/HordePhysics.ts) (grab/push forces on the truck), [BloodFX.ts](src/gameplay/zombies/BloodFX.ts) |
-| Combat | [Weapons.ts](src/gameplay/Weapons.ts) (roof gun, grenades), [Explosions.ts](src/gameplay/Explosions.ts), [Props.ts](src/gameplay/Props.ts) (loads houses/rifle/grenade) |
-| Persistence | [SaveGame.ts](src/gameplay/SaveGame.ts) (the single saved run), [Progression.ts](src/gameplay/Progression.ts) (bank, upgrades, vehicles, bests; `applyUpgrades` mutates `VehicleConfig`) |
-| Messaging | [Events.ts](src/gameplay/Events.ts) (typed `EventBus`) |
+| Combat | [Weapons.ts](src/gameplay/weapons/Weapons.ts) (roof gun, grenades), [Explosions.ts](src/gameplay/weapons/Explosions.ts), [Props.ts](src/gameplay/props/Props.ts) (loads houses/rifle/grenade) |
+| Persistence | [SaveGame.ts](src/gameplay/run/SaveGame.ts) (the single saved run), [Progression.ts](src/gameplay/career/Progression.ts) (bank, upgrades, vehicles, bests; `applyUpgrades` mutates `VehicleConfig`) |
+| Messaging | [Events.ts](src/gameplay/run/Events.ts) (typed `EventBus`) |
 
 ### `src/config/` — data and tuning
 | File | Role |

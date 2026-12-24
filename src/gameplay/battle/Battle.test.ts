@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Battle } from '@/gameplay/Battle';
+import { Battle } from '@/gameplay/battle/Battle';
 
 describe('battle mode', () => {
     it('ends when one player is left, and ranks by how long everyone lasted', () => {

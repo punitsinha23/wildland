@@ -214,7 +214,7 @@ The frame every later feature plugs into. No new gameplay yet.
 
 ### Milestone 6 — Fuel & Survival Loop (1 week)
 The first real game: keep moving or die.
-- [x] Fuel (`gameplay/Survival.ts`): tank capacity and burn rate in `VehicleConfig` (~6½ min at full throttle). Burn grows with throttle and boost, plus a small idle burn. At 0 the engine force drops to 0, and the run ends a few seconds after the car stops
+- [x] Fuel (`gameplay/run/Survival.ts`): tank capacity and burn rate in `VehicleConfig` (~6½ min at full throttle). Burn grows with throttle and boost, plus a small idle burn. At 0 the engine force drops to 0, and the run ends a few seconds after the car stops
 - [x] Fuel pickups (jerry cans): placed per chunk from a hash of (chunk, seed), like vegetation, so the same world has the same cans. Rarer the further you get from spawn. Each can lives in an "already collected" set keyed by its id, so unloading and reloading a chunk doesn't respawn it during the run
 - [x] Pickup = distance check against the car (no physics body needed); glow/bob animation so cans can be found at dusk; sound + HUD toast
 - [x] Vehicle health: damage from hard landings and high-speed impacts (use the impulse/velocity change you already read for the landing thud). 0 health → game over
@@ -274,14 +274,14 @@ Asset pipeline: `node scripts/build-zombie.mjs <unzipped zombie pack>` bakes the
 - [x] Credits screen (CC-BY assets credited; some authors still to fill in, see `src/config/Credits.ts`)
 
 ### Milestone 8 — Progression & Upgrades (1 week)
-- [x] Coins persist between runs (`gameplay/Progression.ts`, through `SaveService`): banked at game over, and also on restart / quit mid-run (each run banks once)
+- [x] Coins persist between runs (`gameplay/career/Progression.ts`, through `SaveService`): banked at game over, and also on restart / quit mid-run (each run banks once)
 - [x] Garage screen (`ui/Garage.ts`), from the main menu and the game-over screen: fuel tank, armour, ram bumper, engine, tyres; 5 levels each (60 / 130 / 230 / 370 / 560 coins)
 - [x] Upgrades are data: `config/UpgradeConfig.ts` entries scale config paths (`vehicle.*` = VehicleConfig, `zombies.*` = GameplayConfig.zombies) by a fixed step of the original value per level, so new upgrades need no code. Armour works through `VehicleConfig.durability.damageTaken`; a fuel can holds the same litres whatever the tank size
 - [ ] Vehicle select: the current truck + locked vehicles bought with coins (data-driven from `VehicleConfig[]`) — waits for a second vehicle model
 - [x] Run stats and personal best (distance, time, nights, kills, coins, runs): shown in the garage; "New best!" on the game-over screen
-- [x] Difficulty curve (`gameplay/Difficulty.ts`, `GameplayConfig.difficulty`): each night survived makes zombies 5% faster (max +25%) and adds 2 daytime zombies (max +6); on top of the night horde growing by the minute and fuel getting scarcer with distance
+- [x] Difficulty curve (`gameplay/run/Difficulty.ts`, `GameplayConfig.difficulty`): each night survived makes zombies 5% faster (max +25%) and adds 2 daytime zombies (max +6); on top of the night horde growing by the minute and fuel getting scarcer with distance
 
-- [x] Saved games (`gameplay/SaveGame.ts`, one slot): **Save game** in the pause menu stores the run (stats, carried items, weapons, time of day, truck position, pickups taken); the main menu then offers **Continue**. The save is deleted when the run ends (wrecked, out of fuel) or on Restart run / New run (both ask for a second tap). Unsaved runs are lost on quit. A saved run's coins are banked when it ends, not on quit
+- [x] Saved games (`gameplay/run/SaveGame.ts`, one slot): **Save game** in the pause menu stores the run (stats, carried items, weapons, time of day, truck position, pickups taken); the main menu then offers **Continue**. The save is deleted when the run ends (wrecked, out of fuel) or on Restart run / New run (both ask for a second tap). Unsaved runs are lost on quit. A saved run's coins are banked when it ends, not on quit
 - [x] Refuelling takes 5.5 s and the truck is held still (engine off, brakes on); fuel cans always go into the inventory (max 3) and are poured with 1 / the on-screen Refuel button, or automatically when nearly empty
 - [x] Phones: Refuel and Repair buttons above the pedals, with counts
 - [x] Balance: zombie claws 0.6 → 0.9 %/s, crawler blast 6 → 8 %; pickups ~33 % fuel, ~33 % repair, ~34 % weapons (was 35 / 35 / 30); zombie drops: fuel 1 in 33 (was 1 in 25), weapon 1 in 17 (was 1 in 20)
@@ -358,7 +358,7 @@ Co-op first (shared world, shared zombies), PvP later if wanted.
 - [x] New default car (Old Volga)
 - [x] On foot: get out of the car, first-person hands, pistol and M4, stamina, walking and running sounds (single-player only)
 - [x] Separate player health; first aid heals the player
-- [x] Cars to find in the world (`gameplay/FoundCars.ts`)
+- [x] Cars to find in the world (`gameplay/pickups/FoundCars.ts`)
 - [x] Gun recoil: the view climbs and drifts with each shot and partly comes back down when you stop, the gun kicks back in your hands, bullets spread more during a burst or while moving, and the crosshair opens up to show it (`OnFootConfig` → `recoil`)
 - [x] Many small colonies instead of one big town (`world/ColonyPlacement.ts`): 8–10 houses on a short street off a road, ending in a turning circle, roughly one every 1–1.5 km. The start town is smaller (shops plus one back street each side)
 - [x] Cars are found **only in the town and colonies**, and **only models you own** (just the Volga until you unlock more)

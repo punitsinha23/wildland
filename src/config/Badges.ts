@@ -1,7 +1,7 @@
 import { VEHICLE_IDS } from '@/config/VehicleIds';
 import { HAND_GUN_IDS } from '@/config/Armory';
-import type { DifficultyLevel } from '@/gameplay/Difficulty';
-import type { RunStats } from '@/gameplay/RunStats';
+import type { DifficultyLevel } from '@/gameplay/run/Difficulty';
+import type { RunStats } from '@/gameplay/run/RunStats';
 
 /** Totals over every run ever played (distance in metres). */
 export interface Career { kills: number; headshots: number; rivals: number; nights: number; distance: number; battles: number }

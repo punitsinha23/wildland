@@ -1,4 +1,4 @@
-import { loadProgress, nonNegInt, saveProgress, type Progress } from '@/gameplay/Progression';
+import { loadProgress, nonNegInt, saveProgress, type Progress } from '@/gameplay/career/Progression';
 import { saves, type SaveService } from '@/core/SaveService';
 
 /**

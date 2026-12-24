@@ -169,7 +169,7 @@ Host decides pickups. The boss is shared.
 In a match a wreck (or running dry) never ends the run and never resets the world. Before, it went
 through single-player Game Over → `restart()`, which put the host's clock (everyone's clock) back to
 the start time, reset the weather and the horde's growth, and sent the player to the start line.
-Now (`gameplay/Respawn.ts`, `Game.wreck` / `respawn`), co-op, as changed 2026-12-18:
+Now (`gameplay/revive/Respawn.ts`, `Game.wreck` / `respawn`), co-op, as changed 2026-12-18:
 - zombies wreck the **car first**; only then do they hurt the driver. A wrecked car stays where it is.
 - killed: state `wrecked` until you pay coins to come back (since 2026-12-20, see `RevivePlan.md`;
   before, it was free after 5 s), then back **on foot, without a car**, 70–160 m away
@@ -197,7 +197,7 @@ Aim at a player's car (auto-aim includes them in PvP); `hitPlayer` damage; rammi
 cars; explosions hurt everyone nearby; kill feed.
 **Done when:** a PvP fight works both ways, with damage and kills agreed on both screens.
 
-As built (`gameplay/Pvp.ts`, PvP mode only; friendly fire stays off in the other modes):
+As built (`gameplay/battle/Pvp.ts`, PvP mode only; friendly fire stays off in the other modes):
 - Messages `hit` (attacker → victim: damage, weapon, attacker position) and `down` (→ everyone).
   The attacker decides a hit; the victim refuses it only outside PvP, while paused / wrecked or shielded.
 - Auto-aim covers other players all round (like rivals), nearest target wins, needs a clear line.

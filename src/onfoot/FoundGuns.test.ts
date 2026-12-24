@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { Firearms } from '@/onfoot/Firearms';
 import { DEFAULT_HIT, FOUND_GUN_IDS, FootGuns, isFoundGun } from '@/config/OnFootConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { AMMO_PICKUP, ammoKind, ammoOfPickup, ammoOrGun, isAmmoPickup, pickupsInCell } from '@/gameplay/PickupPlacement';
+import { AMMO_PICKUP, ammoKind, ammoOfPickup, ammoOrGun, isAmmoPickup, pickupsInCell } from '@/gameplay/pickups/PickupPlacement';
 import { AMMO_TYPES, type AmmoType } from '@/config/Ammo';
 import type { FootGunId } from '@/config/OnFootConfig';
 
 /** The same rounds for every gun. */
 const all = (n: number) => () => n;
 import { TerrainGenerator } from '@/world/TerrainGenerator';
-import { sanitizeSavedRun } from '@/gameplay/SaveGame';
-import { newRunStats } from '@/gameplay/RunStats';
+import { sanitizeSavedRun } from '@/gameplay/run/SaveGame';
+import { newRunStats } from '@/gameplay/run/RunStats';
 
 describe('found guns', () => {
     it('go straight into your hands, and you switch through all you carry', () => {
