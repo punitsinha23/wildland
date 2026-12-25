@@ -361,3 +361,16 @@ body:not(.touch) .hud.has-zone .kill-feed { top: 142px; }
 .bag-ammo-kind { display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
 .bag-ammo-kind small { font-size: 10px; letter-spacing: 0.08em; opacity: 0.85; }
 .bag-ammo-note { font-weight: 600; letter-spacing: 0.05em; }
+
+/* ---------- the boss's health, under the compass ---------- */
+.hud .boss-bar { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); width: min(380px, 46vw); pointer-events: none; text-align: center;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9); }
+.hud .boss-bar[hidden] { display: none; }
+.hud .boss-name { font: 400 15px/1.2 var(--hud-font); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ui-text); margin-bottom: 4px; }
+.hud .boss-name .icon { width: 15px; height: 15px; margin-right: 6px; vertical-align: -2px; }
+.hud .boss-track { height: 8px; background: rgba(9, 8, 7, 0.74); border: 1px solid rgba(236, 226, 204, 0.35); border-radius: 2px; overflow: hidden; }
+.hud .boss-fill { height: 100%; width: 100%; background: linear-gradient(#d8463a, #8e1f18); transition: width 0.25s; }
+.hud .boss-bar.angry .boss-fill { background: linear-gradient(#ff5a2a, #b81d0e); animation: boss-rage 0.8s ease-in-out infinite; }
+@keyframes boss-rage { 50% { filter: brightness(1.6); } }
+@media (prefers-reduced-motion: reduce) { .hud .boss-bar.angry .boss-fill { animation: none; } }
+.touch .hud .boss-bar { top: calc(var(--hud-top) + 30px); width: 40vw; }

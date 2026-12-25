@@ -4,10 +4,10 @@ import { Badges } from '@/config/Badges';
 import { levelOf, rankOf, Ranks, xpForLevel } from '@/config/RankConfig';
 
 describe('badges', () => {
-    it('are the 34 of BadgePlan.md, each with its own id', () => {
-        expect(Badges.length).toBe(34);
-        expect(new Set(Badges.map((b) => b.id)).size).toBe(34);
-        expect(Badges.reduce((n, b) => n + b.xp, 0)).toBe(27_100);
+    it('are the 35 of BadgePlan.md, each with its own id', () => {
+        expect(Badges.length).toBe(35);
+        expect(new Set(Badges.map((b) => b.id)).size).toBe(35);
+        expect(Badges.reduce((n, b) => n + b.xp, 0)).toBe(27_600);
     });
 
     it('have a picture exactly when they say so', () => {

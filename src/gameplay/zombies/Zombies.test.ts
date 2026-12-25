@@ -167,7 +167,15 @@ describe('zombie kinds, guns and blasts', () => {
 describe('pace', () => {
     it('a shambling zombie, even the fastest on the worst night, is slower than a person walking', () => {
         const worst = 1.25 * 1.2 * GameplayConfig.difficulty.maxPace; // the quickest of them (speedMul), mid-lurch, many nights in
-        for (const t of Object.values(GameplayConfig.zombieTypes)) expect(t.chaseSpeedNight * worst).toBeLessThan(OnFootConfig.walkSpeed * 0.7);
+        const { dog: _dog, boss: _boss, ...shamblers } = GameplayConfig.zombieTypes; // those two have their own pace (below)
+        for (const t of Object.values(shamblers)) expect(t.chaseSpeedNight * worst).toBeLessThan(OnFootConfig.walkSpeed * 0.7);
+    });
+
+    it('the boss, even enraged on the worst night, plods slower than you walk; a dog outruns you', () => {
+        const b = GameplayConfig.zombies.boss;
+        expect(b.walkSpeed * b.enragedSpeed * Math.sqrt(GameplayConfig.difficulty.maxPace)).toBeLessThan(OnFootConfig.walkSpeed);
+        expect(b.chargeSpeed).toBeGreaterThan(OnFootConfig.runSpeed); // you can't outrun a charge: step aside
+        expect(GameplayConfig.zombieTypes.dog.runSpeed * 0.85).toBeGreaterThan(OnFootConfig.runSpeed);
     });
 
     /** Forty zombies `dist` away from someone standing still, after `seconds`; how fast each went and how. */
@@ -180,11 +188,12 @@ describe('pace', () => {
         return pool.slice(0, 40).map((z) => ({ runs: z.clip === 'sprint', speed: z.speed as number, state: z.state, z: z.z as number }));
     };
 
-    it('some break into a run when close: faster than you walk, never faster than you run', () => {
+    it('at night some break into a run when close: faster than you walk, never faster than you run', () => {
         const running = (night: number, pace = 1, dist = 30) => hunt(night, pace, dist).filter((z) => z.runs);
         const day = running(0), night = running(1), later = running(1, GameplayConfig.difficulty.maxPace);
-        expect(day.length).toBeGreaterThan(0);
-        expect(night.length).toBeGreaterThan(day.length);
+        expect(day).toHaveLength(0); // slow in the light
+        expect(running(0, GameplayConfig.difficulty.maxPace)).toHaveLength(0); // however many nights you've lasted
+        expect(night.length).toBeGreaterThan(0);
         expect(later.length).toBeGreaterThan(night.length);
         expect(later.length).toBeLessThan(35); // never all of them
         for (const z of night) expect(z.speed).toBeGreaterThan(OnFootConfig.walkSpeed * 0.95);

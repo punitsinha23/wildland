@@ -57,15 +57,20 @@ const GROAN_URL = 'audio/zombie-groan.mp3';
 /** The groan recording holds three separate groans (seconds): one is picked at random each time. */
 const GROAN_PARTS: [number, number][] = [[0.3, 2.65], [2.85, 5.3], [5.55, 7.8]];
 /** Per kind of zombie: its voice recording and the separate vocalisations in it (seconds). */
-type VoiceKind = 'woman' | 'man' | 'crawler';
-type VoiceSound = 'groan' | 'snarl' | 'attack' | 'scream';
+type VoiceKind = 'woman' | 'man' | 'crawler' | 'dog' | 'boss';
+type VoiceSound = 'groan' | 'snarl' | 'attack' | 'scream' | 'roar' | 'howl';
+const CRAWLER_PARTS: [number, number][] = [[0.1, 1.05], [1.5, 2.7], [3.0, 3.9], [4.3, 6.3], [6.9, 7.95]];
 const VOICES: Record<VoiceKind, { url: string; parts: [number, number][] | 'window'; pitch: [number, number] }> = {
     // Higher than recorded: her voice.
     woman: { url: GROAN_URL, parts: GROAN_PARTS, pitch: [1.12, 1.32] },
     // One long groan: each time play a random 1.8 s stretch of it.
     man: { url: 'audio/zombies/walker.mp3', parts: 'window', pitch: [0.85, 1.0] },
     // Five separate gurgles with silence between them.
-    crawler: { url: 'audio/zombies/crawler.mp3', parts: [[0.1, 1.05], [1.5, 2.7], [3.0, 3.9], [4.3, 6.3], [6.9, 7.95]], pitch: [0.95, 1.1] },
+    crawler: { url: 'audio/zombies/crawler.mp3', parts: CRAWLER_PARTS, pitch: [0.95, 1.1] },
+    // The same gurgles, much higher and quicker: a snarling dog.
+    dog: { url: 'audio/zombies/crawler.mp3', parts: CRAWLER_PARTS, pitch: [1.55, 1.85] },
+    // The walker's groan an octave down: something big.
+    boss: { url: 'audio/zombies/walker.mp3', parts: 'window', pitch: [0.5, 0.58] },
 };
 const WALKER_WINDOW = 1.8;
 const WALKER_LENGTH = 3.4; // the audible part of walker.mp3
@@ -92,6 +97,15 @@ const CUTS = {
     pain: { url: 'audio/pain.mp3', at: [6.97, 8.38, 29.89, 40.43], length: 0.7, level: 0.8 },
     agony: { url: 'audio/pain.mp3', at: [35.97, 47.39, 3.97], length: 1.5, level: 0.95 },
     landing: { url: 'audio/u_qqkrn9bn55-jumplanding-398256.mp3', at: [0.33], length: 0.3, level: 0.5 },
+    /** Your own voice again: a sharp grunt or a gasp when something big hits you (a dog's bite, the Brute). */
+    grunt: { url: 'audio/zombies/freesound_community-male-hurt-sound-95206.mp3', at: [0.17], length: 0.45, level: 0.8 },
+    gasp: { url: 'audio/zombies/freesound_community-young-man-being-hurt-95628.mp3', at: [0.37], length: 0.65, level: 0.8 },
+    /** A dog dying: three separate yelps (with the whimper after) out of a long recording of crying. */
+    dogYelp: { url: 'audio/zombies/freesound_community-dog-crying-for-a-hugwav-14912.mp3', at: [2.45, 3.25, 4.9], length: 1.25, level: 0.9 },
+    dogHowl: { url: 'audio/zombies/universfield-wolf-howl-140235.mp3', at: [0], length: 5, level: 0.85 },
+    /** The Brute: its roar (arriving, calling the horde) and a growl for everything else. */
+    bruteRoar: { url: 'audio/zombies/dffdv-monster-warrior-roar-195877.mp3', at: [0], length: 4.9, level: 1 },
+    bruteGrowl: { url: 'audio/zombies/dragon-studio-monster-growl-390285.mp3', at: [0.05], length: 1.45, level: 0.9 },
     // The found guns (public/audio/guns, seconds into each recording). From bursts, the last shot: nothing fired over its tail.
     ak47: { url: 'audio/guns/beetpro-machin-gun-ak47-sound-effect-6-11004.mp3', at: [0.78], length: 0.26, level: 0.8 },
     scar: { url: 'audio/guns/beetpro-machin-gun-mgs2-sound-effect-8-11006.mp3', at: [0.475], length: 0.32, level: 0.75 },
@@ -162,6 +176,7 @@ export class AudioManager {
     /** Slow motion: recordings play this much slower (1 = as recorded). */
     private slowed = 1;
     private lastPain = 0;
+    private lastGrunt = 0;
     /** Music volume setting; both tracks go through it. */
     private musicGain: GainNode;
     private tracks: Record<'menu' | NightTrack, MusicTrack>;
@@ -697,6 +712,15 @@ export class AudioManager {
         if (t - this.lastPain > 1 + Math.random() * 0.8) { this.lastPain = t; this.playCut('pain', 0.94, 1.06, this.uiGain); }
     }
 
+    /** Something big got you (a dog's bite, the Brute): a sharp grunt or a gasp, in place of the usual cry. */
+    hurtGrunt(): void {
+        if (this.ctx.state !== 'running') return;
+        const t = this.ctx.currentTime;
+        if (t - this.lastGrunt < 0.5) return;
+        this.lastGrunt = t;
+        if (this.playCut(Math.random() < 0.5 ? 'grunt' : 'gasp', 0.93, 1.07, this.uiGain)) this.lastPain = t;
+    }
+
     /** You're dying, or very nearly: a long cry. */
     agony(): void {
         if (this.ctx.state !== 'running') return;
@@ -857,6 +881,81 @@ export class AudioManager {
         roar.onended = () => pan.disconnect();
     }
 
+    /** A watchtower door: a wooden creak, and a thump as it shuts. */
+    door(x: number, y: number, z: number, closing: boolean): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime;
+        const pan = this.panner(x, y, z, 4);
+        // The creak: noise through a narrow band sliding up (opening) or down (shutting).
+        const creak = ctx.createBufferSource();
+        creak.buffer = this.noise;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.value = 18;
+        bp.frequency.setValueAtTime(closing ? 1250 : 520, t);
+        bp.frequency.exponentialRampToValueAtTime(closing ? 560 : 1150, t + 0.45);
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0.0001, t);
+        cg.gain.exponentialRampToValueAtTime(0.9, t + 0.06);
+        cg.gain.setValueAtTime(0.9, t + 0.3);
+        cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+        creak.connect(bp).connect(cg).connect(pan);
+        creak.start(t, Math.random() * 1.5);
+        creak.stop(t + 0.52);
+        let last: AudioScheduledSourceNode = creak;
+        if (closing) {
+            // And the thump of it meeting the frame.
+            const thud = ctx.createOscillator();
+            thud.type = 'sine';
+            thud.frequency.setValueAtTime(130, t + 0.55);
+            thud.frequency.exponentialRampToValueAtTime(55, t + 0.7);
+            const tg = ctx.createGain();
+            tg.gain.setValueAtTime(0.0001, t);
+            tg.gain.setValueAtTime(0.0001, t + 0.55);
+            tg.gain.exponentialRampToValueAtTime(1, t + 0.56);
+            tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
+            thud.connect(tg).connect(pan);
+            thud.start(t);
+            thud.stop(t + 0.82);
+            last = thud;
+        }
+        last.onended = () => pan.disconnect();
+    }
+
+    /**
+     * The Brute's foot coming down (`power` 0…1, a plod … a charge): a deep thud you feel more than hear,
+     * and the crunch of the ground under it. Heard a long way off.
+     */
+    stomp(x: number, y: number, z: number, power: number): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime, p = Math.min(1, Math.max(0.2, power));
+        const pan = this.panner(x, y, z, 14);
+        const thud = ctx.createOscillator();
+        thud.type = 'sine';
+        thud.frequency.setValueAtTime(62 + 14 * p + Math.random() * 6, t);
+        thud.frequency.exponentialRampToValueAtTime(30, t + 0.32);
+        const tg = ctx.createGain();
+        tg.gain.setValueAtTime(0.0001, t);
+        tg.gain.exponentialRampToValueAtTime(1.4 * p, t + 0.012);
+        tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+        thud.connect(tg).connect(pan);
+        thud.start(t);
+        thud.stop(t + 0.5);
+        const grit = ctx.createBufferSource();
+        grit.buffer = this.noise;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(900 + 700 * p, t);
+        lp.frequency.exponentialRampToValueAtTime(120, t + 0.25);
+        const gg = ctx.createGain();
+        gg.gain.setValueAtTime(0.55 * p, t);
+        gg.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+        grit.connect(lp).connect(gg).connect(pan);
+        grit.start(t, Math.random() * 1.5);
+        grit.stop(t + 0.32);
+        thud.onended = () => pan.disconnect();
+    }
+
     /**
      * A zombie being hit — run over, shot or caught in a blast — at a position (same
      * coordinates as setListener). `strength` 0..1 sets the volume. A few at once at most,
@@ -944,9 +1043,12 @@ export class AudioManager {
      */
     zombieVoice(sound: VoiceSound, x: number, y: number, z: number, type: VoiceKind = 'woman'): void {
         if (this.ctx.state !== 'running') return;
-        const kind = sound === 'attack' ? 'snarl' : sound;
-        if (kind !== 'scream' && this.voicesPlaying >= 4) return; // groans are long: keep a horde audible, not a wall
-        if (kind !== 'scream' && (this.voiceSamples[type] || this.voiceSamples.woman)) { this.recordedGroan(kind, x, y, z, type); return; }
+        if (this.ownVoice(sound, x, y, z, type)) return;
+        if (sound === 'howl') { this.howl(x, y, z); return; }
+        const roar = sound === 'roar'; // the boss: always heard, louder and from further off
+        const kind = sound === 'attack' || roar ? 'snarl' : sound;
+        if (!roar && kind !== 'scream' && this.voicesPlaying >= 4) return; // groans are long: keep a horde audible, not a wall
+        if (kind !== 'scream' && (this.voiceSamples[type] || this.voiceSamples.woman)) { this.recordedGroan(kind, x, y, z, type, roar); return; }
         if (this.zombieSample) { this.sampledVoice(kind, x, y, z); return; }
         const ctx = this.ctx, t = ctx.currentTime + 0.01, r = Math.random;
         const v = {
@@ -1072,7 +1174,54 @@ export class AudioManager {
      * little random pitch so a horde doesn't sound like copies. Snarls are played faster,
      * brighter and with some grit. Short fades at both ends avoid clicks at the cut points.
      */
-    private recordedGroan(kind: 'groan' | 'snarl', x: number, y: number, z: number, type: VoiceKind): void {
+    /** The dogs and the Brute have recordings of their own (without them they fall back on the others' voices). */
+    private ownVoice(sound: VoiceSound, x: number, y: number, z: number, type: VoiceKind): boolean {
+        if (sound === 'howl') return this.playCut('dogHowl', 0.9, 1.08, this.panner(x, y, z, 30)); // heard from far off
+        if (type === 'dog' && sound === 'scream') return this.playCut('dogYelp', 0.95, 1.12, this.panner(x, y, z, 8));
+        if (type !== 'boss') return false;
+        if (sound === 'roar') return this.playCut('bruteRoar', 0.92, 1.02, this.panner(x, y, z, 22));
+        if (sound === 'scream') return this.playCut('bruteRoar', 0.72, 0.8, this.panner(x, y, z, 18)); // its last, deep bellow
+        if (this.voicesPlaying >= 4 && sound === 'groan') return true;
+        return this.playCut('bruteGrowl', sound === 'groan' ? 0.78 : 0.95, sound === 'groan' ? 0.9 : 1.08, this.panner(x, y, z, sound === 'groan' ? 8 : 11));
+    }
+
+    /** A dog's howl, made up: only if the recording didn't load: a rising, wavering wail you hear from far off. */
+    private howl(x: number, y: number, z: number): void {
+        const ctx = this.ctx, t = ctx.currentTime + 0.02, len = 2.6 + Math.random() * 0.8, f = (330 + Math.random() * 60) * this.slowed;
+        const pan = this.panner(x, y, z, 30);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.exponentialRampToValueAtTime(0.35, t + 0.35);
+        env.gain.setValueAtTime(0.35, t + len * 0.7);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 900;
+        bp.Q.value = 1.2;
+        const vib = ctx.createOscillator(), depth = ctx.createGain();
+        vib.frequency.value = 5.5;
+        depth.gain.value = 9;
+        vib.connect(depth);
+        for (const detune of [0, 8]) {
+            const o = ctx.createOscillator();
+            o.type = 'sawtooth';
+            o.frequency.setValueAtTime(f, t);
+            o.frequency.exponentialRampToValueAtTime(f * 1.75, t + 0.5);
+            o.frequency.setValueAtTime(f * 1.75, t + len * 0.55);
+            o.frequency.exponentialRampToValueAtTime(f * 1.3, t + len);
+            o.detune.value = detune;
+            depth.connect(o.frequency);
+            o.connect(bp);
+            o.start(t);
+            o.stop(t + len + 0.05);
+        }
+        bp.connect(env).connect(pan);
+        vib.start(t);
+        vib.stop(t + len + 0.05);
+        setTimeout(() => pan.disconnect(), (len + 0.5) * 1000);
+    }
+
+    private recordedGroan(kind: 'groan' | 'snarl', x: number, y: number, z: number, type: VoiceKind, roar = false): void {
         const ctx = this.ctx, t = ctx.currentTime + 0.01, r = Math.random;
         // This kind's own recording (or the runner's if it failed to load), and which bit of it.
         const own = this.voiceSamples[type] ? type : 'woman';
@@ -1081,12 +1230,12 @@ export class AudioManager {
         if (voice.parts === 'window') { from = r() * (WALKER_LENGTH - WALKER_WINDOW); to = from + WALKER_WINDOW; }
         else [from, to] = voice.parts[Math.floor(r() * voice.parts.length)];
         const [lo, hi] = voice.pitch;
-        const rate = (lo + r() * (hi - lo)) * (kind === 'snarl' ? 1.2 : 1) * this.slowed; // snarls: faster, higher
+        const rate = (lo + r() * (hi - lo)) * (roar ? 0.9 : kind === 'snarl' ? 1.2 : 1) * this.slowed; // snarls: faster, higher
         const length = (to - from) / rate;
         const src = ctx.createBufferSource();
         src.buffer = this.voiceSamples[own]!;
         src.playbackRate.value = rate;
-        const vol = kind === 'groan' ? 0.8 : 1;
+        const vol = roar ? 1.8 : kind === 'groan' ? 0.8 : 1;
         const env = ctx.createGain();
         env.gain.setValueAtTime(0.0001, t);
         env.gain.exponentialRampToValueAtTime(vol, t + 0.05);
@@ -1094,14 +1243,14 @@ export class AudioManager {
         env.gain.exponentialRampToValueAtTime(0.0001, t + length);
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
-        lp.frequency.value = kind === 'groan' ? 2500 : 6000;
-        const pan = this.panner(x, y, z, kind === 'groan' ? 5 : 6);
+        lp.frequency.value = roar ? 2200 : kind === 'groan' ? 2500 : 6000;
+        const pan = this.panner(x, y, z, roar ? 16 : kind === 'groan' ? 5 : 6);
         src.connect(lp).connect(env).connect(pan);
         if (kind === 'snarl') {
             const sh = ctx.createWaveShaper();
             sh.curve = this.gritCurve();
             const sg = ctx.createGain();
-            sg.gain.value = 0.2;
+            sg.gain.value = roar ? 0.45 : 0.2;
             lp.connect(sh).connect(sg).connect(env);
         }
         src.start(t, from, to - from);

@@ -63,12 +63,12 @@ export const GameplayConfig = {
         /** Most zombies alive at once (the pool size; only Hard and Impossible fill it). Lower on slow machines. */
         max: 90,
         /**
-         * How many zombies in the active spawn ring: by day a few stragglers, at night a
+         * How many zombies in the active spawn ring: by day a scattered few (slow, but enough to kill you if you stand still), at night a
          * horde of `nightCount` that grows by `growthPerMinute` per minute survived, up to
          * `nightMax`. Kept well under what it takes to pin the truck (see Horde.test: ~20 hanging
          * on stall it or roll it), so a herd is dangerous but beatable if you keep moving.
          */
-        dayCount: 2,
+        dayCount: 8,
         nightCount: 30,
         growthPerMinute: 2,
         nightMax: 45,
@@ -87,11 +87,11 @@ export const GameplayConfig = {
         /** At night, a zombie that starts chasing brings every zombie within this radius (m) with it: a herd. */
         herdRadius: 45,
         /**
-         * Most shamble after you, but some break into a run once they're close: this share of them by
-         * day and at night, plus `perPace` × what the nights survived add to their pace (5 nights: +25%).
+         * Most shamble after you, but at night some break into a run once they're close: this share of them
+         * (never by day: `day` is unused), plus `perPace` × what the nights survived add to their pace (5 nights: +25%).
          * They start running within about `distance` (m).
          */
-        runners: { day: 0.15, night: 0.35, perPace: 1, max: 0.6, distance: 90 },
+        runners: { day: 0, night: 0.35, perPace: 1, max: 0.6, distance: 90 },
         /** Hitting one faster than this (m/s, ~19 km/h) kills it; slower just shoves it. */
         killSpeed: 5.2,
         /** A kill costs the truck a little health and speed: one is nothing, a whole pack stops you among the rest. */
@@ -131,13 +131,52 @@ export const GameplayConfig = {
          * Which kinds spawn, by share of new zombies: men and women alike, with a few crawlers at night.
          * `maxCrawlers` caps crawlers alive at once.
          */
-        mixDay: { woman: 0.5, man: 0.5, crawler: 0 },
-        mixNight: { woman: 0.44, man: 0.43, crawler: 0.13 },
+        mixDay: { woman: 0.5, man: 0.5, crawler: 0, dog: 0, boss: 0 },
+        mixNight: { woman: 0.44, man: 0.43, crawler: 0.13, dog: 0, boss: 0 }, // dogs and the boss come their own way: see dogs / boss
         maxCrawlers: 4,
         /**
          * Tunnels are always night: zombies lurk in them at any hour, with night senses, speed and
          * herding, for as long as they're inside. One per `metresEach` of bore, up to `max`.
          */
+        /**
+         * Zombie dogs: packs of `packMin`–`packMax` at night from the first night, at most `maxPacks` packs about.
+         * The first comes at dusk (with a howl), then one every `packInterval` s while there's room. They die to
+         * one bullet and to any truck faster than `killSpeed`, and never grab: they circle you, dart in and bite
+         * (`bite`: a share of your health on foot, every `biteEvery` s each), and back off to circle again.
+         */
+        dogs: {
+            packMin: 3, packMax: 4, maxPacks: 2, firstDelay: 8, packInterval: 70,
+            killSpeed: 3, bite: 0.05, biteEvery: 1.3, biteRange: 0.9, retreat: 0.9,
+            /** Circle at about this distance (m) before going in; each dog keeps its own side. */
+            circle: 6,
+            /** Aim assist counts a dog this much nearer than it is (they're quick and small). */
+            aimBias: 0.6,
+        },
+        /**
+         * The boss: one at a time, at night from the `fromNight`th night (once a night, `delay` s after dark), never in tunnels.
+         * Slow (walk 1.4 m/s) but tough (`hp` bullets, a headshot counts `headshot`, a grenade `blast`) and too heavy to run over:
+         * a truck hitting it at speed takes `ramHp` per m/s off it, and comes off worse (`ramDamage`, and nearly stops).
+         * Every power has a warning (wind-up) and a recovery, so there's always time to get away or shoot back:
+         *   charge — roars for `chargeWindup` s, then runs at `chargeSpeed` straight at where you were, up to `chargeRange` m;
+         *            hits for `chargeDamage` (on foot) / `chargeCarDamage` (truck); missing leaves it dazed `daze` s.
+         *   slam   — within `slamRange` m: raises its arms `slamWindup` s, then smashes the ground: `slamDamage` and a
+         *            knock-back to whoever is within `slamRadius`, and throws (kills) the zombies there too.
+         *   call   — a roar that brings every zombie within `callRadius` m after you; no new ones.
+         * Below `enrage` health it's angrier: cooldowns × `enragedCooldown`, walk × `enragedSpeed`.
+         * It turns up `spawnMin`–`spawnMax` m away and walks your way; once it spots you (zombieTypes.boss.notice…)
+         * it roars and runs at you at `runSpeed` (× `enragedSpeed` when enraged): slower than you run. It gives up beyond `giveUp` m (and at dawn), and walks off. Killing it pays `coins`, `grenades` and ammo.
+         */
+        boss: {
+            fromNight: 1, delay: 75, hp: 50, headshot: 2, blast: 6,
+            spawnMin: 45, spawnMax: 65, runSpeed: 5,
+            walkSpeed: 1.4, enrage: 0.3, enragedSpeed: 1.12, enragedCooldown: 0.6, giveUp: 150,
+            chargeWindup: 1.2, chargeSpeed: 7, chargeRange: 25, chargeMin: 9, chargeCooldown: 12, daze: 2, chargeRecover: 0.8,
+            chargeDamage: 0.3, chargeCarDamage: 0.12, chargeShove: 9,
+            slamRange: 4, slamRadius: 4.5, slamWindup: 0.9, slamRecover: 1.3, slamCooldown: 8, slamDamage: 0.25, slamCarDamage: 0.06, slamShove: 7,
+            callRadius: 60, callCooldown: 30, callTime: 2.2,
+            ramHp: 0.4, ramDamage: 0.06, ramSlowdown: 0.6,
+            coins: 100, grenades: 2,
+        },
         tunnel: {
             max: 16,
             metresEach: 9,
@@ -158,17 +197,17 @@ export const GameplayConfig = {
     zombieTypes: {
         woman: {
             model: 'models/zombie-woman', texture: 'textures/zombie-woman.webp',
-            // By day: notices you within 25 m and comes after you, but gives up once you're ~45 m
-            // away (1.8 × notice) — get away and they stop. At night: relentless herd.
+            // By day: slow and never runs, but notices you within 35 m and keeps coming for two minutes, until
+            // you're ~63 m away (1.8 × notice): stand still among them and they'll kill you. At night: relentless herd.
             walkSpeed: 0.6, chaseSpeedDay: 0.95, chaseSpeedNight: 1.3, runSpeed: 4.3,
-            noticeDay: 25, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
+            noticeDay: 35, noticeNight: 85, dayPatience: 120, herds: true, grabs: true, explodes: false,
             radius: 0.35, clawMultiplier: 1,
         },
         man: {
             // Heavier and a little slower, but he hits as hard.
             model: 'models/zombie-man', texture: 'textures/zombie-man.webp',
             walkSpeed: 0.5, chaseSpeedDay: 0.85, chaseSpeedNight: 1.15, runSpeed: 4.1,
-            noticeDay: 25, noticeNight: 85, dayPatience: 60, herds: true, grabs: true, explodes: false,
+            noticeDay: 35, noticeNight: 85, dayPatience: 120, herds: true, grabs: true, explodes: false,
             radius: 0.35, clawMultiplier: 1,
         },
         crawler: {
@@ -177,6 +216,20 @@ export const GameplayConfig = {
             walkSpeed: 0.4, chaseSpeedDay: 0.7, chaseSpeedNight: 0.95, runSpeed: 0,
             noticeDay: 30, noticeNight: 70, dayPatience: 40, herds: false, grabs: false, explodes: true,
             radius: 0.5, clawMultiplier: 0,
+        },
+        dog: {
+            // Fast and fragile, in packs at night (see zombies.dogs): trots up, gallops in. Faster than you can run.
+            model: 'models/zombie-dog', texture: 'textures/zombie-dog.webp',
+            walkSpeed: 1.2, chaseSpeedDay: 3, chaseSpeedNight: 4.5, runSpeed: 8,
+            noticeDay: 25, noticeNight: 90, dayPatience: 30, herds: false, grabs: false, explodes: false,
+            radius: 0.4, clawMultiplier: 0.5,
+        },
+        boss: {
+            // The big one (see zombies.boss): plods, charges, slams, calls the horde.
+            model: 'models/zombie-boss', texture: 'textures/zombie-boss.webp',
+            walkSpeed: 1.5, chaseSpeedDay: 1.4, chaseSpeedNight: 1.4, runSpeed: 0,
+            noticeDay: 25, noticeNight: 35 /* how near before it spots you */, dayPatience: 60, herds: false, grabs: false, explodes: false,
+            radius: 0.8, clawMultiplier: 0,
         },
     },
 
@@ -270,7 +323,7 @@ export const GameplayConfig = {
      */
     weather: {
         /**
-         * Weather spells (game hours; a game day is 24 real minutes at normal speed): days of
+         * Weather spells (game hours; a game day is 12 real minutes at normal speed: 4 of day, 8 of night): days of
          * clear, hazy sunshine with no rain at all, then days of storm: a dark sky, showers that
          * come and go (day and night) and thunder. A run starts in clear weather.
          * Later: more kinds (snow, fog…) take turns the same way.

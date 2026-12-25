@@ -52,7 +52,7 @@ export interface PlayerSettings extends QualitySettings {
     qualityAutoTuned: boolean;
     /** Hour of day the game starts at (0–24). */
     timeOfDay: number;
-    /** Game minutes that pass per real second (1 → a full day in 24 minutes; 0 = frozen). */
+    /** How fast the clock runs (1 = a 4-minute day and an 8-minute night, see DayNight; 0 = frozen). */
     timeScale: number;
     /** Brightness of the whole screen, menus included (1 = normal). */
     brightness: number;
@@ -104,7 +104,7 @@ const KEY = 'settings.v1';
 
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
-        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 15, timeScale: 1, brightness: 1, glare: 1, lightsEnabled: true, weather: true, tips: true, seenTips: [], playerName: '',
+        quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 7, timeScale: 1, brightness: 1, glare: 1, lightsEnabled: true, weather: true, tips: true, seenTips: [], playerName: '',
         seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'third', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,
@@ -196,6 +196,8 @@ export class AutoQuality {
 export function loadSettings(): PlayerSettings {
     const s = { ...defaultSettings(), ...(saves.load<Partial<PlayerSettings>>(KEY) ?? {}) };
     s.difficulty = toDifficultyLevel(s.difficulty);
+    // Runs used to start at 15:00, the old default: with 4-minute days that leaves one minute of light.
+    if (s.timeOfDay === 15) s.timeOfDay = 7;
     // Auto: start from this device's preset, unless it was already tuned down here for speed.
     if (s.qualityAuto && !s.qualityAutoTuned) applyPreset(s, detectQuality());
     return s;

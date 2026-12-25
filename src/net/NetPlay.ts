@@ -53,7 +53,7 @@ export interface NetPlayDeps {
 }
 
 /** What zombies did to one guest's truck since the last send (host side, WORLD coordinates). */
-interface HurtBatch { dmg: number; slow: number; att: number; grabs: number[] }
+interface HurtBatch { dmg: number; slow: number; att: number; grabs: number[]; foot: number }
 
 const emptyFx = () => ({ hits: [] as number[], wounds: [] as number[], lands: [] as number[], booms: [] as number[], nades: [] as number[] });
 
@@ -154,8 +154,9 @@ export class NetPlay {
     queueHurt(id: number, h: CarHits): void {
         const o = this.deps.origin;
         let b = this.hurts.get(id);
-        if (!b) { b = { dmg: 0, slow: 0, att: 0, grabs: [] }; this.hurts.set(id, b); }
+        if (!b) { b = { dmg: 0, slow: 0, att: 0, grabs: [], foot: 0 }; this.hurts.set(id, b); }
         b.dmg += h.damage;
+        b.foot += h.foot ?? 0;
         b.slow += h.slowdown;
         b.att = h.attackers;
         // Who's touching it right now (latest frame wins).
@@ -279,7 +280,7 @@ export class NetPlay {
             }
             const b = this.hurts.get(r.id);
             if (b) {
-                this.session.send({ k: 'zhurt', dmg: Math.round(b.dmg * 10000) / 10000, slow: r2(b.slow), att: b.att, grabs: b.grabs }, r.id);
+                this.session.send({ k: 'zhurt', dmg: Math.round(b.dmg * 10000) / 10000, slow: r2(b.slow), att: b.att, grabs: b.grabs, ...(b.foot > 0 ? { foot: Math.round(b.foot * 1000) / 1000 } : {}) }, r.id);
                 this.hurts.delete(r.id);
             }
         }

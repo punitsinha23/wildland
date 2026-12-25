@@ -67,6 +67,10 @@ export class FollowCamera {
     /** Somebody has hold of you, 0…1: the view is dragged about. */
     private held = 0;
     private holding = 0;
+    /** A rumble (the Brute roaring): how hard at its peak (radians), seconds left of it, and how long it lasts. */
+    private rumbleAmount = 0;
+    private rumbleLeft = 0;
+    private rumbleLength = 1;
     private clock = 0;
     private calm = matchMedia('(prefers-reduced-motion: reduce)');
     private camera: THREE.PerspectiveCamera;
@@ -201,6 +205,34 @@ export class FollowCamera {
         this.knockSpeed.z += (side || Math.random() - 0.5) * (1.3 + Math.random() * 0.8) * s;
     }
 
+    /**
+     * Something heavy coming down near you (the Brute's foot): the view drops a little and springs back,
+     * with a short shudder. `strength` 0…1.
+     */
+    thump(strength: number): void {
+        const s = Math.min(1, strength) * (this.calm.matches ? 0.25 : 1);
+        if (s <= 0.01) return;
+        this.knockSpeed.x -= 0.22 * s;
+        this.knockSpeed.z += (Math.random() - 0.5) * 0.12 * s;
+        this.shakeAmount = Math.max(this.shakeAmount, 0.015 * s);
+    }
+
+    /** The ground and the air shaking for `seconds` (a roar): `strength` 0…1, swelling in and dying away. */
+    rumble(strength: number, seconds: number): void {
+        const s = Math.min(1, strength) * (this.calm.matches ? 0.25 : 1);
+        if (s <= 0.01) return;
+        const now = this.rumbleLeft > 0 ? this.rumbleAmount * this.rumbleEnvelope() : 0;
+        if (s < now) return;
+        this.rumbleAmount = s * 0.005;
+        this.rumbleLeft = this.rumbleLength = seconds;
+    }
+
+    /** 0…1 through a rumble: quick to swell, slow to fade. */
+    private rumbleEnvelope(): number {
+        const u = 1 - this.rumbleLeft / this.rumbleLength;
+        return Math.min(1, u / 0.12) * Math.min(1, (1 - u) / 0.5);
+    }
+
     /** Every frame: how hard they're pulling at you (0…1). */
     setHeld(amount: number): void { this.holding = Math.min(1, amount) * (this.calm.matches ? 0.25 : 1); }
 
@@ -208,7 +240,7 @@ export class FollowCamera {
     steady(): void {
         this.knock.set(0, 0, 0);
         this.knockSpeed.set(0, 0, 0);
-        this.shakeAmount = this.held = this.holding = 0;
+        this.shakeAmount = this.held = this.holding = this.rumbleLeft = 0;
     }
 
     /** Knocks and dragging: turns the view, after it has been set for this frame. */
@@ -221,8 +253,16 @@ export class FollowCamera {
         this.held += (this.holding - this.held) * Math.min(1, 6 * dt);
         this.clock += dt;
         const t = this.clock, h = this.held * 0.02;
-        const x = this.knock.x + h * (Math.sin(t * 7.3) + 0.6 * Math.sin(t * 17.1 + 1)), y = this.knock.y + h * (Math.sin(t * 5.9 + 2) + 0.5 * Math.sin(t * 14.3));
-        const z = this.knock.z + h * 1.5 * (Math.sin(t * 6.4 + 4) + 0.5 * Math.sin(t * 15.7 + 3));
+        let x = this.knock.x + h * (Math.sin(t * 7.3) + 0.6 * Math.sin(t * 17.1 + 1)), y = this.knock.y + h * (Math.sin(t * 5.9 + 2) + 0.5 * Math.sin(t * 14.3));
+        let z = this.knock.z + h * 1.5 * (Math.sin(t * 6.4 + 4) + 0.5 * Math.sin(t * 15.7 + 3));
+        if (this.rumbleLeft > 0) {
+            // A low, uneven tremble: quicker than being dragged about, slower than a jolt.
+            const r = this.rumbleAmount * this.rumbleEnvelope();
+            x += r * (Math.sin(t * 23.1) + 0.6 * Math.sin(t * 41.7 + 1.3));
+            y += r * 0.6 * (Math.sin(t * 19.3 + 2.1) + 0.5 * Math.sin(t * 37.9));
+            z += r * 0.8 * (Math.sin(t * 27.4 + 0.7) + 0.5 * Math.sin(t * 45.2 + 2.6));
+            this.rumbleLeft = Math.max(0, this.rumbleLeft - dt);
+        }
         if (Math.abs(x) + Math.abs(y) + Math.abs(z) < 1e-4) return;
         this.camera.quaternion.multiply(_knockQuat.setFromEuler(_knockEuler.set(x, y, z)));
         this.camera.updateMatrixWorld();

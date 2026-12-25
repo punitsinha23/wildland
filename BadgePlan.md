@@ -4,7 +4,7 @@ Every run should move the player forward: **play + badges → XP → level → r
 
 Status: **step 1 built** (2026-12-19, see §7): rules and saving. Headshots, roadkills, blasts, distance from spawn, found cars and battle wins are not counted until step 2. All numbers are starting values, to be tuned after playtesting.
 
-**Art: all 34 badges have a picture.** 5 are painted; 29 are drawn by `scripts/build-badges.py` from the painted frames and can be replaced by painted ones any time (§5).
+**Art: 34 of the 35 badges have a picture** (`giant-slayer` has none yet and shows as a plain plate). 5 are painted; 29 are drawn by `scripts/build-badges.py` from the painted frames and can be replaced by painted ones any time (§5).
 
 ---
 
@@ -47,13 +47,13 @@ Example, Medium: 150 kills, 30 of them headshots, 2 rivals, 1 night and 10 km = 
 | Warlord | 40 | 93,600 | 750 |
 | Wasteland Legend | 50 | 142,100 | 1,000 |
 
-All badges together are worth 27,100 XP, so Wasteland Legend takes about 47 runs like the example above.
+All badges together are worth 27,600 XP, so Wasteland Legend takes about 47 runs like the example above.
 
-## 4. The 34 badges
+## 4. The 35 badges
 
 ✅ = painted picture, 🔧 = drawn by the script for now. The id is also the file name.
 
-### Slayer (7)
+### Slayer (8)
 | Id | Earned by | XP | Art |
 |---|---|---|---|
 | `kills-100` | 100 zombies in one run | 200 | ✅ |
@@ -63,6 +63,7 @@ All badges together are worth 27,100 XP, so Wasteland Legend takes about 47 runs
 | `career-kills-1000` | 1,000 zombies, career | 500 | 🔧 |
 | `career-kills-5000` | 5,000 zombies, career | 1,000 | 🔧 |
 | `career-kills-10000` | 10,000 zombies, career | 2,000 | 🔧 |
+| `giant-slayer` | Kill the boss (the Brute) | 500 | none yet |
 
 ### Marksman (5)
 | Id | Earned by | XP | Art |
@@ -73,7 +74,7 @@ All badges together are worth 27,100 XP, so Wasteland Legend takes about 47 runs
 | `career-headshots-500` | 500 headshots, career | 1,000 | 🔧 |
 | `career-headshots-1000` | 1,000 headshots, career | 2,000 | 🔧 |
 
-The existing `headshot.webp` is the popup for every headshot. It is not one of the 34.
+The existing `headshot.webp` is the popup for every headshot. It is not one of the 35.
 
 ### Survivor (6)
 | Id | Earned by | XP | Art |

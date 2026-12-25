@@ -37,6 +37,7 @@ export const Badges: readonly Badge[] = [
     { id: 'career-kills-1000', group: 'Slayer', name: '1,000 career kills', xp: 500, goal: 1000, value: (f) => f.career.kills, shape: 1.5 },
     { id: 'career-kills-5000', group: 'Slayer', name: '5,000 career kills', xp: 1000, goal: 5000, value: (f) => f.career.kills, shape: 1.48 },
     { id: 'career-kills-10000', group: 'Slayer', name: '10,000 career kills', xp: 2000, goal: 10000, value: (f) => f.career.kills, shape: 1.44 },
+    { id: 'giant-slayer', group: 'Slayer', name: 'Giant slayer', xp: 500, goal: 1, value: (f) => f.run.bosses },
     // Marksman
     { id: 'headshots-25', group: 'Marksman', name: '25 headshots', xp: 200, goal: 25, value: (f) => f.run.headshots, shape: 0.94 },
     { id: 'headshots-50', group: 'Marksman', name: '50 headshots', xp: 500, goal: 50, value: (f) => f.run.headshots, shape: 1.5 },
@@ -81,6 +82,7 @@ export function badgeHint(b: Badge): string {
         case 'all-weapons': return 'Own every gun in the armory';
         case 'battle-1': case 'battle-10': return 'Multiplayer battles, all your runs together';
         case 'impossible-3': return 'In one run on Impossible';
+        case 'giant-slayer': return 'Kill the Brute, the giant that comes at night';
         default: return b.id.startsWith('career-') ? 'All your runs together' : 'In one run';
     }
 }

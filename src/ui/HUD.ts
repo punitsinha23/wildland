@@ -7,6 +7,7 @@ import { Minimap, type MinimapView } from '@/ui/Minimap';
 import { badgeImage } from '@/config/Badges';
 import { gunArt, type GunArtId } from '@/ui/GunArt';
 import { Ammo, ammoCss, type AmmoType } from '@/config/Ammo';
+import { TESTING } from '@/config/Testing';
 
 export interface HudState {
     speedKmh: number;
@@ -136,12 +137,29 @@ export class HUD {
         // Blur at once so Space / Enter while driving can't "click" it again.
         onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.onPause?.(); },
     }, icon('pause'));
+    /** Testing mode only: called when the day / night button is clicked. */
+    onDayNight?: () => void;
+    private dayNightBtn = h('button', {
+        class: 'pause-btn day-night-btn', title: 'Testing: switch day / night', tabindex: '-1', 'aria-label': 'Switch day or night',
+        onclick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); this.onDayNight?.(); },
+    }, icon('moon'));
+    /** Shows what the testing button switches to: the moon by day, the sun at night. */
+    setDayNightButton(night: boolean): void {
+        if (this.dayNightBtn.dataset.night === String(night)) return;
+        this.dayNightBtn.dataset.night = String(night);
+        this.dayNightBtn.replaceChildren(icon(night ? 'sun' : 'moon'));
+        this.dayNightBtn.title = night ? 'Testing: make it day' : 'Testing: make it night';
+    }
     /** The round map in the corner (N or a tap: bigger / smaller / off). */
     readonly minimap = new Minimap();
     private compass = h('div', { class: 'compass' });
     private strip = h('div', { class: 'strip' });
     private toastEl = h('div', { class: 'toast' });
     private bannerEl = h('div', { class: 'banner' });
+    /** The boss's health, under the compass while one is near. */
+    private bossFill = h('div', { class: 'boss-fill' });
+    private bossEl = h('div', { class: 'boss-bar', hidden: '' }, h('div', { class: 'boss-name' }, tinted(icon('skull'), '#ff5a45'), 'The Brute'), h('div', { class: 'boss-track' }, this.bossFill));
+    private bossShown = -1;
     private bannerTimer = 0;
     private help = h('div', { class: 'help' });
     private marker = h('div', { class: 'marker' });
@@ -218,7 +236,7 @@ export class HUD {
             h('div', { class: 'compass-needle' }),
             this.marker,
             this.markerLabel,
-            h('div', { class: 'tally' }, h('div', { class: 'counts plate' }, this.distance, this.nights, this.kills, this.coins, this.xp), fullscreenButton('pause-btn'), this.pauseBtn),
+            h('div', { class: 'tally' }, h('div', { class: 'counts plate' }, this.distance, this.nights, this.kills, this.coins, this.xp), fullscreenButton('pause-btn'), ...(TESTING ? [this.dayNightBtn] : []), this.pauseBtn),
             this.clock,
             this.zoneEl,
             h('div', { class: 'hud-left' },
@@ -229,6 +247,7 @@ export class HUD {
             this.spectateEl,
             this.toastEl,
             this.bannerEl,
+            this.bossEl,
             this.headshotEl,
             // On touch screens these stack up between the thumbs; elsewhere each has its own place.
             h('div', { class: 'mid' }, this.prompts, this.refuelBar, this.subtitle),
@@ -508,6 +527,17 @@ export class HUD {
             h('div', { class: 'banner-sub' }, subtitle));
         this.bannerEl.classList.add('show');
         this.bannerTimer = seconds;
+    }
+
+    /** The boss's health bar: `hp` 0..1 left, or null to hide it (none near). Red and pulsing once it's enraged. */
+    bossBar(hp: number | null, angry = false): void {
+        const shown = hp === null ? -1 : Math.round(hp * 200) / 200 + (angry ? 2 : 0);
+        if (shown === this.bossShown) return;
+        this.bossShown = shown;
+        this.bossEl.hidden = hp === null;
+        if (hp === null) return;
+        this.bossFill.style.width = `${(hp * 100).toFixed(1)}%`;
+        this.bossEl.classList.toggle('angry', angry);
     }
 
     /** A big message is on the screen (badges wait for it to go). */

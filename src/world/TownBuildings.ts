@@ -8,6 +8,7 @@ import { ColonyConfig, colonyPlots, hash01 as colonyHash, type ColonySite } from
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { BuildingPack } from '@/world/BuildingAssets';
 import type { Obstacle } from '@/world/Houses';
+import { clearSpots, colonyTowerSpots, type Watchtowers } from '@/world/Watchtowers';
 
 /** A settlement's own frame (WORLD): centre, and `u` along (ax, az), `v` across, (az, −ax). */
 interface Frame { x: number; z: number; yaw: number; ax: number; az: number }
@@ -147,8 +148,11 @@ export class ColonyBuildings {
     private gen: TerrainGenerator;
     private origin: FloatingOrigin;
     private pack: BuildingPack;
+    /** Each colony's two watchtowers come and go with its houses. */
+    private towers?: Watchtowers;
 
-    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack) {
+    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack, towers?: Watchtowers) {
+        this.towers = towers;
         this.scene = scene;
         this.physics = physics;
         this.gen = gen;
@@ -170,7 +174,7 @@ export class ColonyBuildings {
         for (const [id, b] of this.built) {
             const [cx, cz] = id.split(':').slice(1).map(Number);
             const site = this.gen.colonyInCell(cx, cz)!;
-            if (Math.hypot(site.x - wx, site.z - wz) > hide) { b.dispose(); this.built.delete(id); changed = true; }
+            if (Math.hypot(site.x - wx, site.z - wz) > hide) { b.dispose(); this.built.delete(id); this.towers?.remove(id); changed = true; }
         }
         let next: ColonySite | null = null, nextD = show;
         for (const site of this.gen.coloniesNear(wx, wz, show)) {
@@ -180,6 +184,7 @@ export class ColonyBuildings {
         if (next) {
             const plots = ColonyBuildings.plots(next, this.models, this.gen.seedHash);
             this.built.set(next.id, new PlotBuildings(this.scene, this.physics, this.gen, this.origin, this.pack, plots, next, next.id));
+            this.towers?.place(next.id, next, clearSpots(colonyTowerSpots(), plots));
             changed = true;
         }
         if (changed) this.collect();
@@ -191,7 +196,7 @@ export class ColonyBuildings {
     }
 
     dispose(): void {
-        for (const b of this.built.values()) b.dispose();
+        for (const [id, b] of this.built) { b.dispose(); this.towers?.remove(id); }
         this.built.clear();
         this.obstacles.length = 0;
     }

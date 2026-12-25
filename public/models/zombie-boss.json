@@ -1,0 +1,155 @@
+{
+ "vertices": 4382,
+ "triangles": 6999,
+ "bones": 52,
+ "animTexture": {
+  "width": 156,
+  "height": 730,
+  "format": "RGBA half float"
+ },
+ "height": 2.9,
+ "footY": 0,
+ "clips": [
+  {
+   "name": "idle",
+   "start": 0,
+   "frames": 132,
+   "fps": 30,
+   "duration": 4.3999999999999995,
+   "loop": true,
+   "pace": 0
+  },
+  {
+   "name": "idle",
+   "start": 132,
+   "frames": 141,
+   "fps": 30,
+   "duration": 4.699999999999999,
+   "loop": true,
+   "pace": 0
+  },
+  {
+   "name": "walk",
+   "start": 273,
+   "frames": 42,
+   "fps": 30,
+   "duration": 1.4000000953674316,
+   "loop": true,
+   "pace": 1.58,
+   "steps": [
+    0.214,
+    0.714
+   ]
+  },
+  {
+   "name": "walk",
+   "start": 315,
+   "frames": 42,
+   "fps": 30,
+   "duration": 1.4000000953674316,
+   "loop": true,
+   "pace": 1.58,
+   "steps": [
+    0.214,
+    0.714
+   ]
+  },
+  {
+   "name": "run",
+   "start": 273,
+   "frames": 42,
+   "fps": 30,
+   "duration": 1.4000000953674316,
+   "loop": true,
+   "pace": 1.58,
+   "steps": [
+    0.214,
+    0.714
+   ]
+  },
+  {
+   "name": "sprint",
+   "start": 357,
+   "frames": 26,
+   "fps": 30,
+   "duration": 0.8666667342185974,
+   "loop": true,
+   "pace": 5.07,
+   "steps": [
+    0.346,
+    0.846
+   ]
+  },
+  {
+   "name": "attack",
+   "start": 383,
+   "frames": 116,
+   "fps": 30,
+   "duration": 3.8333334922790527,
+   "loop": false,
+   "pace": 0
+  },
+  {
+   "name": "roar",
+   "start": 499,
+   "frames": 133,
+   "fps": 30,
+   "duration": 4.3999999999999995,
+   "loop": false,
+   "pace": -0.01
+  },
+  {
+   "name": "fallBack",
+   "start": 632,
+   "frames": 58,
+   "fps": 30,
+   "duration": 1.889999967813492,
+   "loop": false
+  },
+  {
+   "name": "fallForward",
+   "start": 690,
+   "frames": 40,
+   "fps": 30,
+   "duration": 1.2937499731779099,
+   "loop": false
+  }
+ ],
+ "layout": {
+  "position": {
+   "offset": 0,
+   "length": 13146,
+   "type": "Float32Array"
+  },
+  "normal": {
+   "offset": 52584,
+   "length": 13146,
+   "type": "Float32Array"
+  },
+  "uv": {
+   "offset": 105168,
+   "length": 8764,
+   "type": "Float32Array"
+  },
+  "skinIndex": {
+   "offset": 140224,
+   "length": 17528,
+   "type": "Uint8Array"
+  },
+  "skinWeight": {
+   "offset": 157752,
+   "length": 17528,
+   "type": "Float32Array"
+  },
+  "index": {
+   "offset": 227864,
+   "length": 20997,
+   "type": "Uint16Array"
+  },
+  "anim": {
+   "offset": 269860,
+   "length": 455520,
+   "type": "Uint16Array"
+  }
+ }
+}

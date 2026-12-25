@@ -84,6 +84,11 @@ export class ZombieRenderer {
         return variant(this.asset, clip, gait).duration;
     }
 
+    /** When a walking clip's feet come down (fractions of its loop), if the model says. */
+    steps(clip: ClipName, gait: number): number[] | undefined {
+        return variant(this.asset, clip, gait).steps;
+    }
+
     /** Ground a walking clip covers, played at normal speed (m/s). */
     pace(clip: ClipName, gait: number): number | undefined {
         return variant(this.asset, clip, gait).pace;

@@ -22,7 +22,8 @@ import { FlipPrompt } from '@/ui/FlipPrompt';
 import { HUD, type HudPrompt, type HudState } from '@/ui/HUD';
 import { LINE_COOLDOWN, SurvivorLines, type SurvivorMoment } from '@/config/SurvivorLines';
 import { TouchControls } from '@/ui/TouchControls';
-import { DayNight } from '@/environment/DayNight';
+import { DayNight, DAWN, NIGHTFALL } from '@/environment/DayNight';
+import { TESTING } from '@/config/Testing';
 import { Vegetation } from '@/world/Vegetation';
 import { Grass } from '@/world/Grass';
 import { Water } from '@/world/Water';
@@ -66,6 +67,7 @@ import { propMaterial, type Props } from '@/gameplay/props/Props';
 import { Houses, type Obstacle } from '@/world/Houses';
 import { loadBuildings } from '@/world/BuildingAssets';
 import { ColonyBuildings, TownBuildings } from '@/world/TownBuildings';
+import { clearSpots, townTowerSpots, Watchtowers } from '@/world/Watchtowers';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
@@ -108,7 +110,9 @@ const BLOODY_TIRE_METRES = 30;
 const _screen = new THREE.Vector3();
 const _from = new THREE.Vector3();
 const _to = new THREE.Vector3();
+const _torchDir = new THREE.Vector3(), _torchAim = new THREE.Vector3();
 const _impact = new THREE.Vector3();
+const UP_NORMAL = { x: 0, y: 1, z: 0 };
 const DOWN = { x: 0, y: -1, z: 0 };
 /** Multiplayer: start spots by seat, metres to the side of the spawn point (cars side by side). */
 const SEAT_OFFSETS = [0, 6, -6, 12];
@@ -245,6 +249,8 @@ export class Game {
     private houses?: Houses;
     /** The town's buildings (along its streets, where you spawn); loaded in the background. */
     private town?: TownBuildings;
+    /** Two at each end of the town and of every colony: climb up, shut the door. */
+    private towers?: Watchtowers;
     private colonies?: ColonyBuildings;
     /** The cars the player owns (set by the app): the only models found standing about in the world. */
     ownedVehicles: () => readonly VehicleId[] = () => [VEHICLE_IDS[0]];
@@ -363,6 +369,9 @@ export class Game {
     private lookControls: LookControls;
     /** The player's own health, as opposed to the truck's (stats.health), and seconds since it was last hurt. */
     private footHealth = 1;
+    /** The night (nights survived then) we last warned of the boss / of dogs, so each warning comes once a night. */
+    private bossWarned = -1;
+    private dogsWarned = -1;
     /** Killed on foot: seconds since, while the body falls; then the run ends. */
     private falling = 0;
     private stamina = new Stamina();
@@ -372,6 +381,8 @@ export class Game {
     private bite = 0;
     private bittenAt = 0;
     private clawing = 0;
+    /** On foot: how lame a dog's bite (or the Brute's blow) has left you, 1 just now … 0 (see OnFootConfig.bitten). */
+    private hobble = 0;
     /** Zombies clawing at you, or at the car you're in, right now; and seconds to the next tug they give the view. */
     private attackers = 0;
     private tugTimer = 0;
@@ -395,7 +406,10 @@ export class Game {
     /** Seconds since the last shot on foot: the gun stays up for a moment. */
     private sinceFootShot = Infinity;
     /** Carried in the hand at night. On only while the car's headlights are off, so there's never more than one spotlight. */
-    private torch = new THREE.SpotLight(0xfff1d6, 0, 70, 0.42, 0.7, 1.3);
+    /** The flashlight's beam: from the lens in the soldier's hand (or by the camera in first person) to what you aim at. */
+    private torch = new THREE.SpotLight(0xfff3dc, 0, 85, 0.36, 0.6, 1.2);
+    /** The flashlight is switched on (L); it only lights anything once it's dark. */
+    private torchOn = true;
     /** Multiplayer guest: zombies touching our truck, as the host last said (RENDER space), and when. */
     private netGrabs: HordeContact[] = [];
     private netGrabsAt = 0;
@@ -410,6 +424,8 @@ export class Game {
         if (isTouchDevice()) this.touch = new TouchControls(this.input, (dx, dy) => this.lookBy(dx, dy));
         this.hud.onUse = (item) => { if (this.state === 'playing') this.useItem(item); };
         this.hud.onSpectate = (step) => this.cycleSpectate(step);
+        // Testing mode: the HUD's sun / moon button jumps to noon or to 22:00.
+        this.hud.onDayNight = () => { this.dayNight.time = this.dayNight.state.daylight < 0.45 ? 12 : 22; };
         this.audio = o.audio;
         this.renderer.setPixelRatio(1);
         this.renderer.setSize(innerWidth, innerHeight);
@@ -492,7 +508,9 @@ export class Game {
         loadBuildings()
             .then((pack) => {
                 this.town = new TownBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack);
-                this.colonies = new ColonyBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack);
+                this.towers = new Watchtowers(this.scene, this.physics, this.world.generator, this.world.origin);
+                this.towers.place('town', this.world.generator.town, clearSpots(townTowerSpots(), this.town.plots));
+                this.colonies = new ColonyBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack, this.towers);
             })
             .catch((err) => console.warn('Town: buildings failed to load:', err));
         this.scene.add(this.camera); // the hands and torch hang off it
@@ -509,9 +527,7 @@ export class Game {
             })
             .catch((err) => console.warn('Soldier: model failed to load:', err)); // first person only, then
         this.torch.visible = false;
-        this.torch.position.set(0.2, -0.15, 0);
-        this.torch.target.position.set(0, -0.2, -12);
-        this.camera.add(this.torch, this.torch.target);
+        this.scene.add(this.torch, this.torch.target); // placed every frame (see aimTorch)
         this.lookControls = new LookControls(this.renderer.domElement, !isTouchDevice(), {
             look: (dx, dy) => this.lookBy(dx, dy),
             lost: () => { if (this._state === 'playing') this.hud.onPause?.(); },
@@ -723,6 +739,7 @@ export class Game {
                 if (this.walker || this.broken) {
                     // On foot, or in a car with nothing left to lose, it's us they're clawing at, for as long as these updates are apart.
                     this.hurtPlayer(this.netAttackers * OnFootConfig.clawPerSecond * (this.walker ? 1 : OnFootConfig.deadCarShelter) * 0.1);
+                    if (this.walker && Number.isFinite(m.foot) && m.foot! > 0) { this.bittenHard(1); this.hurtPlayer(Math.min(1, m.foot!)); } // bitten, or the boss
                     return;
                 }
                 const body = this.vehicle.body.linvel();
@@ -740,6 +757,7 @@ export class Game {
                 this.stats.kills++;
                 this.tip('firstKill');
                 this.events.emit('zombieKilled', { x: m.x, z: m.z, total: this.stats.kills });
+                if (m.type === 'boss') this.bossKilled();
                 return;
             }
             case 'drop':
@@ -914,7 +932,7 @@ export class Game {
         this.touch?.setLayout(s.touchLayout, s.touchSize);
         this.followCam.settings.invertY = s.invertCameraY;
         this.followCam.settings.sensitivityScale = s.mouseSensitivity;
-        this.debug.setVisible(s.showDebug);
+        this.debug.setVisible(TESTING && s.showDebug);
         this.weather.enabled = s.weather;
 
         // Graphics changes rebuild chunks, shadow maps and render targets: only do it when something changed.
@@ -945,7 +963,7 @@ export class Game {
         const f = this.debug.gui.addFolder('World & time');
         f.add(s, 'glare', 0, 2, 0.05).name('sun glare').onChange(() => { this.applySettings(); saveSettings(s); });
         f.add(this.dayNight, 'time', 0, 24, 0.1).name('time of day').listen().onFinishChange(() => { s.timeOfDay = this.dayNight.time; saveSettings(s); });
-        f.add(this.dayNight, 'timeScale', 0, 60, 1).name('game min / real s').onChange((v: number) => { s.timeScale = v; saveSettings(s); });
+        f.add(this.dayNight, 'timeScale', 0, 60, 0.5).name('clock speed (1 = normal)').onChange((v: number) => { s.timeScale = v; saveSettings(s); });
         f.add({ gameOver: () => this.endRun('Test: ended from the debug panel') }, 'gameOver').name('test game over');
         f.add(this.weather, 'force', ['auto', 'rain', 'clear']).name('weather');
         f.add(this.weather, 'spell', ['clear', 'storm']).name('weather spell').listen().onChange((v: 'clear' | 'storm') => this.weather.setSpell(v));
@@ -966,6 +984,7 @@ export class Game {
         const z = this.debug.gui.addFolder('Zombies');
         const zc = GameplayConfig.zombies;
         if (this.zombies) z.add(this.zombies, 'spawning');
+        if (this.zombies) z.add({ boss: () => { const t = this.dayNight.time; if (t > DAWN - 1 && t < NIGHTFALL + 1.5) this.dayNight.time = 22; this.zombies?.summonBoss(); } }, 'boss').name('spawn the Brute (makes it night)');
         z.add(zc, 'dayCount', 0, 60, 1).name('count by day');
         z.add(zc, 'nightCount', 0, 60, 1).name('count by night (start)');
         z.add(zc, 'nightMax', 0, 60, 1).name('count by night (max)');
@@ -1118,6 +1137,7 @@ export class Game {
     restart(next: 'loading' | 'menu' = 'loading', saved?: RunSnapshot): void {
         const inv = this.stats.inventory; // keep the same object (the debug panel is bound to it)
         Object.assign(this.stats, newRunStats());
+        this.bossWarned = this.dogsWarned = -1;
         this.stopWalking();
         this.footHealth = 1;
         this.falling = 0;
@@ -1683,7 +1703,7 @@ export class Game {
         this.zctx = {
             car: this.me, carYaw: walker?.yaw ?? this.vehicle.yaw, carVX: body.x, carVZ: body.z, onFoot: walker !== null, safe: this.shielded || this.riding !== null,
             viewYaw: Math.atan2(this.bearingDir.x, this.bearingDir.z),
-            night: 1 - this.dayNight.state.daylight, runTime: this.stats.time,
+            night: 1 - this.dayNight.state.daylight, runTime: this.stats.time, nights: this.stats.nights,
             ...difficulty(this.stats.nights),
             crowd: GameplayConfig.difficultyLevels[this.difficulty].zombies,
             town: this.world.generator.sample(o.toWorldX(this.me.x), o.toWorldZ(this.me.z)).town,
@@ -1712,6 +1732,7 @@ export class Game {
             this.clawing = r.attackers * 0.6;
             r.damage = 0;
         } else this.clawing = r.attackers * 0.25; // at the doors, not at you
+        this.bossAndDogs(r);
         this.horde = dt > 0 ? r.contacts : [];
         // A crowd hanging on: tell the player what's happening (and what to do), now and then.
         this.hordeWarned -= dt;
@@ -1730,6 +1751,81 @@ export class Game {
             this.vehicle.body.setLinvel({ x: body.x * k, y: body.y, z: body.z * k }, true);
         }
         this.handleZombieReport(r);
+        this.updateBossBar();
+    }
+
+    /** What the dogs and the boss did to us this frame: bites, a charge or a slam landing, the ground shaking. */
+    private bossAndDogs(r: ZombieReport): void {
+        const walker = this.walker;
+        if (r.bites > 0 && walker) { this.bittenHard(1); this.hurtPlayer(r.bites); this.followCam.shake(0.12); }
+        for (const q of r.quakes) {
+            const d = Math.hypot(q.x - this.me.x, q.z - this.me.z);
+            this.followCam.shake(Math.max(0, 0.8 * (1 - d / 30)));
+            this.audio?.hitZombie(q.x, q.y, q.z, 1);
+            for (let i = 0; i < 6; i++) {
+                const a = (i / 6) * Math.PI * 2;
+                _impact.set(q.x + Math.sin(a) * 1.5, q.y + 0.1, q.z + Math.cos(a) * 1.5);
+                this.dust.puff(_impact, UP_NORMAL, 'dirt');
+            }
+        }
+        for (const b of r.blows) {
+            this.followCam.shake(0.6);
+            if (this.riding !== null || this._state !== 'playing') continue;
+            if (walker) { this.bittenHard(OnFootConfig.bitten.blow); this.hurtPlayer(b.damage); walker.shove(b.nx * b.shove, 3.5, b.nz * b.shove); continue; }
+            if (this.broken) { this.hurtPlayer(b.damage * OnFootConfig.deadCarShelter); continue; }
+            if (!this.cheats.invincible && !this.shielded) {
+                const lost = applyDamage(this.stats, b.carDamage * VehicleConfig.durability.damageTaken);
+                if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
+                if (!this.net) this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor, true);
+            }
+            // Knocked aside and rocked, like a crawler going off next to it.
+            const imp = b.shove * 1000, car = this.me;
+            this.vehicle.body.applyImpulseAtPoint({ x: b.nx * imp, y: imp * 0.4, z: b.nz * imp }, { x: car.x - b.nx * 0.8, y: car.y + 0.3, z: car.z - b.nz * 0.8 }, true);
+        }
+    }
+
+    /**
+     * The Brute's weight: each footfall thuds and jolts the view (harder the nearer, and when it runs),
+     * and its roar shakes the ground under you for as long as it lasts.
+     */
+    private feelTheBrute(r: { stomps: { x: number; y: number; z: number; power: number }[]; voices: { kind: string; type?: string; x: number; z: number }[] }): void {
+        for (const s of r.stomps) {
+            this.audio?.stomp(s.x, s.y, s.z, s.power);
+            const d = Math.hypot(s.x - this.me.x, s.z - this.me.z), near = Math.max(0, 1 - d / 45);
+            this.followCam.thump(s.power * near * near * (this.walker ? 1 : 0.6));
+        }
+        for (const v of r.voices) {
+            if (v.type !== 'boss' || v.kind !== 'roar') continue;
+            const near = Math.max(0, 1 - Math.hypot(v.x - this.me.x, v.z - this.me.z) / 70);
+            this.followCam.rumble(near, 2.6);
+        }
+    }
+
+    /**
+     * The Brute near: the first time each night, the tip on how to fight it. No banner, no health bar, nothing
+     * on the screen: it gives itself away by its footsteps and its roar.
+     */
+    private updateBossBar(): void {
+        const s = this.zombies?.bossStatus(this.me.x, this.me.z, 150) ?? null;
+        if (s && this.bossWarned !== this.stats.nights && this._state === 'playing') {
+            this.bossWarned = this.stats.nights;
+            this.tip('boss');
+        }
+        this.hud.bossBar(null);
+    }
+
+    /** We killed the boss (ours, or the host says so). */
+    private bossKilled(): void {
+        this.stats.bosses++;
+    }
+
+    /** What the boss leaves (WORLD position): `boss.coins`, grenades and rifle ammo, for whoever picks them up. */
+    private bossLoot(x: number, y: number, z: number): void {
+        const b = GameplayConfig.zombies.boss;
+        this.dropItem('coin', x, z, y, b.coins, 0);
+        for (let i = 0; i < b.grenades; i++) this.dropItem('grenade', x, z, y, 1, 1.2 + i * 2.1);
+        this.dropItem('gun', x, z, y, 1, 3.6);
+        this.dropItem('gun', x, z, y, 1, 4.8);
     }
 
     /**
@@ -1753,10 +1849,18 @@ export class Game {
         for (const m of r.smears) this.blood.smear(m.x, m.z, m.yaw, 1.4, 0.7);
         if (r.kills.length && r.hits.length && !this.walker) this.bloodyTires = BLOODY_TIRE_METRES;
         for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
+        this.feelTheBrute(r);
         // The flesh-impact sound for each zombie hit (the audio side caps how many stack up).
         for (const h of r.hits) this.audio?.hitZombie(h.x, h.y + 1, h.z, Math.min(1, Math.hypot(h.vx, h.vz) / 15 + 0.3));
         const zc = GameplayConfig.zombies;
+        for (const a of r.arrivals) {
+            if (a.type !== 'dog' || this.dogsWarned === this.stats.nights) continue;
+            this.dogsWarned = this.stats.nights;
+            this.hud.toast('Dogs are hunting — one bullet drops each', 3, 'warning');
+            this.tip('dogs');
+        }
         for (const k of r.kills) {
+            if (k.byBoss) continue; // thrown by the boss's slam: nobody's kill, no coins
             // Whose kill: a friend's truck ran it down, a friend's shot / grenade (`by`), or ours.
             const killer = k.car !== undefined ? this.netTargetIds[k.car] : by;
             if (killer !== undefined && this.net) {
@@ -1765,7 +1869,9 @@ export class Game {
                 this.stats.kills++;
                 if (!this.walker) this.tip('firstKill');
                 this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
+                if (k.type === 'boss') this.bossKilled();
             }
+            if (k.type === 'boss') { this.bossLoot(k.x, k.y, k.z); continue; }
             // Loot falls for everyone, whoever made the kill (the host decides it).
             // Only coins, and rarely (see GameplayConfig.zombies): most zombies leave nothing.
             if (this.dropRng() < (k.head ? zc.headshotCoinChance : zc.coinDropChance)) this.dropItem('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
@@ -1784,10 +1890,12 @@ export class Game {
     private mirrorZombies(dt: number): void {
         const r = this.zombies!.mirror(dt, this.me);
         for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
+        this.feelTheBrute(r);
         const fresh = performance.now() - this.netGrabsAt < 300;
         this.horde = dt > 0 && fresh && !this.walker && this._state === 'playing' ? this.netGrabs : [];
         this.attackers = !fresh ? 0 : this.walker || this.broken ? this.netAttackers : this.netGrabs.filter((c) => c.grab).length;
         this.clawing = this.attackers * (this.walker ? 1 : this.broken ? 0.6 : 0.25);
+        this.updateBossBar();
     }
 
     /**
@@ -2121,6 +2229,9 @@ export class Game {
             : { icon: 'car', before: 'Press', key: keyLabel(this.input.bindings.enterExit[0]), after }];
         if (this.riding !== null) return Math.abs(this.ridden?.ride?.speed ?? 0) < 1 ? use('to get out') : [];
         if (this.walker) {
+            const door = this.doorNear();
+            if (door) return [this.touch ? { icon: 'car', before: `Tap the car button to ${door.open ? 'close' : 'open'} the door` }
+                : { icon: 'car', before: 'Press', key: keyLabel(this.input.bindings.enterExit[0]), after: `to ${door.open ? 'close' : 'open'} the door` }];
             const at = this.reachableCar();
             if (!at) return [];
             if (at instanceof RemotePlayer) {
@@ -2578,7 +2689,7 @@ export class Game {
         this.renderer.info.reset();
         const playing = this._state === 'playing';
 
-        if (this.input.consumePressed('debug')) {
+        if (this.input.consumePressed('debug') && TESTING) {
             this.settings.showDebug = !this.settings.showDebug;
             this.debug.setVisible(this.settings.showDebug);
             this.testMode = this.settings.showDebug;
@@ -2623,6 +2734,7 @@ export class Game {
             this.houses?.shift();
             this.town?.shift();
             this.colonies?.shift();
+            this.towers?.shift();
             this.explosions.shift(shift.dx, shift.dz);
             this.weapons.shift(shift.dx, shift.dz);
             this.rivals.shift(shift.dx, shift.dz);
@@ -2691,6 +2803,7 @@ export class Game {
         this.treeField?.update(carWX, carWZ, this.world.chunks.density);
         this.houses?.update(carWX, carWZ);
         this.colonies?.update(carWX, carWZ);
+        this.towers?.update(dt);
         this.found.setOwned(this.ownedVehicles());
         this.found.update(carWX, carWZ);
         if (this.zombies) {
@@ -2698,6 +2811,7 @@ export class Game {
             for (const o of this.houses?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.town?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.colonies?.obstacles ?? []) this.obstacles.push(o);
+            for (const o of this.towers?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.worldProps?.obstacles ?? []) this.obstacles.push(o);
             if (this.walker) this.obstacles.push(this.parkedCar()); // they walk round it
             this.found.obstacles(this.obstacles);
@@ -2739,8 +2853,8 @@ export class Game {
         this.lastDaylight = light;
         // Weather: showers come and go while playing; rain tints the light, closes the fog in,
         // drums on the roof and makes the ground slippery.
-        // Spells of clear days and stormy days take turns (game hours: worldDt × game minutes per second / 60).
-        const news = this.weather.update(worldDt, worldDt * this.dayNight.timeScale / 60);
+        // Spells of clear days and stormy days take turns (game hours: the day and the night each run at their own pace, see DayNight).
+        const news = this.weather.update(worldDt, worldDt * this.dayNight.hoursPerSecond);
         if (playing && news === 'storm') this.hud.toast('A storm is moving in — days of rain ahead', 3.2, 'rain');
         else if (playing && news === 'clear') this.hud.toast('The storm is passing — clear skies ahead', 3.2, 'sun');
         else if (news === 'rain') this.hud.toast('Rain — the ground is getting slippery', 2.6, 'rain');
@@ -2769,7 +2883,8 @@ export class Game {
         const lights = this.settings.lightsEnabled ? this.dayNight.state.headlights : 0;
         this.vehicle.setHeadlights(onFoot ? 0 : lights, !onFoot);
         this.torch.visible = onFoot;
-        this.torch.intensity = 24 * lights;
+        this.torch.intensity = this.torchOn ? 34 * lights : 0;
+        if (onFoot) this.aimTorch();
         this.hands.setTorch(lights);
         this.sky.follow(this.me, this.fastAbout(ride));
         this.sky.centerOn(this.camera.position);
@@ -2811,6 +2926,7 @@ export class Game {
         this.touch?.setScope(afoot && !guns.holstered && !guns.gun.melee, this.scoping);
         this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
         if (this.hud.el.hidden === false) {
+            if (TESTING) this.hud.setDayNightButton(this.dayNight.state.daylight < 0.45);
             this.camera.getWorldDirection(this.bearingDir);
             this.zombies?.blips(p.x, p.z, 700, this.blips);
             const hurt = this.footHealth < 0.3;
@@ -2932,10 +3048,12 @@ export class Game {
         }
         if (this.walker) {
             if (this.input.consumePressed('holster')) this.toggleHolster();
+            if (this.input.consumePressed('torch')) this.toggleTorch();
             if (this.input.consumePressed('reset') && this.firearms.reload(this.reserve)) this.hands.reload();
             if (this.input.consumePressed('camera') && this.riding === null) this.switchFootView();
         }
         this.input.consumePressed('holster'); // on foot only
+        this.input.consumePressed('torch');
         if (this.input.consumePressed('reset') && !this.walker) this.resetVehicle();
         if (this.input.consumePressed('useFuel')) this.useItem('fuel');
         if (this.input.consumePressed('useRepair')) this.useItem('repair');
@@ -3042,13 +3160,33 @@ export class Game {
         const seen = this.soldier.ready && this.shoulder.seesBody;
         this.soldier.root.visible = seen;
         this.hands.unseen = seen || dead;
-        this.torch.position.z = -this.shoulder.distance; // in the hand, not behind the back
         if (dead) w.pitch += (-0.5 - w.pitch) * (1 - Math.exp(-3 * dt)); // look down at yourself
         w.going(_to);
         this.soldier.update(dt, {
             x: w.position.x, y: w.feet, z: w.position.z, yaw: w.yaw, pitch: w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded,
-            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead,
+            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOn,
         });
+    }
+
+    /**
+     * The beam: from the flashlight's lens (in the soldier's hand in third person; low and to the left of
+     * the view in first person) towards what the crosshair is on, so it lights what you're aiming at.
+     */
+    private aimTorch(): void {
+        const cam = this.camera, fwd = cam.getWorldDirection(_torchDir);
+        if (!(this.soldier.root.visible && this.soldier.torchLens(this.torch.position, _torchAim))) {
+            this.torch.position.set(-0.16, -0.2, -0.35).applyMatrix4(cam.matrixWorld);
+        }
+        this.torch.target.position.copy(cam.position).addScaledVector(fwd, 30);
+        this.torch.target.updateMatrixWorld();
+    }
+
+    /** L on foot: the flashlight on or off, with a click. */
+    private toggleTorch(): void {
+        this.torchOn = !this.torchOn;
+        this.audio?.click();
+        this.hands.setFlashlight(this.torchOn);
+        this.hud.toast(this.torchOn ? 'Flashlight on' : 'Flashlight off', 1.2, 'warning');
     }
 
     /** In the car: the soldier at the wheel (from his own eyes you don't see him). */
@@ -3203,9 +3341,22 @@ export class Game {
         this.lookControls.setEnabled(this._state === 'playing');
     }
 
+    /** A watchtower door within reach on foot. */
+    private doorNear() {
+        const w = this.walker;
+        return w && this.riding === null ? this.towers?.doorNear(w.position.x, w.feet, w.position.z) ?? null : null;
+    }
+
     /** Behind the wheel: of our own car, or of one we've found. */
     private getIn(): void {
         if (this.askedUntil) return; // a friend may be about to give us theirs for ours
+        // At a watchtower's door: open it or shut it.
+        const door = this.doorNear();
+        if (door) {
+            door.toggle();
+            this.audio?.door(door.x, door.y, door.z, door.open); // (it was open: it's shutting)
+            return;
+        }
         const at = this.reachableCar();
         if (!at) { this.hud.toast('Stand next to a car to get in', 1.6, 'car'); return; }
         if (at instanceof RemotePlayer) { this.getInFriends(at); return; }
@@ -3415,7 +3566,7 @@ export class Game {
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
         const wasGrounded = w.grounded;
         const { stick } = i;
-        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: this.wantsRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, turns: this.settings.footView === 'third', quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) }, dt);
+        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: this.wantsRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, turns: this.settings.footView === 'third', quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) * this.heldBack() }, dt);
         // In the air counts too, so hopping along doesn't rest you.
         const fast = w.speed > OnFootConfig.walkSpeed * 1.35 * this.nearDeath.quick;
         this.stamina.update(dt, fast, w.sprint, w.speed < 0.5);
@@ -3450,7 +3601,16 @@ export class Game {
             this.tugTimer = 0.4 + Math.random() * 0.3;
             this.followCam.shake(Math.min(0.16, 0.05 + 0.02 * many));
             if (!this.walker) this.followCam.jolt(Math.random() * 2 - 1, Math.min(0.4, 0.14 + 0.05 * many)); // on foot every bite does this
+            else {
+                // One of them has hold of you and pulls you back towards it.
+                const from = this.zombies?.nearestThreat(this.me.x, this.me.z, 2.5);
+                if (from && from.distance > 0.1) {
+                    const tug = OnFootConfig.held.tug * (0.7 + 0.3 * Math.random()) / from.distance;
+                    this.walker.shove((from.x - this.me.x) * tug, 0, (from.z - this.me.z) * tug);
+                }
+            }
         }
+        this.hobble = Math.max(0, this.hobble - dt / OnFootConfig.bitten.seconds);
         // Your heart: faster and louder the less is left.
         this.heartTimer -= dt;
         const fear = Math.max(near.level * 0.8, 1 - health / OnFootConfig.heartbeatBelow);
@@ -3489,9 +3649,22 @@ export class Game {
         this.lowerScope();
         this.nearDeath.reset();
         this.audio?.setNearDeath(0, 1);
-        this.bite = this.clawing = this.attackers = this.tugTimer = this.heartTimer = 0;
+        this.bite = this.clawing = this.attackers = this.tugTimer = this.heartTimer = this.hobble = 0;
         this.hud.setMauled(0);
         this.followCam.steady();
+    }
+
+    /** A dog's bite (`how` 1) or the Brute's blow: a grunt, and for a moment you limp (see OnFootConfig.bitten). */
+    private bittenHard(how: number): void {
+        if (this.down || this.shielded || this.cheats.invincible || this._state !== 'playing') return;
+        this.hobble = Math.max(this.hobble, how);
+        this.audio?.hurtGrunt();
+    }
+
+    /** On foot: the share of your speed you keep, with zombies hanging on to you and a bite in your leg. */
+    private heldBack(): number {
+        const h = OnFootConfig.held, holding = this.shielded || this.cheats.invincible ? 0 : this.attackers;
+        return Math.max(h.least, 1 / (1 + h.perZombie * holding)) * (1 - OnFootConfig.bitten.slow * this.hobble);
     }
 
     /** Hurt the player on foot (0..1), flashing the screen in visible steps. `crash`: by the car hitting something. */

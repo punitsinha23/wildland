@@ -293,6 +293,13 @@ export const OnFootConfig = {
     /** Health lost per second to each zombie clawing at you, and to a crawler going off beside you. */
     clawPerSecond: 0.07,
     crawlerDamage: 0.55,
+    /**
+     * Zombies clawing at you hold on: you keep 1 / (1 + `perZombie` × how many) of your speed (never
+     * less than `least`), and every so often one tugs you back towards it (m/s).
+     */
+    held: { perZombie: 0.6, least: 0.25, tug: 1.6 },
+    /** A dog's bite in your leg: your speed drops by `slow` and comes back over `seconds`. The Brute's blow does `blow` of that. */
+    bitten: { slow: 0.55, seconds: 1.8, blow: 0.7 },
     /** Share of all harm to you on foot that gets through (the Toughness upgrade lowers it). */
     damageTaken: 1,
     /** Reloads take this many times as long (the Quick hands upgrade lowers it). */

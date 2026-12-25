@@ -11,9 +11,11 @@ export interface ZombieClip {
     loop: boolean;
     /** Walking clips: the speed (m/s) at which the feet don't slide. */
     pace?: number;
+    /** Walking clips: when each foot comes down, as fractions (0…1) of the loop (only some models have them). */
+    steps?: number[];
 }
 /** `run` is the hunting shamble, arms out; `sprint` is a real run. */
-export type ClipName = 'idle' | 'walk' | 'run' | 'sprint' | 'attack' | 'fallBack' | 'fallForward';
+export type ClipName = 'idle' | 'walk' | 'run' | 'sprint' | 'attack' | 'fallBack' | 'fallForward' | 'roar';
 
 /** The zombie as built by scripts/build-people.mjs: one skinned geometry + baked animations. */
 export interface ZombieAsset {
@@ -30,7 +32,7 @@ export interface ZombieAsset {
 
 /** Which of a zombie's clips for a move goes with its `gait` (any whole number). */
 export function variant(asset: ZombieAsset, name: ClipName, gait: number): ZombieClip {
-    const all = asset.clips[name];
+    const all = asset.clips[name] ?? asset.clips.idle; // a move this kind doesn't have (only the boss roars)
     return all[gait % all.length];
 }
 

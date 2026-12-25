@@ -16,6 +16,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { MeshoptSimplifier } from 'meshoptimizer';
 
 globalThis.self = globalThis;
@@ -25,8 +26,6 @@ const THREE = await import('three');
 const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
 await MeshoptSimplifier.ready;
 
-const [womanFile, attackFile, manDir] = process.argv.slice(2);
-if (!manDir) { console.error('usage: node scripts/build-people.mjs <woman.glb> <attack.glb> <man folder>'); process.exit(1); }
 const FPS = 30;
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -127,8 +126,11 @@ function lowest(P, SI, SW, M) {
     return low;
 }
 
-/** A rigged .glb (textures left out): its merged skin in rest pose, its joints, and its one clip. */
-async function loadRigged(file, names) {
+/**
+ * A rigged .glb (textures left out): its merged skin in rest pose, its joints, and one of its clips (`clip`: which).
+ * `face`: turn it to face +Z (left is +X) and stand it on the origin, for a model made facing elsewhere.
+ */
+export async function loadRigged(file, names, clipIndex = 0, { face = false } = {}) {
     const raw = fs.readFileSync(file), end = 20 + raw.readUInt32LE(12), j = JSON.parse(raw.toString('utf8', 20, end));
     j.buffers[0].uri = 'data:application/octet-stream;base64,' + raw.subarray(end + 8).toString('base64');
     delete j.images; delete j.textures; delete j.samplers;
@@ -143,23 +145,50 @@ async function loadRigged(file, names) {
     const list = [...bones.keys()];
     const find = (n) => { const b = list.find((o) => names(o.name) === n); if (!b) throw new Error(`${file}: no bone for ${n}`); return b; };
     const part = Object.fromEntries(PARTS.map((p) => [p, find(p)]));
+    // The turn (and shift) that faces it the right way: from left hip to right hip must point along −X.
+    const fix = new THREE.Matrix4();
+    if (face) {
+        const across = bones.get(part.thighR).rest.clone().sub(bones.get(part.thighL).rest).setY(0).normalize();
+        fix.makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(across, V(-1, 0, 0)));
+        const centre = bones.get(part.pelvis).rest.clone().applyMatrix4(fix);
+        // …and its lowest point (the soles) on the ground, skinned as it stands at the start of its first clip
+        // (taken to be standing), as `at` poses it: neither the bind matrix nor the mesh's own transform alone
+        // says where that is. Every clip of the file gets the same shift. The turn is about Y: heights stay.
+        const probe = new THREE.AnimationMixer(gltf.scene);
+        probe.clipAction(gltf.animations[0]).play();
+        probe.setTime(0);
+        gltf.scene.updateMatrixWorld(true);
+        let floor = Infinity;
+        const v = V(0, 0, 0);
+        for (const m of meshes) {
+            const p = m.geometry.attributes.position;
+            for (let i = 0; i < p.count; i++) floor = Math.min(floor, m.applyBoneTransform(i, v.fromBufferAttribute(p, i)).applyMatrix4(m.matrixWorld).y);
+        }
+        probe.stopAllAction();
+        probe.uncacheRoot(gltf.scene);
+        fix.premultiply(new THREE.Matrix4().makeTranslation(-centre.x, -floor, -centre.z));
+    }
+    const unfix = fix.clone().invert();
+    for (const b of bones.values()) b.rest.applyMatrix4(fix);
     const J = Object.fromEntries(PARTS.map((p) => [p, bones.get(part[p]).rest]));
-    const mixer = new THREE.AnimationMixer(gltf.scene), clip = gltf.animations[0];
+    const mixer = new THREE.AnimationMixer(gltf.scene), clip = gltf.animations[clipIndex];
     mixer.clipAction(clip).play();
     /** Skinning matrix of every bone at `t`, rest space → scene. */
     const at = (t) => {
         mixer.setTime(Math.min(clip.duration - 1e-4, t)); gltf.scene.updateMatrixWorld(true);
-        return new Map(list.map((b) => { const { mesh, inverse } = bones.get(b); return [b, new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld, mesh.bindMatrixInverse).multiply(b.matrixWorld).multiply(inverse)]; }));
+        return new Map(list.map((b) => { const { mesh, inverse } = bones.get(b); return [b, fix.clone().multiply(mesh.matrixWorld).multiply(mesh.bindMatrixInverse).multiply(b.matrixWorld).multiply(inverse).multiply(unfix)]; }));
     };
-    return { meshes, bones, list, part, J, at, duration: clip.duration };
+    /** A mesh's bind matrix, then the turn: its vertices into rest space. */
+    const bind = (m) => fix.clone().multiply(m.bindMatrix);
+    return { meshes, bones, list, part, J, at, bind, duration: clip.duration };
 }
 /** A rigged model's own clip as a move. */
-function ownMove(rig) {
+export function ownMove(rig) {
     const F = uprightFrames(rig.J), P = [], SI = [], SW = [];
     for (const m of rig.meshes) {
         const g = m.geometry.attributes, p = V(0, 0, 0);
         for (let i = 0; i < g.position.count; i += 3) {
-            P.push(...p.fromBufferAttribute(g.position, i).applyMatrix4(m.bindMatrix).toArray());
+            P.push(...p.fromBufferAttribute(g.position, i).applyMatrix4(rig.bind(m)).toArray());
             for (let k = 0; k < 4; k++) { SI.push(rig.list.indexOf(m.skeleton.bones[g.skinIndex.getComponent(i, k)])); SW.push(g.skinWeight.getComponent(i, k)); }
         }
     }
@@ -182,7 +211,7 @@ function sample(move, t, loop) {
     return mix(move.frames[loop ? i % n : Math.min(i, n - 1)], move.frames[loop ? (i + 1) % n : Math.min(i + 1, n - 1)], Math.max(0, x - i));
 }
 /** Cut [from, to] (s) out of a move and make it loop: its last `blend` seconds ease into what came before `from`. */
-function cut(move, from, to, blend) {
+export function cut(move, from, to, blend) {
     const n = Math.round((to - from) * FPS), frames = [];
     for (let f = 0; f < n; f++) {
         const t = from + f / FPS, k = smooth(to - blend, to, t), a = sample(move, t, false);
@@ -191,7 +220,7 @@ function cut(move, from, to, blend) {
     return { duration: to - from, frames };
 }
 /** Play on the spot: drop the steady travel of a walk, or (`still`) all of it. */
-function onTheSpot(move, still = false) {
+export function onTheSpot(move, still = false) {
     const a = move.frames[0].pelvis, b = move.frames.at(-1).pelvis, n = move.frames.length;
     const mid = move.frames.reduce((s, f, i) => s.add(f.pelvis).addScaledVector(b.clone().sub(a), -i / (n - 1)), V(0, 0, 0)).divideScalar(n);
     return { ...move, travel: b.z - a.z, frames: move.frames.map((f, i) => {
@@ -199,9 +228,9 @@ function onTheSpot(move, still = false) {
         return { ...f, pelvis: V(f.pelvis.x - gone.x, f.pelvis.y, f.pelvis.z - gone.z) };
     }) };
 }
-const lasting = (move, duration) => ({ ...move, duration });
+export const lasting = (move, duration) => ({ ...move, duration });
 /** One move's legs and body with another's arms (`k`: how far they get there), in step. */
-function withArms(move, arms, k) {
+export function withArms(move, arms, k) {
     return { ...move, frames: move.frames.map((f, i) => {
         const a = sample(arms, (i / move.frames.length) * arms.duration, true), turn = { ...f.turn };
         for (const p of ['clav', 'arm', 'fore', 'hand']) for (const s of ['L', 'R']) turn[p + s] = f.turn[p + s].clone().slerp(a.turn[p + s], typeof k === 'number' ? k : k[s]);
@@ -210,7 +239,7 @@ function withArms(move, arms, k) {
 }
 
 /** The same move with left and right swapped. */
-function mirrored(move) {
+export function mirrored(move) {
     const other = (p) => (/[LR]$/.test(p) ? p.slice(0, -1) + (p.endsWith('L') ? 'R' : 'L') : p), m = new THREE.Matrix4();
     const flip = (q) => { // reflected in x; a part's third axis changes hands with it
         const e = m.makeRotationFromQuaternion(q).elements;
@@ -221,7 +250,7 @@ function mirrored(move) {
     return { ...move, frames: move.frames.map((f) => ({ ...f, pelvis: V(-f.pelvis.x, f.pelvis.y, f.pelvis.z), turn: Object.fromEntries(PARTS.map((p) => [p, flip(f.turn[other(p)])])) })) };
 }
 /** Less of a hunch (`k` 0…1), and the head up, looking at you. */
-function upright(move, k) {
+export function upright(move, k) {
     const straight = frame(UP, FRONT);
     return { ...move, frames: move.frames.map((f) => {
         const turn = { ...f.turn };
@@ -231,7 +260,7 @@ function upright(move, k) {
 }
 
 /** Longer steps (`k` > 1): the thighs swing further from straight down, the knees bend as they did. */
-function striding(move, k) {
+export function striding(move, k) {
     const down = frame(V(0, -1, 0), FRONT);
     return { ...move, frames: move.frames.map((f) => {
         const turn = { ...f.turn };
@@ -246,8 +275,31 @@ function striding(move, k) {
         return { ...f, turn };
     }) };
 }
+/**
+ * Weight in a walk or run: the upper body rolls over the leg it stands on (`roll`°) and the shoulders twist
+ * against the hips (`twist`°), in step with the legs (read from how far forward each thigh is swung), and
+ * the head lags a little behind the chest. A big body that moves like this stops looking carved.
+ */
+export function swaying(move, roll, twist) {
+    const swing = (q) => { const d = V(1, 0, 0).applyQuaternion(q); return Math.atan2(d.z, -d.y); }; // thigh forward of straight down
+    const s = move.frames.map((f) => swing(f.turn.thighL) - swing(f.turn.thighR));
+    const top = Math.max(...s.map(Math.abs)) || 1, n = s.length;
+    // Each part's turn here is its own (not added to its parent's): [share of the roll, share of the twist].
+    const share = { pelvis: [0.35, -0.35], spine: [0.5, 0.4], spine1: [0.7, 0.7], chest: [0.85, 1], neck: [0.55, 0.5], head: [0.25, 0.15] };
+    const turnBy = (kr, kt, u, du) => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, kt * twist * u * Math.PI / 180, kr * roll * du * Math.PI / 180, 'YXZ'));
+    return { ...move, frames: move.frames.map((f, i) => {
+        const u = s[i] / top, du = Math.max(-1, Math.min(1, (s[(i + 1) % n] - s[(i - 1 + n) % n]) / (2 * top) * n / (2 * Math.PI))); // the swing's rate (−1…1), a quarter beat on
+        const turn = { ...f.turn };
+        for (const [p, [kr, kt]] of Object.entries(share)) turn[p] = turnBy(kr, kt, u, du).multiply(f.turn[p]);
+        // The arms hang from the chest: they go where it goes.
+        const chest = turnBy(...share.chest, u, du);
+        for (const sd of ['L', 'R']) for (const p of ['clav', 'arm', 'fore', 'hand']) turn[p + sd] = chest.clone().multiply(f.turn[p + sd]);
+        return { ...f, turn };
+    }) };
+}
+
 /** Throw the upper body forward by `deg`, eyes still ahead. */
-function leaning(move, deg) {
+export function leaning(move, deg) {
     const share = { pelvis: 0.25, spine: 0.5, spine1: 0.8, neck: 0.7, head: 0.25 };
     return { ...move, frames: move.frames.map((f) => ({ ...f, turn: Object.fromEntries(PARTS.map((p) => {
         const k = /^(thigh|shin|foot|toe)/.test(p) ? 0 : share[p] ?? 1;
@@ -290,16 +342,16 @@ function mergeParts(parts) {
     return out;
 }
 
-/** The woman: her own rig, so only the bones that move skin matter. */
-function womanBody(rig, triangles) {
+/** A body with its own rig (the woman, the boss), so only the bones that move skin matter. `atlas`: where each material's texture went. */
+export function womanBody(rig, triangles, atlas = ATLAS.woman) {
     const M0 = rig.at(0);
     const parts = rig.meshes.map((m) => {
         const g = m.geometry, a = g.attributes, name = m.material.name, part = { p: [], n: [], uv: [], si: [], sw: [], index: [...g.index.array], triangles: triangles[name] };
-        const v = V(0, 0, 0), nm = new THREE.Matrix3().getNormalMatrix(m.bindMatrix);
+        const v = V(0, 0, 0), bind = rig.bind(m), nm = new THREE.Matrix3().getNormalMatrix(bind);
         for (let i = 0; i < a.position.count; i++) {
-            part.p.push(...v.fromBufferAttribute(a.position, i).applyMatrix4(m.bindMatrix).toArray());
+            part.p.push(...v.fromBufferAttribute(a.position, i).applyMatrix4(bind).toArray());
             part.n.push(...v.fromBufferAttribute(a.normal, i).applyMatrix3(nm).normalize().toArray());
-            part.uv.push(...intoCell(ATLAS.woman[name], a.uv.getX(i), a.uv.getY(i)));
+            part.uv.push(...intoCell(atlas[name], a.uv.getX(i), a.uv.getY(i)));
             const w = [0, 1, 2, 3].map((k) => Math.max(0, a.skinWeight.getComponent(i, k))), sum = w[0] + w[1] + w[2] + w[3] || 1;
             for (let k = 0; k < 4; k++) { part.si.push(w[k] > 0 ? rig.list.indexOf(m.skeleton.bones[a.skinIndex.getComponent(i, k)]) : 0); part.sw.push(w[k] / sum); }
         }
@@ -435,8 +487,22 @@ function poseBody(body, pose, s) {
 }
 const depth = (body, i) => { let d = 0; while ((i = body.bones[i].parent) >= 0) d++; return d; };
 
+/**
+ * When each foot comes down in a looping walk or run, as fractions (0…1) of the loop: the frames where a
+ * foot drops to within a little of the lowest it gets, having been higher. The game shakes the ground there.
+ */
+function footfalls(track) {
+    const n = track.length, out = [];
+    for (const k of [0, 1]) {
+        const ups = track.map((t) => t[k].up), lo = Math.min(...ups), hi = Math.max(...ups), near = lo + (hi - lo) * 0.12;
+        for (let f = 0; f < n; f++) if (ups[f] <= near && ups[(f - 1 + n) % n] > near) out.push(+(f / n).toFixed(3));
+    }
+    // A foot that wobbles at the bottom counts once.
+    return out.sort((a, b) => a - b).filter((u, i, all) => i === 0 || u - all[i - 1] > 0.15).filter((u, i, all) => i === 0 || i < all.length - 1 || all[0] + 1 - u > 0.15);
+}
+
 /** `pace`: ground speed (m/s) of a walking clip, where its feet can't tell. */
-function write(out, body, height, clips, pace = {}) {
+export function write(out, body, height, clips, pace = {}) {
     const { mesh } = body, n = mesh.p.length / 3;
     let top = -Infinity, bottom = Infinity;
     for (let i = 0; i < n; i++) { top = Math.max(top, mesh.p[i * 3 + 1]); bottom = Math.min(bottom, mesh.p[i * 3 + 1]); }
@@ -473,6 +539,7 @@ function write(out, body, height, clips, pace = {}) {
             for (let f = 0; f < frames; f++) { const a = track[f], b = track[(f + 1) % frames], foot = a[0].up + b[0].up < a[1].up + b[1].up ? 0 : 1; back += a[foot].z - b[foot].z; }
             entry.pace = +(back / move.duration).toFixed(2);
         }
+        if (loop && (name === 'walk' || name === 'run' || name === 'sprint')) entry.steps = footfalls(track);
     }
     const chunks = []; let offset = 0;
     const add = (typed) => {
@@ -498,14 +565,24 @@ function write(out, body, height, clips, pace = {}) {
 
 // --- 5. Go -------------------------------------------------------------------------------------------
 const side = (L, R) => Object.fromEntries(['clav', 'arm', 'fore', 'hand', 'thigh', 'shin', 'foot', 'toe'].flatMap((p, i) => [[p + 'L', L[i]], [p + 'R', R[i]]]));
-const runner = bakedMoves('runner', { pelvis: 3, spine: 2, spine1: 1, chest: 0, neck: 24, head: 22, ...side([21, 6, 4, 5, 31, 30, 32, 33], [29, 38, 39, 40, 34, 35, 36, 37]) });
-const walker = bakedMoves('walker', { pelvis: 2, spine: 5, spine1: 6, chest: 6, neck: 7, head: 1, ...side([8, 16, 10, 11, 3, 27, 28, 29], [9, 36, 30, 31, 4, 47, 48, 49]) });
-const crawler = bakedMoves('crawler', { pelvis: 49, spine: 48, spine1: 47, chest: 43, neck: 45, head: 0, ...side([44, 18, 16, 11, 50, 37, 38, 39], [46, 34, 33, 29, 51, 40, 41, 42]) });
+/** The moves of the zombies the game used before (scripts/zombie-moves), by which of their bones is which part. */
+export const oldMoves = {
+    runner: () => bakedMoves('runner', { pelvis: 3, spine: 2, spine1: 1, chest: 0, neck: 24, head: 22, ...side([21, 6, 4, 5, 31, 30, 32, 33], [29, 38, 39, 40, 34, 35, 36, 37]) }),
+    walker: () => bakedMoves('walker', { pelvis: 2, spine: 5, spine1: 6, chest: 6, neck: 7, head: 1, ...side([8, 16, 10, 11, 3, 27, 28, 29], [9, 36, 30, 31, 4, 47, 48, 49]) }),
+    crawler: () => bakedMoves('crawler', { pelvis: 49, spine: 48, spine1: 47, chest: 43, neck: 45, head: 0, ...side([44, 18, 16, 11, 50, 37, 38, 39], [46, 34, 33, 29, 51, 40, 41, 42]) }),
+};
 
 const MIXAMO = { Hips: 'pelvis', Spine: 'spine', Spine1: 'spine1', Spine2: 'chest', Neck: 'neck', Head: 'head', Shoulder: 'clav', Arm: 'arm', ForeArm: 'fore', Hand: 'hand', UpLeg: 'thigh', Leg: 'shin', Foot: 'foot', ToeBase: 'toe' };
 const BIPED = { Pelvis: 'pelvis', Spine: 'spine', Spine1: 'spine1', Spine2: 'chest', Neck: 'neck', Head: 'head', Clavicle: 'clav', UpperArm: 'arm', Forearm: 'fore', Hand: 'hand', Thigh: 'thigh', Calf: 'shin', Foot: 'foot', Toe0: 'toe' };
-const mixamo = (n) => { const m = /^mixamorig:?_?(Left|Right)?([A-Za-z]+\d?)_\d+$/.exec(n); return m && MIXAMO[m[2]] ? MIXAMO[m[2]] + (m[1] ? m[1][0] : '') : null; };
+/** Mixamo bone names, with or without their 'mixamorig' prefix ('mixamorig:LeftArm_16', 'LeftArm_016'). */
+export const mixamo = (n) => { const m = /^(?:mixamorig:?_?)?(Left|Right)?([A-Za-z]+\d?)_\d+$/.exec(n); return m && MIXAMO[m[2]] ? MIXAMO[m[2]] + (m[1] ? m[1][0] : '') : null; };
 const biped = (n) => { const m = /^Bip0*1_(?:([LR])_)?([A-Za-z]+\d?)_\d+$/.exec(n); return m && BIPED[m[2]] ? BIPED[m[2]] + (m[1] ?? '') : null; };
+
+// Run as a script (not imported, as build-boss.mjs does): build the woman, the man and the crawler.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const [womanFile, attackFile, manDir] = process.argv.slice(2);
+if (!manDir) { console.error('usage: node scripts/build-people.mjs <woman.glb> <attack.glb> <man folder>'); process.exit(1); }
+const runner = oldMoves.runner(), walker = oldMoves.walker(), crawler = oldMoves.crawler();
 const womanRig = await loadRigged(womanFile, mixamo), attackRig = await loadRigged(attackFile, biped);
 
 const shamble = onTheSpot(ownMove(womanRig)); shamble.frames.pop(); // the last frame is the first one again
@@ -536,3 +613,4 @@ write('zombie-woman', woman, 1.84, clips(runner.idle, [lasting(lurch, 1.8), mirr
 write('zombie-man', man, 1.95, clips(walker.idle, [lasting(oneArm, 1.9), lasting(plod, 1.55), drag, mirrored(lasting(lurch, 2))], walker));
 const crawl = crawler.walk, crawl2 = mirrored(crawl);
 write('zombie-crawler', man, 1.95, [...['idle', 'walk', 'run', 'attack'].flatMap((n) => [[n, crawl, true], [n, crawl2, true]]), ['fallBack', crawler.fallBack, false], ['fallForward', crawler.fallBack, false]], { walk: 0.5, run: 0.5 });
+}

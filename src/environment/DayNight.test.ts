@@ -20,9 +20,12 @@ describe('the clock', () => {
     });
 
     it('counts down in real seconds, past midnight too', () => {
-        expect(new DayNight(15, 1).turn.seconds / 60).toBeCloseTo(2.93, 1);
+        // A 4-minute day (6:08 → 17:56) and an 8-minute night.
+        expect(new DayNight(15, 1).turn.seconds / 60).toBeCloseTo(4 * 2.93 / 11.79, 1);
         expect(new DayNight(23, 1).turn).toMatchObject({ night: true });
-        expect(new DayNight(23, 1).turn.seconds / 60).toBeCloseTo(7.14, 1);
+        expect(new DayNight(23, 1).turn.seconds / 60).toBeCloseTo(8 * 7.14 / 12.21, 1);
+        expect(new DayNight(6.2, 1).turn.seconds / 60).toBeCloseTo(4, 1);
+        expect(new DayNight(17.95, 1).turn.seconds / 60).toBeCloseTo(8, 1);
         expect(new DayNight(15, 2).turn.seconds).toBeCloseTo(new DayNight(15, 1).turn.seconds / 2);
         expect(new DayNight(15, 0).turn.seconds).toBe(Infinity);
     });

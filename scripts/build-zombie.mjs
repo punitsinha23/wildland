@@ -15,6 +15,7 @@
  *   node scripts/build-zombie.mjs walker  <path to walker scene.gltf>
  *   node scripts/build-zombie.mjs crawler <path to crawler scene.gltf>
  *   node scripts/build-zombie.mjs soldier assets/models/characters/zombie_soldier.glb
+ *   node scripts/build-zombie.mjs dog     assets/models/characters/zombie_dog_animation.glb
  *
  * (Colour textures are converted by hand into public/textures/<kind>.jpg.)
  */
@@ -70,6 +71,108 @@ PRESETS.soldier = {
         attack: ['zombie_02_Attack', true, 1.75], fallBack: ['zombie_02_Death', false, 3.4], fallForward: ['zombie_02_Death', false, 3.4],
     }),
 };
+
+// The dog (a Bip01 rig) comes with its own moves, running on the spot: idle, walk, run, a leaping bite
+// ('attack 3') and a flinch ('hit 2'). It's turned inside the file, so it's faced forward here; the
+// gallop is its run played faster; the bite is the leap out of 'attack 3' (its crouch cut, quicker, so
+// the jump shows in the moment the game gives a bite); and its falls (it has none) are the flinch, rolling onto its side.
+PRESETS.dog = {
+    out: 'zombie-dog', height: null, length: 1.6 /* nose to tail */, yaw: 0, centre: true, maxTriangles: 5000,
+    load: async (file) => {
+        const pack = await loadGltfPack(file, {
+            idle: ['idle', true], walk: ['walk', true], run: ['run', true], attack: ['attack 3', true], hit: ['hit 2', false],
+        });
+        const root = pack.root, by = Object.fromEntries(pack.clips.map((c) => [c.name, c.clip]));
+        faceForward(root, /Head_/, /Pelvis_/);
+        const feet = [/L_Toe0Nub/, /R_Toe0Nub/, /L_Hand_/, /R_Hand_/];
+        const moving = (name, clip) => ({ name, clip, loop: true, paceUnits: paceOf(root, clip, feet) });
+        return {
+            ...pack,
+            clips: [
+                { name: 'idle', clip: by.idle, loop: true },
+                moving('walk', by.walk), moving('run', by.run), moving('sprint', sped(by.run, 1.2)),
+                { name: 'attack', clip: sped(THREE.AnimationUtils.subclip(by.attack, 'bite', 14, 44, 30), 1.4), loop: true },
+                { name: 'fallBack', clip: rollOver(root, by.hit, 1), loop: false },
+                { name: 'fallForward', clip: rollOver(root, by.hit, -1), loop: false },
+            ],
+        };
+    },
+};
+
+const boneLike = (root, re) => { let b = null; root.traverse((o) => { if (!b && o.isBone && re.test(o.name)) b = o; }); if (!b) throw new Error(`no bone like ${re}`); return b; };
+
+/** Turn the whole model about Y so `head` is straight ahead (+Z) of `tail` in its rest pose. */
+function faceForward(root, head, tail) {
+    root.updateMatrixWorld(true);
+    const h = boneLike(root, head).getWorldPosition(new THREE.Vector3()), t = boneLike(root, tail).getWorldPosition(new THREE.Vector3());
+    root.rotation.y -= Math.atan2(h.x - t.x, h.z - t.z);
+    root.updateMatrixWorld(true);
+}
+
+/** A copy of `clip` played `k` times as fast. */
+function sped(clip, k) {
+    const c = clip.clone();
+    for (const t of c.tracks) t.times = t.times.map((x) => x / k);
+    c.resetDuration();
+    c.name += `-x${k}`;
+    return c;
+}
+
+/**
+ * The speed (model units per second) a clip that runs on the spot carries the body at: how fast the
+ * planted paws (the lowest fifth of each paw's travel) slide back under it.
+ */
+function paceOf(root, clip, feet) {
+    const mixer = new THREE.AnimationMixer(root), action = mixer.clipAction(clip).play();
+    const bones = feet.map((re) => boneLike(root, re)), n = Math.round(clip.duration * 120), dt = clip.duration / n;
+    const track = bones.map(() => []), p = new THREE.Vector3();
+    for (let f = 0; f <= n; f++) {
+        mixer.setTime(Math.min(clip.duration - 1e-4, f * dt));
+        root.updateMatrixWorld(true);
+        bones.forEach((b, i) => track[i].push(b.getWorldPosition(p).clone()));
+    }
+    action.stop(); mixer.uncacheClip(clip);
+    const speeds = [];
+    for (const path of track) {
+        const ys = path.map((q) => q.y), lo = Math.min(...ys), hi = Math.max(...ys);
+        for (let f = 1; f < path.length; f++) if (path[f].y < lo + (hi - lo) * 0.2 && path[f - 1].y < lo + (hi - lo) * 0.2) speeds.push((path[f - 1].z - path[f].z) / dt);
+    }
+    speeds.sort((a, b) => a - b);
+    return speeds.length ? speeds[speeds.length >> 1] : 0;
+}
+
+/**
+ * A fall made from `clip` (a flinch): it plays, and the root bone rolls the body onto one side (`side` ±1)
+ * about the way it faces and drops it to the ground. Every other bone keeps the flinch's own moves.
+ */
+function rollOver(root, clip, side) {
+    root.updateMatrixWorld(true);
+    const hips = boneLike(root, /^Bip01_\d+$/); // the rig's root bone: everything hangs from it
+    const duration = 0.9, n = 28;
+    const qTrack = clip.tracks.find((t) => t.name === hips.name + '.quaternion'), pTrack = clip.tracks.find((t) => t.name === hips.name + '.position');
+    const qAt = qTrack ? qTrack.createInterpolant() : null, pAt = pTrack ? pTrack.createInterpolant() : null;
+    const P = hips.parent.getWorldQuaternion(new THREE.Quaternion()), Pinv = P.clone().invert();
+    const parentInv = hips.parent.matrixWorld.clone().invert();
+    const hipsAt = hips.getWorldPosition(new THREE.Vector3()), drop = hipsAt.y * 0.68;
+    const times = [], quats = [], positions = [];
+    const R = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), local = new THREE.Vector3();
+    for (let i = 0; i <= n; i++) {
+        const t = (i / n) * duration, k = Math.min(1, Math.max(0, (t - 0.12) / 0.55)), e = k * k * (3 - 2 * k);
+        const c = Math.min(t, clip.duration - 1e-4);
+        q.fromArray(qAt ? qAt.evaluate(c) : hips.quaternion.toArray());
+        R.setFromAxisAngle(Z, side * (Math.PI / 2) * e);
+        q.premultiply(P).premultiply(R).premultiply(Pinv); // local = P⁻¹ · R · P · local
+        const base = pAt ? new THREE.Vector3().fromArray(pAt.evaluate(c)) : hips.position.clone();
+        // The clip's own hip position, as a world point, then dropped and slid out to the side it falls to.
+        const world = base.clone().applyMatrix4(hips.parent.matrixWorld);
+        world.y -= drop * e; world.x += side * drop * 0.35 * e;
+        local.copy(world).applyMatrix4(parentInv);
+        times.push(t); quats.push(...q.toArray()); positions.push(...local.toArray());
+    }
+    const tracks = clip.tracks.filter((t) => !t.name.startsWith(hips.name + '.')).map((t) => t.clone());
+    tracks.push(new THREE.QuaternionKeyframeTrack(hips.name + '.quaternion', times, quats), new THREE.VectorKeyframeTrack(hips.name + '.position', times, positions));
+    return new THREE.AnimationClip(`dog-fall-${side}`, duration, tracks);
+}
 
 const [presetName, src] = process.argv.slice(2);
 const preset = PRESETS[presetName];
@@ -181,6 +284,13 @@ const allIndexed = parts.every((g) => g.index);
 let geometry = mergeVertices(mergeGeometries(allIndexed ? parts : parts.map((g) => (g.index ? g.toNonIndexed() : g))), 1e-6);
 if (slots.length > 255) throw new Error(`${slots.length} bone slots: more than fit in a Uint8 skin index`);
 
+// Bind space far from the origin (the dog's is thousands of units out) costs the half floats their
+// precision: move it to the origin, and have every bone matrix move it back first (K · T(c)).
+geometry.computeBoundingBox();
+const bindCentre = geometry.boundingBox.getCenter(new THREE.Vector3());
+geometry.translate(-bindCentre.x, -bindCentre.y, -bindCentre.z);
+const unbind = new THREE.Matrix4().makeTranslation(bindCentre.x, bindCentre.y, bindCentre.z);
+
 // --- 3. Fewer triangles if the model is heavy -------------------------------------------------
 if (preset.maxTriangles && geometry.index.count / 3 > preset.maxTriangles) {
     const { MeshoptSimplifier } = await import('meshoptimizer');
@@ -215,16 +325,16 @@ const rawRows = []; // Float32Array per frame: 16 floats per slot (full matrices
 const clipTable = [];
 const K = new THREE.Matrix4();
 const baked = new Map(); // clip + loop → its table entry, so aliases (crawler: one clip for all) are baked once
-for (const { name, clip, loop } of clips) {
+for (const { name, clip, loop, pace, paceUnits } of clips) {
     const same = baked.get(clip.uuid + loop);
-    if (same) { clipTable.push({ ...same, name }); continue; }
+    if (same) { clipTable.push({ ...same, name, ...(pace ? { pace } : {}) }); continue; }
     const action = mixer.clipAction(clip);
     // One-shots must hold their last pose: the default (repeat) would wrap t = duration back to frame 0.
     if (!loop) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
     action.reset().play();
     const n = Math.max(2, Math.round(clip.duration * FPS));
     const count = loop ? n : n + 1; // looping: the last frame wraps to the first
-    const entry = { name, start: rawRows.length, frames: count, fps: FPS, duration: clip.duration, loop };
+    const entry = { name, start: rawRows.length, frames: count, fps: FPS, duration: clip.duration, loop, ...(pace ? { pace } : {}), ...(paceUnits ? { paceUnits } : {}) };
     clipTable.push(entry);
     baked.set(clip.uuid + loop, entry);
     for (let f = 0; f < count; f++) {
@@ -232,7 +342,7 @@ for (const { name, clip, loop } of clips) {
         model.updateMatrixWorld(true);
         const row = new Float32Array(slots.length * 16);
         slots.forEach((s, j) => {
-            K.multiplyMatrices(s.mesh.matrixWorld, s.mesh.bindMatrixInverse).multiply(s.bone.matrixWorld).multiply(s.inverse);
+            K.multiplyMatrices(s.mesh.matrixWorld, s.mesh.bindMatrixInverse).multiply(s.bone.matrixWorld).multiply(s.inverse).multiply(unbind);
             row.set(K.elements, j * 16);
         });
         rawRows.push(row);
@@ -258,10 +368,14 @@ for (let i = 0; i < pos.count; i++) {
 }
 const rawSize = posed.getSize(new THREE.Vector3());
 const s = preset.height ? preset.height / rawSize.y : preset.length ? preset.length / Math.max(rawSize.x, rawSize.z) : unitScale;
-const N = new THREE.Matrix4().makeTranslation(0, -posed.min.y * s, 0)
+// Feet on y = 0; with `centre`, also the middle of the body over x = z = 0 (a model placed off the origin).
+const mid = preset.centre ? posed.getCenter(new THREE.Vector3()).multiplyScalar(s).applyAxisAngle(new THREE.Vector3(0, 1, 0), preset.yaw) : new THREE.Vector3();
+const N = new THREE.Matrix4().makeTranslation(-mid.x, -posed.min.y * s, -mid.z)
     .multiply(new THREE.Matrix4().makeRotationY(preset.yaw))
     .multiply(new THREE.Matrix4().makeScale(s, s, s));
 const Ninv = N.clone().invert();
+// Paces measured in the model's units (see paceOf) become m/s.
+for (const c of clipTable) if (c.paceUnits) { c.pace = +(c.paceUnits * s).toFixed(2); delete c.paceUnits; }
 // Vertices go through N; bone matrices become N · K · N⁻¹, so posed = N · K · p.
 geometry.applyMatrix4(N);
 // Keep normals unit length after scaling.

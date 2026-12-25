@@ -5,6 +5,7 @@ import { FootGuns, OnFootConfig, type FootGunId } from '@/config/OnFootConfig';
 import { SoldierConfig as C } from '@/config/SoldierConfig';
 import { gait, footAt, type Foot } from '@/onfoot/Gait';
 import { swingAt, type Grip, type HeldGun } from '@/onfoot/Hands';
+import { makeFlashlight, type Flashlight } from '@/onfoot/Flashlight';
 import type { DriverSeat } from '@/config/Vehicles';
 
 type Side = 'L' | 'R';
@@ -23,6 +24,8 @@ export interface SoldierState {
     gun: FootGunId | null;
     /** Looking down the gun, or just fired. */
     aiming: boolean;
+    /** The flashlight in the left hand is on. (He always carries it on foot; left out: not shown.) */
+    torch?: boolean;
     /** How far a reload has got (0…1); null when not reloading. */
     reload: number | null;
     dead: boolean;
@@ -52,6 +55,10 @@ export class Soldier {
     private P = new Map<Bone, THREE.Vector3>();
     private order: { name: Bone; parent: Bone | null }[] = [];
     private guns = new Map<FootGunId, HeldGun>();
+    /** The flashlight in his left hand (on foot), once loaded. */
+    private torch: Flashlight | null = null;
+    private torchAt = new THREE.Vector3();
+    private torchTurn = new THREE.Quaternion();
     private flash: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
     private flashTime = 0;
     private cloth: THREE.MeshStandardMaterial | null = null;
@@ -131,6 +138,21 @@ export class Soldier {
         this.order.sort((a, b) => depth(a.name) - depth(b.name));
         this.body.add(scene);
         for (const b of mesh.skeleton.bones) this.bones.set(b.name as Bone, b);
+        makeFlashlight().then((f) => { this.torch = f; f.object.visible = false; this.body.add(f.object); })
+            .catch((err) => console.warn('Flashlight model failed to load, carrying on without it:', err));
+    }
+
+    /**
+     * Where the flashlight's lens is and which way it shines (RENDER space), for the light itself; null
+     * when he isn't holding it (in a car, or it hasn't loaded).
+     */
+    torchLens(at: THREE.Vector3, dir: THREE.Vector3): boolean {
+        const t = this.torch;
+        if (!t || !t.object.visible || !this.root.visible) return false;
+        t.object.updateWorldMatrix(true, false);
+        at.copy(t.lens).applyMatrix4(t.object.matrixWorld);
+        dir.copy(FRONT).transformDirection(t.object.matrixWorld);
+        return true;
     }
 
     /** The guns to carry: the first-person models, as they're held there. */
@@ -310,16 +332,26 @@ export class Soldier {
         this.held = gun ? s.gun : null;
         this.showGun();
         if (gun) this.holdGun(gun, s, swing, moving, look);
+        const torch = this.torch && s.torch !== undefined && !s.dead ? this.torch : null;
         for (const k of ['L', 'R'] as const) {
             const free = this.freeHand(k, moving, running, swing, s.dead);
             let hand = free;
+            const twoHanded = gun && !FootGuns[s.gun!].melee;
             if (gun) {
-                hand = k === 'L' && FootGuns[s.gun!].melee ? free : this.gripped(gun, k); // one-handed
+                hand = k === 'L' && !twoHanded ? free : this.gripped(gun, k); // one-handed
+                if (k === 'L' && torch && twoHanded) hand = this.underGrip(hand);
                 if (this.armed < 0.98) hand = blend(free, hand, this.armed);
                 if (k === 'L' && s.reload !== null) hand = this.reloading(hand, s.reload);
             }
+            // No gun in both hands: the flashlight held out ahead, where he looks.
+            if (k === 'L' && torch && !twoHanded) hand = blend(free, this.torchHand(look, this.lookYaw, moving, swing), 1 - 0.85 * running);
             if (k === 'L' && this.throwing > 0) hand = this.throwingHand(hand);
             this.arm(k, hand);
+            if (k === 'L' && torch) this.holdTorch(torch, hand, !!twoHanded && this.armed > 0.5 && s.reload === null && this.throwing <= 0);
+        }
+        if (this.torch) {
+            this.torch.object.visible = !!torch;
+            this.torch.setOn(!!torch && !!s.torch);
         }
 
         // --- Down ------------------------------------------------------------------------
@@ -462,6 +494,42 @@ export class Soldier {
         const turn = basis(_v.copy(grip.along).applyQuaternion(this.gunTurn), _w.copy(grip.thumb).applyQuaternion(this.gunTurn), new THREE.Quaternion())
             .multiply(basis(_v.set(sign, 0, 0), FRONT, _q).invert());
         return { at: grip.at.clone().applyQuaternion(this.gunTurn).add(this.gunAt), turn, curl: grip.curl, pole: new THREE.Vector3(sign * (k === 'R' ? 0.75 : 0.35), -1, -0.15).applyAxisAngle(UP, this.gunYaw * this.aim) };
+    }
+
+    /**
+     * The gun and the flashlight in one hand: the left hand stays under the foregrip, a little lower
+     * and closed round the flashlight, which lies along the barrel underneath (one beam, where it points).
+     */
+    private underGrip(hand: Hand): Hand {
+        const down = _v.set(0, -1, 0).applyQuaternion(this.gunTurn);
+        return { ...hand, at: hand.at.clone().addScaledVector(down, 0.035), curl: 0.95 };
+    }
+
+    /** Only the flashlight: held out in front of the chest, pointing where he looks, a little sway as he walks. */
+    private torchHand(look: number, see: number, moving: number, swing: number): Hand {
+        const aim = new THREE.Quaternion().setFromEuler(_e.set(look + swing * moving * 0.04, see + 0.06, 0, 'YXZ'));
+        const fwd = _v.copy(FRONT).applyQuaternion(aim);
+        const at = this.P.get('armL')!.clone().add(_pole.set(-0.1, -0.2, 0).applyQuaternion(aim)).addScaledVector(fwd, 0.42);
+        // Fist round the flashlight: fingers wrapped in toward his right and under, index ahead along the beam
+        // (a hand's frame, like a grip's: x along the fingers, z from the little finger to the index).
+        const fingers = _w.set(-0.8, -0.6, 0).applyQuaternion(aim);
+        const turn = basis(fingers, fwd, new THREE.Quaternion()).multiply(basis(_v.set(1, 0, 0), FRONT, _q).invert());
+        return { at, turn, curl: 0.95, pole: new THREE.Vector3(0.6, -1, -0.3) };
+    }
+
+    /** The flashlight into the left hand: along the gun when it's under the foregrip, else along the hand's aim. */
+    private holdTorch(t: Flashlight, hand: Hand, alongGun: boolean): void {
+        if (alongGun) this.torchTurn.copy(this.gunTurn);
+        else {
+            // Along the hand's index side (its z), kept upright.
+            const fwd = _v.copy(FRONT).applyQuaternion(hand.turn), side = _w.crossVectors(UP, fwd).normalize();
+            this.torchTurn.setFromRotationMatrix(_m.makeBasis(side, _x.crossVectors(fwd, side), fwd));
+        }
+        if (alongGun) this.torchAt.copy(hand.at).add(_v.set(0, -0.025, 0.045).applyQuaternion(this.torchTurn));
+        // In the fist: out along the fingers from the wrist.
+        else this.torchAt.copy(hand.at).add(_v.set(1, 0, 0).applyQuaternion(hand.turn).multiplyScalar(0.035)).addScaledVector(_w.set(0, -1, 0), 0.01);
+        t.object.position.copy(this.torchAt);
+        t.object.quaternion.copy(this.torchTurn);
     }
 
     /** Reloading: the left hand goes down to the belt for a magazine, up to the gun with it, and back to where it was. */

@@ -28,7 +28,7 @@ export interface MinimapView {
     /** Rivals and the steer-to target, relative to the player (bearing deg, distance m). */
     rivals: { bearing: number; distance: number; hostile: boolean; friend?: string }[];
     target: { bearing: number; distance: number } | null;
-    /** Living zombies near you: metres east, metres south, 1 if it's after you (flat triples). */
+    /** Living zombies near you: metres east, metres south, 1 if it's after you, 2 for the boss (flat triples). */
     zombies: readonly number[];
     /** Building footprints (RENDER space), and where the player is in that space. */
     buildings: readonly (readonly Obstacle[])[];
@@ -217,6 +217,18 @@ export class Minimap {
                 ctx.arc(view.zombies[i], view.zombies[i + 1], r, 0, Math.PI * 2);
             }
             ctx.fill();
+        }
+        // The boss: a big ringed dot, on top of the rest.
+        for (let i = 0; i < view.zombies.length; i += 3) {
+            if (view.zombies[i + 2] !== 2) continue;
+            const r = (5.5 * this.dpr) / scale;
+            ctx.beginPath();
+            ctx.arc(view.zombies[i], view.zombies[i + 1], r, 0, Math.PI * 2);
+            ctx.fillStyle = '#ff2a1f';
+            ctx.fill();
+            ctx.lineWidth = (2 * this.dpr) / scale;
+            ctx.strokeStyle = '#ffe2a0';
+            ctx.stroke();
         }
         // Battle zone: blue haze outside it, its edge, and the next circle in white.
         if (view.zone) {

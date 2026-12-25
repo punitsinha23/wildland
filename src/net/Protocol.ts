@@ -95,7 +95,7 @@ export type GameMsg =
     /** `v`: which vehicle it is, `n`: how often we've traded cars (a change: it's another car now), `f`: fuel 0..1. */
     /** `sh` (battle): shots fired and grenades thrown so far; when it goes up, the shooter shows on the others' maps for a while. */
     | { k: 'car'; ts: number; s: number[]; v?: string; n?: number; f?: number; sh?: number }
-    /** Host → guests, 1×/s: time of day (hours), game minutes per second, rain 0..1, cloud cover 0..1 (optional: older hosts don't send it). */
+    /** Host → guests, 1×/s: time of day (hours), clock speed (DayNight.timeScale), rain 0..1, cloud cover 0..1 (optional: older hosts don't send it). */
     /** `zt`: battle only, seconds since the zone started (the host's clock; guests follow it). */
     | { k: 'env'; hour: number; timeScale: number; rain: number; cloud?: number; zt?: number }
     // --- the shared horde (MP2): the host runs it, guests draw it ---
@@ -112,7 +112,7 @@ export type GameMsg =
      * Host → one guest: what the zombies did to their truck since the last send. `grabs`:
      * the zombies touching it now (x,z WORLD, grab 0/1, phase).
      */
-    | { k: 'zhurt'; dmg: number; slow: number; att: number; grabs: number[] }
+    | { k: 'zhurt'; dmg: number; slow: number; att: number; grabs: number[]; /** Health lost on foot (dog bites, the boss's blows). */ foot?: number }
     /** Host → the killer: a zombie they killed. */
     | { k: 'kill'; type: string; x: number; y: number; z: number }
     /** Guest → host: bullets hit these zombies (slot, gen pairs), `n` each; fired from (x, z) WORLD. */

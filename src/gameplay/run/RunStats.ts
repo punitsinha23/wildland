@@ -21,6 +21,8 @@ export interface RunStats {
     foundCars: number;
     /** Multiplayer battles won (0 or 1). */
     battles: number;
+    /** Bosses killed. */
+    bosses: number;
     /** XP from badges earned in this run. */
     badgeXp: number;
     /** Nights survived (counted at dawn). */
@@ -33,7 +35,7 @@ export interface RunStats {
 }
 
 export function newRunStats(): RunStats {
-    return { distance: 0, time: 0, coins: 0, kills: 0, rivals: 0, headshots: 0, roadkills: 0, bestBlast: 0, farthest: 0, foundCars: 0, battles: 0, badgeXp: 0, nights: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
+    return { distance: 0, time: 0, coins: 0, kills: 0, rivals: 0, headshots: 0, roadkills: 0, bestBlast: 0, farthest: 0, foundCars: 0, battles: 0, bosses: 0, badgeXp: 0, nights: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
 }
 
 /** Add one frame of driving. Teleports (resets, origin shifts) are passed as 0 movement by the caller. */

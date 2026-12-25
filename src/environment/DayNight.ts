@@ -5,6 +5,10 @@ const smooth = THREE.MathUtils.smoothstep;
 /** Hours at which the game calls it night, and day again (daylight falls below 0.45 / rises above 0.55, see Game). */
 export const NIGHTFALL = 17.93, DAWN = 6.14;
 
+/** Real seconds from dawn to nightfall, and from nightfall to dawn (at `timeScale` 1). */
+export const DAY_SECONDS = 4 * 60, NIGHT_SECONDS = 8 * 60;
+const DAY_HOURS = NIGHTFALL - DAWN, NIGHT_HOURS = 24 - DAY_HOURS;
+
 /**
  * Time of day → sun direction and a "lighting state" (colours and strengths) that the
  * sky, lights, fog and headlights all follow. Pure maths, no scene objects.
@@ -12,7 +16,7 @@ export const NIGHTFALL = 17.93, DAWN = 6.14;
 export class DayNight {
     /** Hours, 0–24. */
     time: number;
-    /** Game minutes per real second. */
+    /** How fast the clock runs: 1 = a day of DAY_SECONDS and a night of NIGHT_SECONDS; 0 = stopped. */
     timeScale: number;
 
     readonly sunDirection = new THREE.Vector3();
@@ -44,8 +48,14 @@ export class DayNight {
     }
 
     update(dt: number): void {
-        this.time = (this.time + (this.timeScale * dt) / 60 + 24) % 24;
+        this.time = (this.time + this.hoursPerSecond * dt + 24) % 24;
         this.compute();
+    }
+
+    /** Game hours that pass per real second now: the day and the night each take their own time. */
+    get hoursPerSecond(): number {
+        const night = this.time >= NIGHTFALL || this.time < DAWN;
+        return this.timeScale * (night ? NIGHT_HOURS / NIGHT_SECONDS : DAY_HOURS / DAY_SECONDS);
     }
 
     private compute(): void {
@@ -68,23 +78,24 @@ export class DayNight {
         s.sunColor.setRGB(1, 0.9, 0.74, SRGB).lerp(_tmp.setRGB(1, 0.5, 0.24, SRGB), golden);
         // Crisp: the sky light (SkyProbe) keeps the shady side readable, so the sun can be strong.
         s.sunIntensity = 3.1 * smooth(h, -0.02, 0.2);
-        // Moon: cold light from the opposite side, enough to make out the road, houses and zombies without a lamp.
+        // Moon: cold, weak light from the opposite side: shapes and the road at a distance, little more. Night is
+        // for the headlights and the torch; past their reach is where things come from.
         // It only comes up once the sun is gone, so the shadows don't jump as one takes over from the other.
-        s.moonIntensity = 1.1 * (1 - smooth(h, -0.1, 0));
+        s.moonIntensity = 0.5 * (1 - smooth(h, -0.1, 0));
 
-        s.hemiSky.setRGB(0.66, 0.68, 0.7, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.4, 0.48, 0.64, SRGB), 1 - s.daylight);
-        s.hemiGround.setRGB(0.3, 0.26, 0.2, SRGB).lerp(_tmp.setRGB(0.2, 0.21, 0.26, SRGB), 1 - s.daylight);
-        s.hemiIntensity = 0.6 + 0.15 * s.daylight;
+        s.hemiSky.setRGB(0.66, 0.68, 0.7, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.2, 0.25, 0.36, SRGB), 1 - s.daylight);
+        s.hemiGround.setRGB(0.3, 0.26, 0.2, SRGB).lerp(_tmp.setRGB(0.07, 0.07, 0.09, SRGB), 1 - s.daylight);
+        s.hemiIntensity = 0.26 + 0.49 * s.daylight;
 
         // Fog ≈ horizon colour: dusty grey-brown by day, rust at sunset, deep blue at night.
-        s.fogColor.setRGB(0.6, 0.58, 0.54, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.065, 0.08, 0.12, SRGB), 1 - s.daylight);
+        s.fogColor.setRGB(0.6, 0.58, 0.54, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.024, 0.03, 0.048, SRGB), 1 - s.daylight);
 
         s.headlights = 1 - smooth(h, -0.02, 0.12);
         // A dusty blue, paler than a clean sky but still blue overhead; little haze: in clear weather
         // with the sun low, thick haze turns half the screen into glare.
         s.rayleigh = 1.7 + 1.3 * golden;
         s.turbidity = 4.5 + 3 * golden;
-        s.exposure = 1 + 0.5 * (1 - s.daylight); // let the eye adapt a little at night
+        s.exposure = 1 + 0.15 * (1 - s.daylight); // the eye adapts a little at night, not enough to see by
     }
 
     /** Inside a tunnel (0..1): no sun or sky light, black fog, headlights on. After `update`, which resets it. */
@@ -103,7 +114,7 @@ export class DayNight {
     get turn(): { night: boolean; seconds: number } {
         const night = this.time >= NIGHTFALL || this.time < DAWN;
         const hours = ((night ? DAWN : NIGHTFALL) - this.time + 24) % 24;
-        return { night, seconds: this.timeScale > 0 ? (hours * 60) / this.timeScale : Infinity };
+        return { night, seconds: this.timeScale > 0 ? hours / this.hoursPerSecond : Infinity };
     }
 
     /** "15:30" style label. */
