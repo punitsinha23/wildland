@@ -108,9 +108,9 @@ export class SkyProbe {
     update(dn: DayNight, sunDirection: THREE.Vector3, dt: number, gloom = 0): boolean {
         this.since += dt;
         const st = dn.state, u = this.uniforms;
-        // At night the sky light is kept to what the hemisphere light gave before: nights stay dark.
+        // At night the sky gives less light, but enough that shadows keep some shape.
         const dark = 1 - 0.85 * gloom;
-        const sky = st.hemiIntensity * (0.4 + 0.6 * st.daylight) * dark;
+        const sky = st.hemiIntensity * (0.8 + 0.2 * st.daylight) * dark;
         // Light reaching the ground: the sun (only above the horizon) and the sky itself.
         const sunLight = st.sunIntensity * (0.25 + Math.max(0, sunDirection.y)) * dark;
         u.uZenith.value.copy(st.hemiSky).multiplyScalar(sky * 0.75);

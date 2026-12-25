@@ -63,6 +63,18 @@ export class LookControls {
         }
     }
 
+    /**
+     * Let the mouse pointer go without pausing, or take it back (so does a click on the view).
+     * Returns true when the pointer was let go.
+     */
+    toggleCursor(): boolean {
+        if (!this.enabled || !this.capture) return false;
+        if (!this.locked) { this.request(); return false; }
+        this.locked = false; // on purpose: not "lost", which would pause
+        document.exitPointerLock();
+        return true;
+    }
+
     /** Ask for the mouse. Browsers may refuse (no recent click, or just after Esc): a click on the view asks again. */
     private request(): void {
         if (!this.capture || !this.el.requestPointerLock) return;

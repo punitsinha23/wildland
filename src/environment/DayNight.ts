@@ -78,17 +78,18 @@ export class DayNight {
         s.sunColor.setRGB(1, 0.9, 0.74, SRGB).lerp(_tmp.setRGB(1, 0.5, 0.24, SRGB), golden);
         // Crisp: the sky light (SkyProbe) keeps the shady side readable, so the sun can be strong.
         s.sunIntensity = 3.1 * smooth(h, -0.02, 0.2);
-        // Moon: cold, weak light from the opposite side: shapes and the road at a distance, little more. Night is
+        // Moon: cold light from the opposite side: shapes and the road at a distance. Night is still
         // for the headlights and the torch; past their reach is where things come from.
         // It only comes up once the sun is gone, so the shadows don't jump as one takes over from the other.
-        s.moonIntensity = 0.5 * (1 - smooth(h, -0.1, 0));
+        s.moonIntensity = 1.1 * (1 - smooth(h, -0.1, 0));
 
-        s.hemiSky.setRGB(0.66, 0.68, 0.7, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.2, 0.25, 0.36, SRGB), 1 - s.daylight);
+        s.hemiSky.setRGB(0.66, 0.68, 0.7, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.25, 0.33, 0.5, SRGB), 1 - s.daylight);
         s.hemiGround.setRGB(0.3, 0.26, 0.2, SRGB).lerp(_tmp.setRGB(0.07, 0.07, 0.09, SRGB), 1 - s.daylight);
-        s.hemiIntensity = 0.26 + 0.49 * s.daylight;
+        s.hemiIntensity = 0.6 + 0.15 * s.daylight;
 
-        // Fog ≈ horizon colour: dusty grey-brown by day, rust at sunset, deep blue at night.
-        s.fogColor.setRGB(0.6, 0.58, 0.54, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.024, 0.03, 0.048, SRGB), 1 - s.daylight);
+        // Fog ≈ horizon colour: dusty grey-brown by day, rust at sunset, deep blue at night (a little
+        // under the night sky's own horizon, see Sky: far things melt into haze, not into black).
+        s.fogColor.setRGB(0.6, 0.58, 0.54, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.1, 0.135, 0.2, SRGB), 1 - s.daylight);
 
         s.headlights = 1 - smooth(h, -0.02, 0.12);
         // A dusty blue, paler than a clean sky but still blue overhead; little haze: in clear weather

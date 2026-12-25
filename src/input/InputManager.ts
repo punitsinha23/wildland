@@ -31,6 +31,8 @@ export const DefaultBindings = {
     useFuel: ['Digit1'],
     useRepair: ['Digit2'],
     bag: ['Tab', 'KeyI'],
+    /** Computer, on foot: let the mouse pointer go / take it back, without pausing. */
+    cursor: ['AltLeft'],
     mute: ['KeyM'],
     map: ['KeyN'],
     pause: ['Escape', 'KeyP'],
@@ -65,6 +67,7 @@ export const RebindableActions: { action: Action; label: string }[] = [
     { action: 'useFuel', label: 'Use fuel can' },
     { action: 'useRepair', label: 'Use first-aid kit' },
     { action: 'bag', label: 'Open the bag' },
+    { action: 'cursor', label: 'Show / hide the mouse pointer (on foot)' },
     { action: 'mute', label: 'Mute sound' },
     { action: 'map', label: 'Map: bigger / smaller / off' },
 ];

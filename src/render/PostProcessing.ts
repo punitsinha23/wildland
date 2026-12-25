@@ -79,7 +79,7 @@ export class PostProcessing {
 
     /**
      * The look of a dead world: drained colours with a faint sickly yellow-green by day, warm at
-     * sunrise/sunset, cold and grey at night, and a heavier vignette. (On Low there is no grading
+     * sunrise/sunset, cold and blue at night, and a heavier vignette. (On Low there is no grading
      * pass: the palette, light and fog colours carry the same look on their own.)
      */
     setTimeOfDay(daylight: number, golden: number, gloom = 0): void {
@@ -90,7 +90,7 @@ export class PostProcessing {
             .lerp(_c.setRGB(0.86, 0.93, 1.05), 1 - daylight)
             .lerp(_c.setRGB(0.9, 0.98, 0.88), gloom);
         // In a tunnel: sickly, drained colours, and the dark closing in from the edges.
-        this.grade.uSaturation.value = (0.78 + 0.12 * daylight) * (1 - 0.22 * gloom) * (1 - 0.6 * this.fading);
+        this.grade.uSaturation.value = (0.88 + 0.02 * daylight) * (1 - 0.22 * gloom) * (1 - 0.6 * this.fading);
         // Contrast darkens what's already dark until it's plain black: none of that at night.
         this.grade.uContrast.value = 1 + 0.04 * daylight;
         this.grade.uVignette.value = 0.08 + 0.08 * daylight + 0.3 * gloom + 0.35 * this.fading;

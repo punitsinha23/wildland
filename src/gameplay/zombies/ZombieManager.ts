@@ -6,7 +6,7 @@ import type { ClipName, ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieRenderer } from '@/gameplay/zombies/ZombieRenderer';
 import type { HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { OnFootConfig } from '@/config/OnFootConfig';
-import { climbHeight, DOORSTEP, holdOn, inRoom, isUp, STAIR_FOOT, STAIR_X, toLocal, toRender, type ClimbTower, type Local } from '@/world/TowerClimb';
+import { climbHeight, DOORSTEP, holdOn, inRoom, isUp, roundStairs, STAIR_FOOT, STAIR_X, toLocal, toRender, towerLegs, type ClimbTower, type Local } from '@/world/TowerClimb';
 import type { Obstacle } from '@/world/Houses';
 import type { TunnelHit } from '@/world/TerrainGenerator';
 import { TunnelConfig, floorAt, tunnelPoint, type TunnelSpot } from '@/world/TunnelPlacement';
@@ -210,9 +210,9 @@ const FOOT_BOX = { halfWidth: 0.25, front: 0.25, back: -0.25 };
 /** On foot, this far (m) above a zombie's feet (to the middle of the body: about 1.7 m of climb) is out of its reach. */
 const FOOT_ABOVE_REACH = 2.6;
 
-/** At most this many on (or making for) a watchtower's stairs, and how fast they climb (m/s). */
-const CLIMBERS = 5, CLIMB_SPEED = 1.8;
-const _me: Local = { x: 0, z: 0 }, _you: Local = { x: 0, z: 0 }, _to: Local = { x: 0, z: 0 }, _other: Local = { x: 0, z: 0 };
+/** At most this many on (or making for) a watchtower's stairs (the rest surround it), and how fast they climb (m/s). */
+const CLIMBERS = 2, CLIMB_SPEED = 1.8;
+const _me: Local = { x: 0, z: 0 }, _you: Local = { x: 0, z: 0 }, _to: Local = { x: 0, z: 0 }, _other: Local = { x: 0, z: 0 }, _way: Local = { x: 0, z: 0 };
 const _ramp: Obstacle[] = [];
 
 const FADE_TIME = 0.25;
@@ -1191,6 +1191,15 @@ export class ZombieManager {
             if (tower.max === 0) this.setClip(z, t.grabs ? 'attack' : 'idle'); // reaching up, or pounding on the door
             else if (tower.max < Infinity && z.clip === 'sprint') this.setClip(z, 'run');
         }
+        if (!z.up && !z.act) for (const o of this.towers) {
+            if ((o.x - z.x) ** 2 + (o.z - z.z) ** 2 > 144) continue;
+            // Chasing past a tower: round its stairs, and its legs.
+            if (!tower && z.state === 'chase' && roundStairs(toLocal(o, z.x, z.z, _me), toLocal(o, car.x, car.z, _you), t.radius + 0.05, _way)) {
+                const to = toRender(o, _way.x, _way.z, _to);
+                targetYaw = Math.atan2(to.x - z.x, to.z - z.z);
+            }
+            towerLegs(o, nearby);
+        }
         if (!z.up) targetYaw = this.avoidTrees(z, targetYaw, nearby);
         const turn = wrap(targetYaw - z.yaw);
         z.yaw += Math.sign(turn) * Math.min(Math.abs(turn), turnRate(z) * dt);
@@ -1232,7 +1241,9 @@ export class ZombieManager {
         if (!t || z.state === 'attack' || z.act) return null;
         const me = toLocal(t, z.x, z.z, _me), off = me.x - STAIR_X;
         const go = (lx: number, lz: number, max: number) => {
-            const to = toRender(t, lx, lz, _to);
+            _way.x = lx; _way.z = lz;
+            if (!z.up) roundStairs(me, { x: lx, z: lz }, this.types[z.type].radius + 0.05, _way);
+            const to = toRender(t, _way.x, _way.z, _to);
             return { yaw: Math.atan2(to.x - z.x, to.z - z.z), max };
         };
         if (z.up) {
@@ -1261,17 +1272,14 @@ export class ZombieManager {
         if (z.climb) {
             const near = Math.hypot(off, me.z - STAIR_FOOT) < 3 ? CLIMB_SPEED : Infinity;
             // Round to the foot of the stairs, then straight up them.
-            if (me.z < STAIR_FOOT + 0.2 && Math.abs(off) > 0.3) return go(STAIR_X + Math.sign(off) * 1.5, STAIR_FOOT + 0.8, near);
-            if (me.z < STAIR_FOOT - 0.1) return go(STAIR_X + (off < 0 ? -1.5 : 1.5), me.z, near); // under them
-            if (Math.abs(off) > 0.3) return go(STAIR_X, STAIR_FOOT + 0.6, near);
-            if (me.z < STAIR_FOOT + 0.5) { z.up = t; z.inside = false; }
-            return go(STAIR_X, STAIR_FOOT - 1, near);
+            if (me.z > STAIR_FOOT && me.z < STAIR_FOOT + 0.75 && Math.abs(off) <= 0.3) { z.up = t; z.inside = false; return go(STAIR_X, STAIR_FOOT - 1, near); }
+            return go(STAIR_X, STAIR_FOOT + 0.6, near);
         }
         // Its own place in the crowd, clear of the stairs.
-        const a = i * 2.399963, r = 2.3 + (i % 3) * 0.75;
+        const a = i * 2.399963, r = 2.6 + (i % 3) * 0.8;
         let lx = Math.sin(a) * r;
         const lz = Math.cos(a) * r;
-        if (lz > 0.8 && Math.abs(lx - STAIR_X) < 1.3) lx = STAIR_X + (lx < STAIR_X ? -1.3 : 1.3);
+        if (lz > 0.4 && Math.abs(lx - STAIR_X) < 1.7) lx = STAIR_X + (lx < STAIR_X ? -1.7 : 1.7);
         if (Math.hypot(lx - me.x, lz - me.z) < 0.6) return go(0, 0, 0);
         return go(lx, lz, Infinity);
     }
@@ -1367,6 +1375,8 @@ export class ZombieManager {
         if (!z.up) return false;
         const low = car.foot ? car.y - OnFootConfig.height / 2 : car.y;
         if (Math.abs(low - z.y) > 1.8) return true;
+        // On the stairs with you on the ground beside them: it has to come down first.
+        if (car.foot && z.y - z.up.y > 0.5 && !isUp(toLocal(z.up, car.x, car.z, _you), low - z.up.y, 0.35)) return true;
         return !!car.foot && !car.doorOpen && z.inside !== inRoom(toLocal(z.up, car.x, car.z, _you));
     }
 
@@ -1739,6 +1749,15 @@ export class ZombieManager {
                 a.x -= (dx / d) * push * ka; a.z -= (dz / d) * push * ka;
                 b.x += (dx / d) * push * (1 - ka); b.z += (dz / d) * push * (1 - ka);
             }
+        }
+        // Nobody is shoved through a shut door or off the stairs.
+        for (const z of this.pool) {
+            if (!z.alive || !z.up || z.state === 'dying') continue;
+            const l = toLocal(z.up, z.x, z.z, _me);
+            if (l.z > STAIR_FOOT) continue;
+            holdOn(l, z.inside, z.up.open);
+            const at = toRender(z.up, l.x, l.z, _to);
+            z.x = at.x; z.z = at.z;
         }
     }
 

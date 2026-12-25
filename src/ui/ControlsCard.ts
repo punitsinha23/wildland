@@ -44,6 +44,7 @@ export function controlsCard(b: Bindings): HTMLElement {
             row('Scope, 2× (tap or hold, on foot)', b.aim),
             row('Guns away (run faster)', b.holster),
             row('Flashlight', b.torch),
+            row('Mouse pointer', b.cursor),
             row('Crouch (again: stand up)', b.crouch),
             row('Lie down (again: stand up)', b.prone),
             row('Mute', b.mute),

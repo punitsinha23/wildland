@@ -8,6 +8,7 @@ import { ColonyConfig, colonyPlots, hash01 as colonyHash, type ColonySite } from
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { BuildingPack } from '@/world/BuildingAssets';
 import type { Obstacle } from '@/world/Houses';
+import { wallLamp, type Lamps, type LampSpot } from '@/world/Lamps';
 import { clearSpots, colonyTowerSpots, type Watchtowers } from '@/world/Watchtowers';
 
 /** A settlement's own frame (WORLD): centre, and `u` along (ax, az), `v` across, (az, −ax). */
@@ -26,6 +27,8 @@ const fromFrame = (f: Frame, u: number, v: number) => ({ x: f.x + u * f.ax + v *
 class PlotBuildings {
     /** Building footprints (RENDER space) for zombie steering, refreshed by shift(). */
     readonly obstacles: Obstacle[] = [];
+    /** Lamps over some of the front doors (WORLD). */
+    readonly lamps: LampSpot[] = [];
     private group = new THREE.Group();
     private body: RAPIER.RigidBody;
     private geometries: THREE.BufferGeometry[] = [];
@@ -50,6 +53,8 @@ class PlotBuildings {
             const y = this.lowestGround(x, z, plot) - 0.05;
             q.setFromAxisAngle(up, yaw);
             m.compose(new THREE.Vector3(x - frame.x, y, z - frame.z), q, new THREE.Vector3(1, 1, 1));
+            const lamp = wallLamp(model, m, frame, yaw, x, z);
+            if (lamp) this.lamps.push(lamp);
             for (const part of model.parts) {
                 const g = part.geometry.clone().applyMatrix4(m);
                 const list = byMaterial.get(part.texture) ?? [];
@@ -128,6 +133,7 @@ export class TownBuildings {
         console.info(`[town] ${this.plots.length} buildings`);
     }
 
+    get lamps(): LampSpot[] { return this.inner.lamps; }
     /** Building footprints (RENDER space) for zombie steering. */
     get obstacles(): Obstacle[] { return this.inner.obstacles; }
     shift(): void { this.inner.shift(); }
@@ -150,8 +156,10 @@ export class ColonyBuildings {
     private pack: BuildingPack;
     /** Each colony's two watchtowers come and go with its houses. */
     private towers?: Watchtowers;
+    private lamps?: Lamps;
 
-    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack, towers?: Watchtowers) {
+    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack, towers?: Watchtowers, lamps?: Lamps) {
+        this.lamps = lamps;
         this.towers = towers;
         this.scene = scene;
         this.physics = physics;
@@ -174,7 +182,7 @@ export class ColonyBuildings {
         for (const [id, b] of this.built) {
             const [cx, cz] = id.split(':').slice(1).map(Number);
             const site = this.gen.colonyInCell(cx, cz)!;
-            if (Math.hypot(site.x - wx, site.z - wz) > hide) { b.dispose(); this.built.delete(id); this.towers?.remove(id); changed = true; }
+            if (Math.hypot(site.x - wx, site.z - wz) > hide) { b.dispose(); this.built.delete(id); this.towers?.remove(id); this.lamps?.set(id, []); changed = true; }
         }
         let next: ColonySite | null = null, nextD = show;
         for (const site of this.gen.coloniesNear(wx, wz, show)) {
@@ -184,6 +192,7 @@ export class ColonyBuildings {
         if (next) {
             const plots = ColonyBuildings.plots(next, this.models, this.gen.seedHash);
             this.built.set(next.id, new PlotBuildings(this.scene, this.physics, this.gen, this.origin, this.pack, plots, next, next.id));
+            this.lamps?.set(next.id, this.built.get(next.id)!.lamps);
             this.towers?.place(next.id, next, clearSpots(colonyTowerSpots(), plots));
             changed = true;
         }
@@ -196,7 +205,7 @@ export class ColonyBuildings {
     }
 
     dispose(): void {
-        for (const [id, b] of this.built) { b.dispose(); this.towers?.remove(id); }
+        for (const [id, b] of this.built) { b.dispose(); this.towers?.remove(id); this.lamps?.set(id, []); }
         this.built.clear();
         this.obstacles.length = 0;
     }

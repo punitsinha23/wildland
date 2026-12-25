@@ -67,6 +67,7 @@ import { propMaterial, type Props } from '@/gameplay/props/Props';
 import { Houses, type Obstacle } from '@/world/Houses';
 import { loadBuildings } from '@/world/BuildingAssets';
 import { ColonyBuildings, TownBuildings } from '@/world/TownBuildings';
+import { Lamps } from '@/world/Lamps';
 import { clearSpots, townTowerSpots, Watchtowers } from '@/world/Watchtowers';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
@@ -249,6 +250,8 @@ export class Game {
     private houses?: Houses;
     /** The town's buildings (along its streets, where you spawn); loaded in the background. */
     private town?: TownBuildings;
+    /** Street lamps on the power poles, and lamps on some of the houses. */
+    private lamps: Lamps;
     /** Two at each end of the town and of every colony: climb up, shut the door. */
     private towers?: Watchtowers;
     private colonies?: ColonyBuildings;
@@ -446,6 +449,7 @@ export class Game {
         // The world: start on a gentle trail near the world origin, ground built right away.
         this.world = new World(this.scene, this.physics, { ...WorldConfig, seed: o.seed });
         this.hud.minimap.setTerrain(this.world.generator);
+        this.lamps = new Lamps(this.scene, this.world.generator, this.world.origin, this.settings.postEffects ? 4 : 0);
         if (o.environmentModels) this.worldProps = new WorldProps(this.scene, this.physics, this.world.generator, this.world.origin, o.environmentModels);
         this.tunnels = new TunnelEntrances(this.scene, this.world.generator, this.world.origin);
         this.mountainTunnels = new MountainTunnels(this.scene, this.physics, this.world.generator, this.world.origin,
@@ -513,9 +517,10 @@ export class Game {
         loadBuildings()
             .then((pack) => {
                 this.town = new TownBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack);
+                this.lamps.set('town', this.town.lamps);
                 this.towers = new Watchtowers(this.scene, this.physics, this.world.generator, this.world.origin);
                 this.towers.place('town', this.world.generator.town, clearSpots(townTowerSpots(), this.town.plots));
-                this.colonies = new ColonyBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack, this.towers);
+                this.colonies = new ColonyBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack, this.towers, this.lamps);
             })
             .catch((err) => console.warn('Town: buildings failed to load:', err));
         this.scene.add(this.camera); // the hands and torch hang off it
@@ -2670,6 +2675,9 @@ export class Game {
     }
 
     private updateBag(playing: boolean): void {
+        if (this.input.consumePressed('cursor') && playing && this.lookControls.toggleCursor()) {
+            this.hud.toast(`Mouse pointer on — click the game or press ${keyLabel(this.input.bindings.cursor[0])} to aim again`, 2.6);
+        }
         const pressed = this.input.consumePressed('bag');
         this.bag.sync(this.carrying);
         if (this.leftBehind.length) {
@@ -2815,6 +2823,7 @@ export class Game {
             this.town?.shift();
             this.colonies?.shift();
             this.towers?.shift();
+            this.lamps.shift();
             this.explosions.shift(shift.dx, shift.dz);
             this.weapons.shift(shift.dx, shift.dz);
             this.rivals.shift(shift.dx, shift.dz);
@@ -2969,6 +2978,8 @@ export class Game {
         this.hands.setTorch(lights);
         this.sky.follow(this.me, this.fastAbout(ride));
         this.sky.centerOn(this.camera.position);
+        if (this.worldProps) this.lamps.set('poles', this.worldProps.lamps);
+        this.lamps.update(dt, this.time.elapsedReal, this.me, 1 - THREE.MathUtils.smoothstep(light, 0.3, 0.6), this.scene.fog as THREE.FogExp2);
         this.camera.getWorldDirection(this.bearingDir);
         const c = this.camera.position, f = this.bearingDir;
         this.audio?.setListener(c.x, c.y, c.z, f.x, f.y, f.z);

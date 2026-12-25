@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { ZombieManager, type ZombieContext, type ZombieType } from '@/gameplay/zombies/ZombieManager';
 import { OnFootConfig } from '@/config/OnFootConfig';
 import { WatchtowerConfig } from '@/world/Watchtowers';
-import { toLocal, toRender, type ClimbTower } from '@/world/TowerClimb';
+import { DOORSTEP, toLocal, toRender, type ClimbTower } from '@/world/TowerClimb';
 
 type Z = { alive: boolean; type: ZombieType; state: string; x: number; y: number; z: number; up: unknown; inside: boolean };
 const F = WatchtowerConfig.floor;
@@ -11,8 +11,8 @@ const F = WatchtowerConfig.floor;
 /** A tower (turned, so the frames matter) on flat ground, with the player at (lx, lz) in its frame. */
 function setup() {
     const cos = Math.cos(0.7), sin = Math.sin(0.7);
-    const tower: ClimbTower = { x: 20, y: 0, z: -10, cos, sin, open: false, ramp: { x: 0, z: 0, cos, sin, hx: 0.66, hz: 0.95 } };
-    Object.assign(tower.ramp, toRender(tower, 0.575, 3.15, { x: 0, z: 0 }));
+    const tower: ClimbTower = { x: 20, y: 0, z: -10, cos, sin, open: false, ramp: { x: 0, z: 0, cos, sin, hx: WatchtowerConfig.stairs.block.hx, hz: WatchtowerConfig.stairs.block.hz } };
+    Object.assign(tower.ramp, toRender(tower, WatchtowerConfig.stairs.block.x, WatchtowerConfig.stairs.block.z, { x: 0, z: 0 }));
     const zm = new ZombieManager(new THREE.Scene(), {}, { height: () => 0, slope: () => 0 }, 3);
     zm.spawning = false;
     zm.towers = [tower];
@@ -41,15 +41,16 @@ describe('someone up in a watchtower', () => {
     const crowd = (put: ReturnType<typeof setup>['put']) =>
         Array.from({ length: 16 }, (_, i) => put(i % 2 ? 'man' : 'woman', Math.sin(i * 1.3) * 12, Math.cos(i * 1.3) * 12));
 
-    it('they climb to the shut door and no further, and the rest surround the tower', () => {
+    it('two climb to the shut door and no further, and the rest surround the tower', () => {
         const { put, ctx, run, local } = setup();
         const all = crowd(put);
         const hurt = run(60, ctx(0.5, 0.4, F)); // right behind the door
         expect(hurt).toBe(0);
         expect(all.every((z) => z.state === 'chase')).toBe(true);
         const up = all.filter((z) => z.up), below = all.filter((z) => !z.up);
-        expect(up.length).toBe(5);
-        expect(Math.max(...up.map((z) => z.y))).toBeGreaterThan(F * 0.85);
+        expect(up.length).toBe(2);
+        for (const z of up) expect(local(z).z).toBeGreaterThan(DOORSTEP - 0.02); // no arm or shoulder through the door
+        expect(Math.max(...up.map((z) => z.y))).toBeGreaterThan(F * 0.75);
         expect(up.some((z) => z.inside)).toBe(false);
         for (const z of below) { expect(z.y).toBe(0); expect(Math.hypot(local(z).x, local(z).z)).toBeLessThan(6); }
         // On every side of it.
@@ -72,6 +73,25 @@ describe('someone up in a watchtower', () => {
         run(30, ctx(0, 25, 0));
         expect(all.filter((z) => z.up).length).toBe(0);
         expect(all.every((z) => z.y === 0)).toBe(true);
+    });
+
+    it('one chasing you past the tower gets round its stairs and legs', () => {
+        for (const [ax, az, bx, bz] of [[-4, 3, 5, 3], [4, 3, -5, 3], [0.5, -5, 0.5, 7], [0.5, 7, 0.5, -6], [-1.27, -5, -1.27, 6]]) {
+            const { tower, zm, put, ctx, run, local } = setup();
+            zm.obstacles = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => ({
+                ...toRender(tower, x * WatchtowerConfig.legs.x, z * WatchtowerConfig.legs.z, { x: 0, z: 0 }), cos: tower.cos, sin: tower.sin, hx: 0.2, hz: 0.2 }));
+            const z = put('man', ax, az);
+            run(12, ctx(bx, bz, 0));
+            expect(Math.hypot(local(z).x - bx, local(z).z - bz)).toBeLessThan(2.5);
+        }
+    });
+
+    it('they come down to you beside the stairs, not claw at you from up there', () => {
+        const { put, ctx, run } = setup();
+        const all = crowd(put);
+        run(40, ctx(0, 0, F));
+        run(20, ctx(2.4, 3, 0));
+        expect(all.every((z) => z.y < 0.55)).toBe(true);
     });
 
     it('one on the tower doesn\'t reach you under it', () => {

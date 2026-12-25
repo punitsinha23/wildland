@@ -4,10 +4,13 @@ import type { Group } from 'three';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { Obstacle } from '@/world/Houses';
+import { poleLamp, streetLamp, type LampSpot } from '@/world/Lamps';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fenceClear, RoadPropsConfig, roadPropsInCell, townProps, type PropModel, type PropSpot } from '@/world/RoadProps';
 import { newTerrainSample, type TerrainGenerator } from '@/world/TerrainGenerator';
 
+/** Street lights along the town's avenue, between its power poles (town frame): [u, side], clear of the cross streets, on the shoulder at ±`KERB` m. */
+const STREET_LIGHTS = [[-68, -1], [-44, 1], [-22, -1], [22, 1], [44, -1], [68, 1]] as const, KERB = 11;
 const CELL = 96;
 const LOAD_RADIUS = 520;
 /** Solid shapes per model: a box from the model's own bounds (shrunk a little: mirrors, bumpers), or a thin post. */
@@ -52,6 +55,8 @@ export class WorldProps {
     private centreZ = NaN;
     /** Wire tops (RENDER), their WORLD spot and the row they belong to: wires never join two rows. */
     private polePoints: { top: THREE.Vector3; wx: number; wz: number; row: string }[] = [];
+    /** Lamps on the poles in range (WORLD): all of the town's, one in three of the highway's. */
+    lamps: LampSpot[] = [];
     private crossSample = newTerrainSample();
     private gen: TerrainGenerator;
     private origin: FloatingOrigin;
@@ -75,7 +80,7 @@ export class WorldProps {
         if (gx === this.centreX && gz === this.centreZ) return;
         this.centreX = gx; this.centreZ = gz;
         this.group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); else if (o instanceof THREE.Mesh && o.name === 'world-prop-cable') o.geometry.dispose(); });
-        this.group.clear(); this.group.position.set(0, 0, 0); this.polePoints = [];
+        this.group.clear(); this.group.position.set(0, 0, 0); this.polePoints = []; this.lamps = [];
         if (this.body) this.physics.world.removeRigidBody(this.body);
         this.body = this.physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
         this.obstacles.length = 0;
@@ -128,7 +133,11 @@ export class WorldProps {
     }
 
     private addSpot(p: PropSpot): void {
-        if (p.model === 'electric_pole') this.addPoleAt(p.x, p.z, p.heading, 'road');
+        if (p.model === 'electric_pole') {
+            this.addPoleAt(p.x, p.z, p.heading, 'road');
+            // Its road is on the pole's right-hand side (roadPropsInCell puts it left of the heading).
+            if (poleLit(p.x, p.z)) this.addLamp(p.x, p.z, -Math.cos(p.heading), Math.sin(p.heading));
+        }
         else this.addModel(p.model, p.x, p.z, p.heading);
     }
 
@@ -177,6 +186,10 @@ export class WorldProps {
         if (this.addModel('electric_pole', wx, wz, yaw)) this.polePoints.push({ top: new THREE.Vector3(this.origin.toRenderX(wx), this.gen.height(wx, wz) + 7.4, this.origin.toRenderZ(wz)), wx, wz, row });
     }
 
+    private addLamp(wx: number, wz: number, dx: number, dz: number): void {
+        if (this.props.has('electric_pole')) this.lamps.push(poleLamp(wx, this.gen.height(wx, wz), wz, dx, dz));
+    }
+
     /** A fence panel along `heading`, unless any of it would stand on a road, street or trail. */
     private addFence(wx: number, wz: number, heading: number): void {
         if (fenceClear(this.gen, wx, wz, heading)) this.addModel('wooden_fence_building_farm', wx, wz, heading);
@@ -188,7 +201,14 @@ export class WorldProps {
         // Utility poles are explicitly tied to the town avenue so they are always visible there.
         for (const side of [-1, 1]) for (let u = -240; u <= 240; u += 80) {
             const p = at(u, side * 16);
-            if (Math.hypot(p.x - wx, p.z - wz) < LOAD_RADIUS) this.addPoleAt(p.x, p.z, t.yaw, `town${side}`);
+            if (Math.hypot(p.x - wx, p.z - wz) < LOAD_RADIUS) { this.addPoleAt(p.x, p.z, t.yaw, `town${side}`); this.addLamp(p.x, p.z, -side * t.az, side * t.ax); }
+        }
+        for (const [u, side] of STREET_LIGHTS) {
+            const p = at(u, side * KERB);
+            if (Math.hypot(p.x - wx, p.z - wz) > LOAD_RADIUS) continue;
+            const pos = new THREE.Vector3(this.origin.toRenderX(p.x), this.gen.height(p.x, p.z), this.origin.toRenderZ(p.z));
+            this.lamps.push(streetLamp(p.x, pos.y, p.z, -side * t.az, side * t.ax));
+            this.addSolid('electric_pole', pos, t.yaw, new THREE.Quaternion(), new THREE.Vector3(0.2, 6.5, 0.2));
         }
         // A broken, perimeter fence frames the empty edge of the settlement. Its end walls cross the
         // avenue and the back streets: addFence leaves those gaps open.
@@ -232,6 +252,9 @@ export class WorldProps {
         return false;
     }
 }
+
+/** One highway pole in three has a lamp (the same ones for everybody). */
+const poleLit = (x: number, z: number): boolean => Math.abs(Math.floor(x * 7.3) * 31 + Math.floor(z * 5.1) * 17) % 3 === 0;
 
 /** Merge a loaded model into one mesh per material, scaled to `size`, its long side turned to Z, standing on y = 0. */
 function prepare(source: Group, size: { length: number } | { height: number }): Prop {

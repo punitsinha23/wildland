@@ -32,7 +32,9 @@ export const WatchtowerConfig = {
     cabin: { hx: 1.35, hz: 1.09, wall: 0.25, sill: 4.23, roof: 5.36, roofTop: 5.67, eave: [1.61, 1.4] as const },
     legs: { x: 1.265, z: 0.975, half: 0.11 },
     /** The stairs: between these x, from the threshold (z) out to the foot of the ramp (z, a little past the last tread, so the ramp is no steeper than the walker can climb). */
-    stairs: { x0: 0.025, x1: 1.125, top: 1.09, foot: 4.1, rails: [-0.11, 1.22] as const },
+    stairs: { x0: 0.025, x1: 1.125, top: 1.09, foot: 4.1, rails: [-0.11, 1.22] as const,
+        /** What zombies on the ground walk round (tower frame): the whole flight and the leg beside it. */
+        block: { x: 0.685, z: 2.44, hx: 0.775, hz: 1.66 } },
     /** The door: its hinge (x, z), width, height; how far it opens (radians, inward) and how fast. */
     door: { hingeX: 1.16, z: 1.0, width: 1.2, height: 2.3, open: 1.5, speed: 2.4 },
     /** How near (m) to the middle of the doorway you open or close the door. */
@@ -245,7 +247,7 @@ export class Watchtowers {
         const door = box(C.door.width / 2, C.door.height / 2, 0.04, 0, 0, 0);
 
         const t: Tower = { root, hinge, body, door, x, y, z, yaw, open: 0, opening: false,
-            climb: { x, y, z, cos, sin, open: false, ramp: { x, z, cos, sin, hx: 0.66, hz: 0.95 } } };
+            climb: { x, y, z, cos, sin, open: false, ramp: { x, z, cos, sin, hx: C.stairs.block.hx, hz: C.stairs.block.hz } } };
         this.swing(t);
         return t;
     }
@@ -315,7 +317,7 @@ export class Watchtowers {
             t.root.position.set(x, t.y, z);
             t.body.setTranslation({ x, y: t.y, z }, false);
             const sin = Math.sin(t.yaw), cos = Math.cos(t.yaw);
-            const mid = (C.stairs.x0 + C.stairs.x1) / 2, low = C.stairs.foot - t.climb.ramp.hz;
+            const { x: mid, z: low } = C.stairs.block;
             t.climb.x = x; t.climb.z = z;
             t.climb.ramp.x = x + mid * cos + low * sin; t.climb.ramp.z = z - mid * sin + low * cos;
             this.climbs.push(t.climb);
