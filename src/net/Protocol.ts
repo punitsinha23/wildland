@@ -94,7 +94,8 @@ export type GameMsg =
     /** Own car, ~20×/s. `ts` is the sender's clock (ms); `s` is a packed CarState. */
     /** `v`: which vehicle it is, `n`: how often we've traded cars (a change: it's another car now), `f`: fuel 0..1. */
     /** `sh` (battle): shots fired and grenades thrown so far; when it goes up, the shooter shows on the others' maps for a while. */
-    | { k: 'car'; ts: number; s: number[]; v?: string; n?: number; f?: number; sh?: number }
+    /** `p`: 1 when this player's own game runs down the zombies their car hits (and sends 'zrun'): the host leaves those to them. */
+    | { k: 'car'; ts: number; s: number[]; v?: string; n?: number; f?: number; sh?: number; p?: number }
     /** Host → guests, 1×/s: time of day (hours), clock speed (DayNight.timeScale), rain 0..1, cloud cover 0..1 (optional: older hosts don't send it). */
     /** `zt`: battle only, seconds since the zone started (the host's clock; guests follow it). */
     | { k: 'env'; hour: number; timeScale: number; rain: number; cloud?: number; zt?: number }
@@ -117,6 +118,11 @@ export type GameMsg =
     | { k: 'kill'; type: string; x: number; y: number; z: number }
     /** Guest → host: bullets hit these zombies (slot, gen pairs), `n` each; fired from (x, z) WORLD. */
     | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number; /** In the head. */ head?: boolean; /** The gun, by its place in FOOT_GUN_IDS (+1): how the hit throws them. */ g?: number }
+    /**
+     * Guest → host: their car ran down these zombies (slot, gen, vx, vy, vz each: how they were
+     * thrown). They're already flying on the guest's screen; the host kills them the same way.
+     */
+    | { k: 'zrun'; z: number[] }
     /** Guest → host: their grenade / rocket went off at (x, z) WORLD with this radius. */
     | { k: 'zblast'; x: number; z: number; r: number }
     // --- pickups ---
@@ -181,6 +187,8 @@ export interface FootState {
     grounded: boolean; aiming: boolean; dead: boolean;
     /** Just came back: the zombies leave them alone for now. */
     safe?: boolean;
+    /** Up in a watchtower's cabin with its door open: the zombies can get in (left out: it's shut). */
+    doorOpen?: boolean;
     /** 0 none, 1 M4, 2 pistol. */
     gun: number;
     /** 0..1, or -1 when not reloading. */
@@ -189,6 +197,8 @@ export interface FootState {
     shots: number; throws: number;
     /** Not on foot but the passenger in this player's car. */
     ride?: number;
+    /** Crouching or lying down (left out: standing). */
+    stance?: 'crouch' | 'prone';
 }
 export const FOOT_COUNT = 1000;
 
@@ -205,7 +215,7 @@ export function packCar(c: CarState): number[] {
         // On foot: more numbers after the car's (an older page just ignores them).
         ...(f ? [
             round(f.x, 2), round(f.y, 2), round(f.z, 2), round(f.yaw, 3), round(f.pitch, 3), round(f.vx, 2), round(f.vz, 2),
-            (f.grounded ? 1 : 0) + (f.aiming ? 2 : 0) + (f.dead ? 4 : 0) + (f.safe ? 8 : 0), f.gun, round(f.reload, 2), f.shots, f.throws, f.ride ?? 0,
+            (f.grounded ? 1 : 0) + (f.aiming ? 2 : 0) + (f.dead ? 4 : 0) + (f.safe ? 8 : 0) + (f.stance === 'crouch' ? 16 : f.stance === 'prone' ? 32 : 0) + (f.doorOpen ? 64 : 0), f.gun, round(f.reload, 2), f.shots, f.throws, f.ride ?? 0,
         ] : []),
     ];
 }
@@ -216,7 +226,8 @@ export function unpackCar(s: unknown): CarState | null {
     const [x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health, ...f] = s as number[];
     const foot = f.length < 12 ? null : {
         x: f[0], y: f[1], z: f[2], yaw: f[3], pitch: f[4], vx: f[5], vz: f[6],
-        grounded: (f[7] & 1) > 0, aiming: (f[7] & 2) > 0, dead: (f[7] & 4) > 0, ...((f[7] & 8) > 0 ? { safe: true } : {}), gun: f[8], reload: f[9], shots: f[10], throws: f[11], ...(f[12] > 0 ? { ride: f[12] } : {}),
+        grounded: (f[7] & 1) > 0, aiming: (f[7] & 2) > 0, dead: (f[7] & 4) > 0, ...((f[7] & 8) > 0 ? { safe: true } : {}), ...((f[7] & 64) > 0 ? { doorOpen: true } : {}), gun: f[8], reload: f[9], shots: f[10], throws: f[11], ...(f[12] > 0 ? { ride: f[12] } : {}),
+        ...((f[7] & 16) > 0 ? { stance: 'crouch' as const } : (f[7] & 32) > 0 ? { stance: 'prone' as const } : {}),
     };
     return { x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health, foot };
 }

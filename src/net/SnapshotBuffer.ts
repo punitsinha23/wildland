@@ -1,7 +1,7 @@
 import type { CarState } from '@/net/Protocol';
 
 /** How far behind the newest snapshot a friend's car is drawn at least (ms): smooth through jitter and a lost packet. */
-export const INTERP_DELAY_MS = 110;
+export const INTERP_DELAY_MS = 80;
 /** On a jittery connection it's drawn further behind, up to this (ms). */
 export const MAX_INTERP_DELAY_MS = 400;
 /** How fast the drawing delay may change: 0.1 = playback runs at 90–110 % speed while it adjusts. */
@@ -59,6 +59,24 @@ export class SnapshotBuffer {
         if (last && ts <= last.t) return;
         this.snaps.push({ t: ts, s });
         if (this.snaps.length > 40) this.snaps.shift();
+    }
+
+    /**
+     * The freshest guess at where the car is right now (not where it's drawn, which is a moment
+     * behind for smoothness): the newest snapshot carried on along its velocity for as long as it's
+     * been on its way (at most MAX_EXTRAPOLATE_MS). For what has to be quick, like zombies hitting it.
+     */
+    newest(now: number, out: CarState): boolean {
+        const last = this.snaps[this.snaps.length - 1];
+        if (!last || this.offset === null) return false;
+        const ahead = Math.max(0, Math.min(now - this.offset - last.t, MAX_EXTRAPOLATE_MS)) / 1000;
+        Object.assign(out, last.s);
+        out.x += last.s.vx * ahead;
+        out.y += last.s.vy * ahead;
+        out.z += last.s.vz * ahead;
+        const f = last.s.foot;
+        out.foot = f ? { ...f, x: f.x + f.vx * ahead, z: f.z + f.vz * ahead } : null;
+        return true;
     }
 
     /** Where the car is at `now` (our clock), into `out`; false if there's nothing yet. */

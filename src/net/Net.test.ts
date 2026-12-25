@@ -37,6 +37,17 @@ describe('snapshot interpolation', () => {
         expect(out.x).toBeCloseTo((500 - INTERP_DELAY_MS) / 50, 1);
     });
 
+    it('knows where the car is now, not just where it\'s drawn: the newest snapshot, carried on', () => {
+        const b = new SnapshotBuffer();
+        const lag = 5000;
+        for (let i = 0; i <= 10; i++) b.push(i * 50, { ...car(i), vx: 20 }, i * 50 + lag + 40);
+        const drawn = emptyCar(), now = emptyCar();
+        b.sample(500 + lag + 40 + 30, drawn);
+        expect(b.newest(500 + lag + 40 + 30, now)).toBe(true);
+        expect(now.x).toBeCloseTo(10 + 20 * 0.03, 2); // 30 ms on from the newest at 20 m/s
+        expect(now.x).toBeGreaterThan(drawn.x + 1);
+    });
+
     it('rides out jitter without going backwards', () => {
         const b = new SnapshotBuffer();
         const out = emptyCar();
@@ -134,6 +145,10 @@ describe('a paused friend', () => {
 describe('sharing cars', () => {
     it('a passenger says whose car they are in', () => {
         const foot: FootState = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, vx: 0, vz: 0, grounded: true, aiming: false, dead: false, safe: true, gun: 0, reload: -1, shots: 0, throws: 0, ride: 3 };
+        expect(unpackCar(packCar({ ...emptyCar(), foot }))!.foot).toEqual(foot);
+    });
+    it('a player up in a watchtower says whether its door is open', () => {
+        const foot: FootState = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, vx: 0, vz: 0, grounded: true, aiming: false, dead: false, doorOpen: true, gun: 0, reload: -1, shots: 0, throws: 0, stance: 'crouch' };
         expect(unpackCar(packCar({ ...emptyCar(), foot }))!.foot).toEqual(foot);
     });
     it('a traded car arrives whole, and a garbled one not at all', () => {

@@ -324,15 +324,70 @@ describe('multiplayer horde', () => {
         expect(guest.pool[a].type).toBe('man');
         expect(guest.pool.filter((p) => p.alive)).toHaveLength(1);
         expect(guest.zm.sameZombie(a, host.zm.genOf(a))).toBe(true);
-        // It walks on; the guest glides after it.
-        host.pool[a].x = 7;
-        guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
-        for (let i = 0; i < 60; i++) guest.zm.mirror(1 / 60, new THREE.Vector3());
-        expect(guest.pool[a].x).toBeCloseTo(7, 1);
+        // It walks on (5 m/s, a snapshot every 0.1 s), then stops; the guest keeps up, carrying it on
+        // between snapshots, and ends where it stopped.
+        for (const [x, still] of [[5.5, 0], [6, 0], [6.5, 0], [7, 0], [7, 1], [7, 1], [7, 1], [7, 1]]) {
+            host.pool[a].x = x;
+            guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
+            for (let i = 0; i < 6; i++) guest.zm.mirror(1 / 60, new THREE.Vector3());
+            if (!still) expect(Math.abs(Number(guest.pool[a].x) - (x + 0.5))).toBeLessThan(0.45); // with it, not a step behind
+        }
+        for (let i = 0; i < 30; i++) guest.zm.mirror(1 / 60, new THREE.Vector3());
+        expect(Number(guest.pool[a].x)).toBeCloseTo(7, 1);
         // Gone on the host → gone on the guest.
         host.pool[a].alive = false;
         guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
         expect(guest.pool[a].alive).toBe(false);
+    });
+
+    it('a guest\'s car runs a zombie down at once on their screen; the host does it when told, not before', () => {
+        const host = setup(), guest = setup();
+        const id = (v: number) => v;
+        const a = host.put('man', 0, 2.4, 'chase');
+        guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
+        // The guest's car at the origin, heading +Z at 15 m/s: the zombie is right at its bumper.
+        const car = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 15 };
+        const r = emptyReport(), hurt = { damage: 0, slowdown: 0, attackers: 0, contacts: [] };
+        const claim = guest.zm.predictRunOver(car, guest.ctx(), r, hurt);
+        expect(claim.length).toBe(5);
+        expect(claim[0]).toBe(a);
+        expect(guest.pool[a].state).toBe('dying');
+        expect(hurt.slowdown).toBeGreaterThan(0);
+        expect(r.hits.length).toBe(1);
+        // The host's next snapshots (it doesn't know yet) leave the falling body alone, and it flies on.
+        const z0 = Number(guest.pool[a].z);
+        for (let i = 0; i < 3; i++) {
+            guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
+            for (let k = 0; k < 6; k++) guest.zm.mirror(1 / 60, new THREE.Vector3(), guest.ctx());
+        }
+        expect(guest.pool[a].alive).toBe(true);
+        expect(guest.pool[a].state).toBe('dying');
+        expect(Number(guest.pool[a].z)).toBeGreaterThan(z0 + 1);
+        // The host, with that car as a friend's that sees to its own run-overs, doesn't kill it itself…
+        const friend = { ...car, predicts: true };
+        for (let i = 0; i < 3; i++) host.zm.update(1 / 60, { ...host.ctx(), car: new THREE.Vector3(50, 0, 0), others: [friend] });
+        expect(host.zm.sameZombie(a, claim[1])).toBe(true);
+        // …until the claim comes: then it does, thrown the same way.
+        const hr = emptyReport();
+        expect(host.zm.runOver(claim[0], claim[1], claim[2], claim[3], claim[4], host.ctx(), hr)).toBe(true);
+        expect(hr.kills.length).toBe(1);
+        expect(host.zm.runOver(claim[0], claim[1], claim[2], claim[3], claim[4], host.ctx(), emptyReport())).toBe(false); // not twice
+    });
+
+    it('a guest\'s sure kill shot drops the zombie at once; a shot it might live through waits for the host', () => {
+        const host = setup(), guest = setup();
+        const id = (v: number) => v;
+        const a = host.put('man', 0, 10, 'chase'), b = host.put('woman', 3, 10, 'chase');
+        guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
+        const r = emptyReport();
+        expect(guest.zm.predictShot(a, 0, 0, 1, true, guest.ctx(), r)).toBe(true); // in the head
+        expect(guest.pool[a].state).toBe('dying');
+        expect(r.headshots.length).toBe(1);
+        // A body shot into a healthy one: it might take more, so the host decides…
+        expect(guest.zm.predictShot(b, 0, 0, 1, false, guest.ctx(), emptyReport())).toBe(false);
+        expect(guest.pool[b].state).not.toBe('dying');
+        // …but enough bullets for the toughest kind surely kill it.
+        expect(guest.zm.predictShot(b, 0, 0, GameplayConfig.zombies.bulletsMax, false, guest.ctx(), emptyReport())).toBe(true);
     });
 
     it('a guest who becomes host takes over the zombies where they stand, and they come for it', () => {

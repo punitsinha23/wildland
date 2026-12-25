@@ -282,6 +282,13 @@ export const OnFootConfig = {
     radius: 0.32,
     height: 1.8,
     eyeHeight: 1.6,
+    /**
+     * Crouching and lying down: how tall the body is then (m), where the eyes are, and how fast you
+     * go (no running). The eyes get there in about 1/`settle` s.
+     */
+    crouch: { height: 1.15, eye: 1.02, speed: 1.9 },
+    prone: { height: 0.66, eye: 0.36, speed: 0.75 },
+    settle: 9,
     /** Deepest water you can wade into (m above the feet). */
     wadeDepth: 1.1,
     fov: 70,

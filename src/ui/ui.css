@@ -291,6 +291,7 @@ kbd {
 .tc-fire { right: var(--edge-r); bottom: calc(var(--edge-b) + var(--u) * 1.15 + var(--gap)); }
 .tc-grenade { right: calc(var(--edge-r) + var(--u) * 1.15 + var(--gap)); bottom: calc(var(--edge-b) + var(--u) * 1.15 + var(--gap)); }
 .tc-jump { right: calc(var(--edge-r) + var(--u) * 1.55 + var(--gap)); bottom: var(--edge-b); }
+.tc-stance { right: calc(var(--col) + var(--u) * 0.84 + var(--gap)); bottom: var(--edge-b); width: calc(var(--u) * 0.84); height: calc(var(--u) * 0.84); }
 .on-foot .tc-fire { bottom: var(--edge-b); width: calc(var(--u) * 1.5); height: calc(var(--u) * 1.5); }
 /* The scope: over jump, in reach of the thumb that aims. */
 .tc-scope { right: calc(var(--edge-r) + var(--u) * 0.98 + var(--gap)); bottom: calc(var(--edge-b) + var(--u) * 1.5 + var(--gap)); width: calc(var(--u) * 0.88); height: calc(var(--u) * 0.88); }

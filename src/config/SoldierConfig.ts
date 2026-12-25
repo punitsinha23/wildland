@@ -30,6 +30,10 @@ export const SoldierConfig = {
     maxStep: 0.4,
     throwSeconds: 0.75,
     fallSeconds: 0.9,
+    /** Crouching: how far the hips come down (m) and the body leans forward (radians). Lying down: the hips' height off the ground (m). */
+    squat: 0.36,
+    squatLean: 0.36,
+    proneHips: 0.17,
     /** The gun comes up to the shoulder when you shoot, and stays up this long (s). */
     aimAfterShot: 1.6,
     /**

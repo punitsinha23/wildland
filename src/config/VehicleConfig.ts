@@ -127,6 +127,22 @@ export const VehicleConfig = {
         speedFalloff: 0.045,     // higher = less steering at speed
     },
 
+    /**
+     * Arcade cornering assist. At speed the tyres' cornering cap (tire.maxLateralAccel) would make
+     * a bend take ages (at 100 km/h, 9 m/s² is a quarter turn in 5 s). With the wheel turned, this
+     * spins the body towards a turn rate of `lateralAccel` / speed (at most `maxRate`) and turns the
+     * car's motion with its nose: both at the centre of mass, so it adds no roll and can't tip the
+     * car over. Fades in between `minSpeed` and `fullSpeed`; off with the handbrake (drifts stay).
+     */
+    cornering: {
+        minSpeed: 9,             // m/s (~32 km/h)
+        fullSpeed: 18,           // m/s (~65 km/h)
+        lateralAccel: 19,        // m/s² of turning it allows at full lock
+        maxRate: 1.1,            // rad/s
+        spin: 7,                 // rad/s² it may add to the turn rate
+        follow: 5,               // per second: how fast the motion swings round to where the nose points
+    },
+
     air: {
         downforce: 1.2,          // N per (m/s)^2, only with wheels on the ground
         groundAngularDamping: 0.5,

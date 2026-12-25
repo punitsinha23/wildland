@@ -177,6 +177,30 @@ describe('walking', () => {
         expect(Math.abs(w.position.y - OnFootConfig.height / 2 - world.heightAt(w.position.x, w.position.z))).toBeLessThan(0.35);
     }, 20_000);
 
+    it('crouching and lying down: eyes lower, slower, no running or jumping; can\'t stand up under something low', () => {
+        const { physics, x, z, stand, run, camera } = setup();
+        const w = stand(x + 4, z);
+        run(w, 1);
+        const eyes = camera.position.y - w.feet;
+        for (const [stance, cfg] of [['crouch', OnFootConfig.crouch], ['prone', OnFootConfig.prone]] as const) {
+            const feet = w.feet;
+            expect(w.setStance(stance)).toBe(true);
+            expect(Math.abs(w.feet - feet)).toBeLessThan(0.05); // the feet stay put
+            const a = w.position.clone();
+            run(w, 2, { forward: 1, run: true, jump: true });
+            expect(camera.position.y - w.feet).toBeLessThan(eyes * (stance === 'crouch' ? 0.75 : 0.35));
+            expect(w.position.z - a.z).toBeLessThan(cfg.speed * 2 + 0.3);
+            expect(w.position.z - a.z).toBeGreaterThan(cfg.speed * 1.2);
+            expect(w.grounded).toBe(true);
+        }
+        // A slab 0.9 m over the feet: lying under it, there's no getting up (nor to a crouch).
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(2, 0.1, 2).setTranslation(w.position.x, w.feet + 1.0, w.position.z));
+        run(w, 0.1);
+        expect(w.setStance('stand')).toBe(false);
+        expect(w.setStance('crouch')).toBe(false);
+        expect(w.stance).toBe('prone');
+    }, 20_000);
+
     it('empty-handed it gets faster and faster, and stopping ends the sprint', () => {
         const { x, z, stand, run } = setup();
         const w = stand(x + 4, z);

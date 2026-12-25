@@ -117,6 +117,35 @@ export class VehiclePhysics {
         this.body.applyTorqueImpulse(_imp.copy(_fwd).multiplyScalar(accel * rollInertia * fade * dt), true);
     }
 
+    /**
+     * Cornering assist (config.cornering): at speed, with the wheel turned, spin the body up to the
+     * turn rate asked for and swing the motion round after the nose. Impulses at the centre of mass
+     * and about the car's up axis only: no roll. Uses _up/_fwd/_right from this step.
+     */
+    private applyCorneringAssist(controls: ControlState, dt: number): void {
+        const cc = this.config.cornering;
+        if (!cc || controls.handbrake || this.groundedWheels < 3 || Math.abs(controls.steer) < 0.05) return;
+        const speed = this.speed; // forward speed (m/s); reversing is left alone
+        const fade = THREE.MathUtils.clamp((speed - cc.minSpeed) / Math.max(0.1, cc.fullSpeed - cc.minSpeed), 0, 1);
+        if (fade <= 0 || _up.y < 0.5) return;
+        const body = this.body, c = this.config.chassis, m = this.config.mass;
+        // The turn rate asked for (positive steer turns about +up, as the wheels do).
+        const want = controls.steer * Math.min(cc.maxRate, cc.lateralAccel / Math.max(speed, 1)) * fade;
+        const av = body.angvel(), yaw = av.x * _up.x + av.y * _up.y + av.z * _up.z;
+        const short = want - yaw;
+        // Only ever towards the turn asked for, never braking a turn that's already faster.
+        if (Math.sign(short) === Math.sign(want)) {
+            const add = Math.sign(short) * Math.min(Math.abs(short), cc.spin * dt);
+            const w = c.halfWidth * 2, l = c.halfLength * 2;
+            const yawInertia = (m / 12) * (w * w + l * l) * this.config.inertiaScale;
+            body.applyTorqueImpulse(_imp.copy(_up).multiplyScalar(add * yawInertia), true);
+        }
+        // The motion follows the nose: take out part of the sideways speed, at the centre of mass.
+        const v = body.linvel(), side = v.x * _right.x + v.y * _right.y + v.z * _right.z;
+        const k = (1 - Math.exp(-cc.follow * dt)) * fade;
+        body.applyImpulse(_imp.copy(_right).multiplyScalar(-side * m * k), true);
+    }
+
     /** Whether the weakest tire's friction can hold the car on the current slope. */
     private canHoldSlope(): boolean {
         let mu = Infinity;
@@ -306,6 +335,7 @@ export class VehiclePhysics {
         }
 
         this.applyRollAssist(speedMag, dt);
+        this.applyCorneringAssist(controls, dt);
 
         // In the air: extra rotational damping plus a little arcade control.
         const airborne = this.groundedWheels === 0;

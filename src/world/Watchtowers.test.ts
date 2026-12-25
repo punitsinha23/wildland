@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clearSpots, colonyTowerSpots, towerBox, townTowerSpots, WatchtowerConfig } from '@/world/Watchtowers';
+import { clearSpots, colonyTowerSpots, inCabin, towerBox, townTowerSpots, WatchtowerConfig } from '@/world/Watchtowers';
 import { HighwayConfig, TownConfig } from '@/world/TerrainGenerator';
 import { ColonyConfig } from '@/world/ColonyPlacement';
 import type { Plot } from '@/world/TownLayout';
@@ -55,5 +55,12 @@ describe('watchtowers', () => {
         const s = WatchtowerConfig.stairs;
         const angle = Math.atan2(WatchtowerConfig.floor, s.foot - s.top) * 180 / Math.PI;
         expect(angle).toBeLessThan(48); // Walker: setMaxSlopeClimbAngle(48°)
+    });
+
+    it('knows the cabin from the stairs and from underneath', () => {
+        const up = WatchtowerConfig.floor;
+        expect(inCabin(0, 0, up)).toBe(true);
+        expect(inCabin(0.6, 1.3, up)).toBe(false); // the top of the stairs, outside the door
+        expect(inCabin(0, 0, 0)).toBe(false);
     });
 });

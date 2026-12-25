@@ -82,7 +82,7 @@ import { Hands, flashTexture } from '@/onfoot/Hands';
 import { LookControls } from '@/onfoot/LookControls';
 import { Stamina } from '@/onfoot/Stamina';
 import { NearDeath } from '@/onfoot/NearDeath';
-import { Walker } from '@/onfoot/Walker';
+import { Walker, type Stance } from '@/onfoot/Walker';
 import { ShoulderCam } from '@/onfoot/ShoulderCam';
 import { Soldier } from '@/onfoot/Soldier';
 import { SoldierConfig } from '@/config/SoldierConfig';
@@ -414,6 +414,11 @@ export class Game {
     private netGrabs: HordeContact[] = [];
     private netGrabsAt = 0;
     private lastSnapshotAt = 0;
+    /**
+     * Guest: blood we've already shown for kills we made here before the host knew (WORLD x, z,
+     * and when, performance.now ms). The host's gore for the same kills comes a moment later: skipped.
+     */
+    private predicted: { x: number; z: number; t: number }[] = [];
 
     constructor(o: GameOptions) {
         this.settings = o.settings;
@@ -657,6 +662,8 @@ export class Game {
             grounded: w.grounded, aiming: this.footAiming, dead: this.down, safe: this.shielded || this.riding !== null, // a passenger: they go for the car
             ...(this.riding !== null ? { ride: this.riding } : {}),
             gun: guns.holstered ? 0 : FOOT_GUN_IDS.indexOf(guns.gun.id) + 1, reload: guns.reloadProgress ?? -1, shots: this.footShots, throws: this.footThrows,
+            ...(w.stance !== 'stand' ? { stance: w.stance } : {}),
+            ...(this.towerOpen ? { doorOpen: true } : {}),
         };
     }
 
@@ -705,6 +712,7 @@ export class Game {
                 if (this.runsHorde) return;
                 const f = m;
                 for (let i = 0; i + 5 <= f.hits.length; i += 5) {
+                    if (this.seenHere(f.hits[i], f.hits[i + 2])) continue;
                     const x = rx(f.hits[i]), y = f.hits[i + 1], z = rz(f.hits[i + 2]);
                     this.blood.hit(x, y, z, f.hits[i + 3], f.hits[i + 4]);
                     this.audio?.hitZombie(x, y + 1, z, Math.min(1, Math.hypot(f.hits[i + 3], f.hits[i + 4]) / 15 + 0.3));
@@ -714,7 +722,7 @@ export class Game {
                     this.blood.wound(x, y, z, f.wounds[i + 3], f.wounds[i + 4]);
                     this.audio?.hitZombie(x, y, z, 0.4);
                 }
-                for (let i = 0; i + 2 <= f.lands.length; i += 2) this.blood.pool(rx(f.lands[i]), rz(f.lands[i + 1]));
+                for (let i = 0; i + 2 <= f.lands.length; i += 2) if (!this.seenHere(f.lands[i], f.lands[i + 1], 6, true)) this.blood.pool(rx(f.lands[i]), rz(f.lands[i + 1]));
                 for (let i = 0; i + 3 <= f.booms.length; i += 3) this.detonate(rx(f.booms[i]), f.booms[i + 1], rz(f.booms[i + 2]), 'crawler');
                 // Someone else's grenade: the fireball (its zombies are already in hits).
                 const nades = Array.isArray(f.nades) ? f.nades : [];
@@ -836,6 +844,17 @@ export class Game {
                 // The host called the battle: results for everyone.
                 if (from !== this.net?.session.room?.hostId || !Array.isArray(m.order)) return;
                 this.finishBattle(m.order.filter((id): id is number => typeof id === 'number'));
+                return;
+            }
+            case 'zrun': {
+                // A guest's car ran these down (already flying on their screen): the same here. The kills are theirs.
+                if (!this.net?.isHost || !this.zombies || !this.zctx || !Array.isArray(m.z)) return;
+                const r = emptyReport();
+                for (let i = 0; i + 5 <= m.z.length && i < 100; i += 5) {
+                    const [slot, gen, vx, vy, vz] = m.z.slice(i, i + 5);
+                    if ([slot, gen, vx, vy, vz].every(Number.isFinite)) this.zombies.runOver(slot, gen, vx, vy, vz, this.zctx, r);
+                }
+                this.handleZombieReport(r, from);
                 return;
             }
             case 'zblast': {
@@ -1701,7 +1720,7 @@ export class Game {
         const o = this.world.origin;
         this.camera.getWorldDirection(this.bearingDir);
         this.zctx = {
-            car: this.me, carYaw: walker?.yaw ?? this.vehicle.yaw, carVX: body.x, carVZ: body.z, onFoot: walker !== null, safe: this.shielded || this.riding !== null,
+            car: this.me, carYaw: walker?.yaw ?? this.vehicle.yaw, carVX: body.x, carVZ: body.z, onFoot: walker !== null, safe: this.shielded || this.riding !== null, doorOpen: this.towerOpen,
             viewYaw: Math.atan2(this.bearingDir.x, this.bearingDir.z),
             night: 1 - this.dayNight.state.daylight, runTime: this.stats.time, nights: this.stats.nights,
             ...difficulty(this.stats.nights),
@@ -1832,6 +1851,48 @@ export class Game {
      * Turn what zombies did (to the truck, or to bullets and blasts) into gore, sound,
      * coins, drops and damage. The same for every cause of death.
      */
+    /**
+     * Guest: what our own kills (run down, or shot dead) did here before the host knew: the gore and
+     * the sounds. The kills themselves are counted when the host's 'kill' comes, as always.
+     */
+    private showPredicted(r: ZombieReport): void {
+        const o = this.world.origin, now = performance.now();
+        const note = (x: number, z: number) => this.predicted.push({ x: o.toWorldX(x), z: o.toWorldZ(z), t: now });
+        for (const h of r.hits) {
+            this.blood.hit(h.x, h.y, h.z, h.vx, h.vz);
+            this.audio?.hitZombie(h.x, h.y + 1, h.z, Math.min(1, Math.hypot(h.vx, h.vz) / 15 + 0.3));
+            note(h.x, h.z);
+        }
+        for (const h of r.headshots) { this.blood.head(h.x, h.y, h.z, h.dx, h.dz); this.audio?.hitZombie(h.x, h.y, h.z, 1); note(h.x, h.z); }
+        for (const s of r.spurts) this.blood.spurt(s.x, s.y, s.z, s.force, this.time.frameDt);
+        for (const l of r.landings) this.blood.pool(l.x, l.z);
+        for (const m of r.smears) this.blood.smear(m.x, m.z, m.yaw, 1.4, 0.7);
+        for (const k of r.kills) this.predicted.push({ x: k.x, z: k.z, t: now }); // where its body will land, near enough
+    }
+
+    /** Guest: our bullets in these zombies; any surely killed die here now (the host still gets the shot). */
+    private predictShots(handles: number[], fromX: number, fromZ: number, n: number, head: (handle: number) => boolean, hit?: ZombieHit): Set<number> {
+        const o = this.world.origin, ctx = { toWorldX: (x: number) => o.toWorldX(x), toWorldZ: (z: number) => o.toWorldZ(z) };
+        const r = emptyReport(), dead = new Set<number>();
+        for (const h of handles) if (this.zombies!.predictShot(h, fromX, fromZ, n, head(h), ctx, r, hit)) dead.add(h);
+        this.showPredicted(r);
+        for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
+        return dead;
+    }
+
+    /**
+     * Guest: the host's gore at (x, z) WORLD is for a kill we've already shown here (within `near` m,
+     * in the last 1.5 s)? Then it's skipped. `keep`: a match stays, for the body's landing pool too.
+     */
+    private seenHere(x: number, z: number, near = 2.5, keep = false): boolean {
+        const now = performance.now();
+        this.predicted = this.predicted.filter((p) => now - p.t < 1500);
+        const i = this.predicted.findIndex((p) => Math.hypot(p.x - x, p.z - z) < near);
+        if (i < 0) return false;
+        if (!keep) this.predicted.splice(i, 1);
+        return true;
+    }
+
     private handleZombieReport(r: ZombieReport, by?: number): void {
         this.net?.queueFx(r);
         for (const h of r.hits) this.blood.hit(h.x, h.y, h.z, h.vx, h.vz);
@@ -1888,7 +1949,25 @@ export class Game {
      * and let the ones the host says are touching us push on the truck.
      */
     private mirrorZombies(dt: number): void {
-        const r = this.zombies!.mirror(dt, this.me);
+        const o = this.world.origin, ctx = { toWorldX: (x: number) => o.toWorldX(x), toWorldZ: (z: number) => o.toWorldZ(z) };
+        const r = this.zombies!.mirror(dt, this.me, ctx);
+        // Our own car running them down: they fly now, here; the host hears of it after.
+        if (!this.walker && this.riding === null && dt > 0 && this._state === 'playing' && this.net) {
+            const v = this.vehicle.body.linvel(), p = this.vehicle.root.position;
+            const hurt = { damage: 0, slowdown: 0, attackers: 0, contacts: [] };
+            const claims = this.zombies!.predictRunOver({ x: p.x, y: p.y, z: p.z, yaw: this.vehicle.yaw, vx: v.x, vz: v.z }, ctx, r, hurt);
+            if (claims.length) {
+                this.net.session.send({ k: 'zrun', z: claims }, this.net.session.room?.hostId);
+                if (hurt.slowdown > 0) {
+                    this.followCam.shake(Math.min(0.55, 0.18 + Math.hypot(v.x, v.z) * 0.01));
+                    const k = Math.max(0.5, 1 - hurt.slowdown);
+                    this.vehicle.body.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, true);
+                }
+                this.hurtLocal(hurt.damage, true);
+                this.bloodyTires = BLOODY_TIRE_METRES;
+            }
+        }
+        this.showPredicted(r);
         for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
         this.feelTheBrute(r);
         const fresh = performance.now() - this.netGrabsAt < 300;
@@ -2134,10 +2213,11 @@ export class Game {
                 const def = this.weapons.weapon;
                 const dx = target ? target.x - from.x : Math.sin(this.vehicle.yaw);
                 const dz = target ? target.z - from.z : Math.cos(this.vehicle.yaw);
-                const ids: number[] = [];
-                for (const handle of this.zombies.findTargets(from.x, from.z, dx, dz, def.range, 1 + (def.pierce ?? 0))) ids.push(handle, this.zombies.genOf(handle));
+                const ids: number[] = [], handles = this.zombies.findTargets(from.x, from.z, dx, dz, def.range, 1 + (def.pierce ?? 0));
+                for (const handle of handles) ids.push(handle, this.zombies.genOf(handle));
                 const o = this.world.origin;
                 if (ids.length) this.net!.session.send({ k: 'zshoot', ids, n: Math.max(1, def.damage), x: Math.round(o.toWorldX(car.x) * 10) / 10, z: Math.round(o.toWorldZ(car.z) * 10) / 10 }, this.net!.session.room?.hostId);
+                this.predictShots(handles, car.x, car.z, Math.max(1, def.damage), () => false);
             } else if (this.aimHandle >= 0 && this.zombies && this.zctx) {
                 const r = emptyReport();
                 const from = this.weapons.muzzlePosition(new THREE.Vector3());
@@ -2230,8 +2310,8 @@ export class Game {
         if (this.riding !== null) return Math.abs(this.ridden?.ride?.speed ?? 0) < 1 ? use('to get out') : [];
         if (this.walker) {
             const door = this.doorNear();
-            if (door) return [this.touch ? { icon: 'car', before: `Tap the car button to ${door.open ? 'close' : 'open'} the door` }
-                : { icon: 'car', before: 'Press', key: keyLabel(this.input.bindings.enterExit[0]), after: `to ${door.open ? 'close' : 'open'} the door` }];
+            if (door) return [this.touch ? { icon: 'door', before: `Tap the door button to ${door.open ? 'close' : 'open'} the door` }
+                : { icon: 'door', before: 'Press', key: keyLabel(this.input.bindings.enterExit[0]), after: `to ${door.open ? 'close' : 'open'} the door` }];
             const at = this.reachableCar();
             if (!at) return [];
             if (at instanceof RemotePlayer) {
@@ -2816,6 +2896,7 @@ export class Game {
             if (this.walker) this.obstacles.push(this.parkedCar()); // they walk round it
             this.found.obstacles(this.obstacles);
             this.zombies.obstacles = this.obstacles;
+            this.zombies.towers = this.towers?.climbs ?? [];
         }
         if (playing && !this.net) this.updateRivals(simDt); // multiplayer: your friends are the rivals
         if (playing) this.survival(simDt, carWX, carWZ);
@@ -2921,7 +3002,9 @@ export class Game {
             this.weapons.hasEquippedWeapon ? this.weapons.equippedAmmoCount : null,
             this.weapons.grenades,
         );
-        this.touch?.setOnFoot(guns !== null, afoot ? this.reachableCar() !== null : Math.abs(speed) < OnFootConfig.maxExitSpeed, ride !== null);
+        const door = this.touch ? this.doorNear() : null;
+        this.touch?.setDoor(door && (door.open ? 'open' : 'shut'));
+        this.touch?.setOnFoot(guns !== null, afoot ? door !== null || this.reachableCar() !== null : Math.abs(speed) < OnFootConfig.maxExitSpeed, ride !== null);
         this.hud.el.classList.toggle('on-foot', afoot);
         this.touch?.setScope(afoot && !guns.holstered && !guns.gun.melee, this.scoping);
         this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
@@ -3049,11 +3132,13 @@ export class Game {
         if (this.walker) {
             if (this.input.consumePressed('holster')) this.toggleHolster();
             if (this.input.consumePressed('torch')) this.toggleTorch();
+            this.stanceKeys(this.walker);
             if (this.input.consumePressed('reset') && this.firearms.reload(this.reserve)) this.hands.reload();
             if (this.input.consumePressed('camera') && this.riding === null) this.switchFootView();
         }
         this.input.consumePressed('holster'); // on foot only
         this.input.consumePressed('torch');
+        for (const a of ['crouch', 'prone', 'stance'] as const) this.input.consumePressed(a);
         if (this.input.consumePressed('reset') && !this.walker) this.resetVehicle();
         if (this.input.consumePressed('useFuel')) this.useItem('fuel');
         if (this.input.consumePressed('useRepair')) this.useItem('repair');
@@ -3164,7 +3249,7 @@ export class Game {
         w.going(_to);
         this.soldier.update(dt, {
             x: w.position.x, y: w.feet, z: w.position.z, yaw: w.yaw, pitch: w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded,
-            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOn,
+            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOn, stance: w.stance,
         });
     }
 
@@ -3179,6 +3264,22 @@ export class Game {
         }
         this.torch.target.position.copy(cam.position).addScaledVector(fwd, 30);
         this.torch.target.updateMatrixWorld();
+    }
+
+    /**
+     * X crouch, V lie down (again: stand up); the touch button goes stand → crouch → lie down → stand.
+     * Jumping gets you up, and so does breaking into a run from a crouch.
+     */
+    private stanceKeys(w: Walker): void {
+        if (this.down || this.riding !== null) return;
+        const i = this.input, now = w.stance;
+        let next: Stance | null = null;
+        if (i.consumePressed('crouch')) next = now === 'crouch' ? 'stand' : 'crouch';
+        if (i.consumePressed('prone')) next = now === 'prone' ? 'stand' : 'prone';
+        if (i.consumePressed('stance')) next = now === 'stand' ? 'crouch' : now === 'crouch' ? 'prone' : 'stand';
+        const jump = i.consumePressed('handbrake'), run = i.consumePressed('boost');
+        if (!next && now !== 'stand' && (jump || (run && now === 'crouch'))) next = 'stand';
+        if (next && next !== now && !w.setStance(next)) this.hud.toast(next === 'stand' ? 'No room to stand up here' : 'No room to crouch here', 1.4, 'warning');
     }
 
     /** L on foot: the flashlight on or off, with a click. */
@@ -3345,6 +3446,12 @@ export class Game {
     private doorNear() {
         const w = this.walker;
         return w && this.riding === null ? this.towers?.doorNear(w.position.x, w.feet, w.position.z) ?? null : null;
+    }
+
+    /** On foot, up in a watchtower's cabin with its door open: the zombies can get in. */
+    private get towerOpen(): boolean {
+        const w = this.walker;
+        return !!w && this.riding === null && !!this.towers?.openAround(w.position.x, w.feet, w.position.z);
     }
 
     /** Behind the wheel: of our own car, or of one we've found. */
@@ -3549,7 +3656,7 @@ export class Game {
     }
 
     /** Run held, with the wind for it. */
-    private get wantsRun(): boolean { return !this.scoping && (this.input.isDown('boost') || this.input.stick.run) && this.stamina.canRun; }
+    private get wantsRun(): boolean { return !this.scoping && (this.walker?.stance ?? 'stand') === 'stand' && (this.input.isDown('boost') || this.input.stick.run) && this.stamina.canRun; }
 
     /** How much the run itself turns the view (−1 left … 1 right): not while aiming, backing off, or looking around yourself. */
     private runSteer(): number {
@@ -3858,7 +3965,10 @@ export class Game {
                 for (const h of hits) {
                     this.net!.session.send({ k: 'zshoot', ids: [h.handle, zs.genOf(h.handle)], n: gun.damage, x: Math.round(o.toWorldX(eye.x) * 10) / 10, z: Math.round(o.toWorldZ(eye.z) * 10) / 10, head: h.head, g: FOOT_GUN_IDS.indexOf(gun.id) + 1 }, this.net!.session.room?.hostId);
                 }
-                if (at) {
+                // Sure kills fall now, here (a headshot shows its own blood then).
+                const dead = this.predictShots(hits.map((h) => h.handle), eye.x, eye.z, gun.damage, (handle) => hits.some((h) => h.handle === handle && h.head), gun.hit);
+                if (at && dead.has(target.handle)) this.hud.headshot();
+                else if (at) {
                     this.blood.head(at.x, at.y, at.z, dir.x, dir.z);
                     this.audio?.hitZombie(at.x, at.y, at.z, 1);
                     this.hud.headshot();

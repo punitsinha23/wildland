@@ -5,6 +5,8 @@ import { DEFAULT_HIT, type ZombieHit } from '@/config/OnFootConfig';
 import type { ClipName, ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieRenderer } from '@/gameplay/zombies/ZombieRenderer';
 import type { HordeContact } from '@/gameplay/zombies/HordePhysics';
+import { OnFootConfig } from '@/config/OnFootConfig';
+import { climbHeight, DOORSTEP, holdOn, inRoom, isUp, STAIR_FOOT, STAIR_X, toLocal, toRender, type ClimbTower, type Local } from '@/world/TowerClimb';
 import type { Obstacle } from '@/world/Houses';
 import type { TunnelHit } from '@/world/TerrainGenerator';
 import { TunnelConfig, floorAt, tunnelPoint, type TunnelSpot } from '@/world/TunnelPlacement';
@@ -37,6 +39,8 @@ interface Zombie {
     reluctance: number;
     /** Where it was before its last step and how far that should have taken it; seconds left of dealing with something in the way. */
     px: number; pz: number; went: number; jam: number;
+    /** The watchtower it's on (its stairs or its cabin), whether it's in past the door; and the one whose stairs it has a place on. */
+    up: ClimbTower | null; inside: boolean; climb: ClimbTower | null;
     // Animation (with a short cross-fade when the clip changes).
     clip: ClipName; time: number;
     fromClip: ClipName; fromTime: number; fade: number;
@@ -60,6 +64,15 @@ interface Zombie {
     fuse: number;
     /** Boss: seconds since a foot last came down, and which side it was (±1): its body rocks with each step. */
     stompTime: number; stompSide: number;
+    /**
+     * Guest: killed here before the host heard of it (our car ran it down, or a shot that surely
+     * kills): its fall runs here and the host's snapshots leave it alone. `mvx, mvz`: how fast the
+     * host has it moving (m/s), `since`: seconds since its last snapshot (to carry it on between them);
+     * `shotsIn`: bullets we've put into it the host hasn't answered yet, and the health % it had then.
+     */
+    local: boolean; mvx: number; mvz: number; since: number; shotsIn: number; seenHp: number;
+    /** Guest: where its last snapshot had it (RENDER). */
+    sx: number; sz: number;
     /** Bullets it can still take; and seconds left reeling from the last one. */
     hp: number;
     stagger: number;
@@ -82,7 +95,11 @@ interface Zombie {
 /** A car the zombies go for (RENDER space): heading and horizontal velocity (m/s). */
 export interface ZombieTarget { x: number; y: number; z: number; yaw: number; vx: number; vz: number; foot?: boolean;
     /** Just came back (multiplayer): they don't see this one yet. */
-    safe?: boolean }
+    safe?: boolean;
+    /** Up in a watchtower's cabin: its door is open, so they can get in (else it's shut). */
+    doorOpen?: boolean;
+    /** A friend's car whose own game runs down the zombies it hits (and tells us, see runOver): not done here too. */
+    predicts?: boolean }
 
 /** What zombies did to one car this frame. The report itself holds the local truck's; `others` the rest. */
 export interface CarHits {
@@ -164,6 +181,8 @@ export interface ZombieContext {
     onFoot?: boolean;
     /** The player just came back: the zombies don't see them yet. */
     safe?: boolean;
+    /** The player is up in a watchtower's cabin with its door open. */
+    doorOpen?: boolean;
     /** Where the camera looks (yaw, radians) so new zombies appear out of sight. */
     viewYaw: number;
     /** 0 = full day, 1 = night. */
@@ -190,6 +209,11 @@ export interface ZombieContext {
 const FOOT_BOX = { halfWidth: 0.25, front: 0.25, back: -0.25 };
 /** On foot, this far (m) above a zombie's feet (to the middle of the body: about 1.7 m of climb) is out of its reach. */
 const FOOT_ABOVE_REACH = 2.6;
+
+/** At most this many on (or making for) a watchtower's stairs, and how fast they climb (m/s). */
+const CLIMBERS = 5, CLIMB_SPEED = 1.8;
+const _me: Local = { x: 0, z: 0 }, _you: Local = { x: 0, z: 0 }, _to: Local = { x: 0, z: 0 }, _other: Local = { x: 0, z: 0 };
+const _ramp: Obstacle[] = [];
 
 const FADE_TIME = 0.25;
 /** Walks are played at most this much faster than made, or they look like a film on fast-forward. */
@@ -249,6 +273,8 @@ export class ZombieManager {
     spawning = true;
     /** House footprints (RENDER space) zombies can't walk through. Set by the game. */
     obstacles: readonly Obstacle[] = [];
+    /** Watchtowers: they climb the stairs after someone up there, and crowd round below. */
+    towers: readonly ClimbTower[] = [];
     /**
      * Tree trunks within `radius` of a point (RENDER space), appended to `out`. Set by the
      * game from `TreeField`; zombies steer around them and can't walk through them.
@@ -347,7 +373,7 @@ export class ZombieManager {
 
     /** Floating-origin shift. */
     shift(dx: number, dz: number): void {
-        for (const z of this.pool) { z.x -= dx; z.z -= dz; z.px -= dx; z.pz -= dz; z.tx -= dx; z.tz -= dz; }
+        for (const z of this.pool) { z.x -= dx; z.z -= dz; z.px -= dx; z.pz -= dz; z.tx -= dx; z.tz -= dz; z.sx -= dx; z.sz -= dz; }
     }
 
     // --- multiplayer -----------------------------------------------------------------------
@@ -390,6 +416,7 @@ export class ZombieManager {
             if (!z || !type || !clip) continue;
             seen.add(i);
             const x = toRenderX(s[k + 3]), y = s[k + 4], zz = toRenderZ(s[k + 5]), yaw = s[k + 6];
+            if (z.alive && z.local && z.gen === gen) continue; // ours to finish: it's dying here already
             if (!z.alive || z.gen !== gen || z.type !== type) {
                 // New to us: appear where it is (no gliding in from its slot's last zombie).
                 Object.assign(z, blank(), {
@@ -397,13 +424,22 @@ export class ZombieManager {
                     clip, fromClip: clip, time: this.isLoop(clip) ? this.rng() * 2 : 0, state: stateOfClip(clip),
                 });
                 unpackTint(s[k + 9], z.tint);
-                z.hp = s[k + 10]; z.maxHp = 100;
+                z.hp = z.seenHp = s[k + 10]; z.maxHp = 100;
+                z.sx = x; z.sz = zz;
                 this.giveCharacter(z, i);
                 continue;
             }
-            const moved = Math.hypot(x - z.tx, zz - z.tz);
-            z.speed += (moved / Math.max(0.05, interval) - z.speed) * 0.5;
+            // Where it's going and how fast, to carry it on between snapshots (from where the last one put it).
+            const span = Math.max(0.03, interval), bx = z.sx, bz = z.sz;
+            const fast = (v: number) => Math.max(-14, Math.min(14, v));
+            const mvx = fast((x - bx) / span), mvz = fast((zz - bz) / span);
+            z.mvx += (mvx - z.mvx) * 0.6; z.mvz += (mvz - z.mvz) * 0.6;
+            if (Math.hypot(x - bx, zz - bz) > 8) z.mvx = z.mvz = 0; // it jumped: no speed in that
+            z.since = 0;
+            z.sx = x; z.sz = zz;
+            z.speed += (Math.hypot(mvx, mvz) - z.speed) * 0.5;
             z.tx = x; z.ty = y; z.tz = zz; z.tyaw = yaw;
+            if (s[k + 10] !== z.seenHp) { z.shotsIn = 0; z.seenHp = s[k + 10]; } // the host has had our shots
             z.scale = Math.abs(s[k + 8]) / 100;
             z.headless = s[k + 8] < 0; // below zero: shot off
             unpackTint(s[k + 9], z.tint);
@@ -411,7 +447,73 @@ export class ZombieManager {
             if (clip !== z.clip) { this.setClip(z, clip, !this.isLoop(clip)); if (clip === 'roar') z.struck = false; }
             z.state = stateOfClip(clip);
         }
-        for (let i = 0; i < this.pool.length; i++) if (this.pool[i].alive && !seen.has(i)) this.pool[i].alive = false;
+        for (let i = 0; i < this.pool.length; i++) if (this.pool[i].alive && !seen.has(i) && !this.pool[i].local) this.pool[i].alive = false;
+    }
+
+    /**
+     * Guest: our car ran into the zombies it's touching: those hit fast enough die here and now,
+     * thrown as the host would, and stay ours to finish. Returns what to tell the host (slot, gen,
+     * vx, vy, vz per zombie: see runOver) and fills `hurt` with what it did to our car.
+     */
+    predictRunOver(car: ZombieTarget, ctx: Pick<ZombieContext, 'toWorldX' | 'toWorldZ'>, report: ZombieReport, hurt: CarHits): number[] {
+        const c = this.cfg, out: number[] = [];
+        if (car.foot) return out;
+        const box = VehicleConfig.layout.hitBox, cosY = Math.cos(car.yaw), sinY = Math.sin(car.yaw);
+        for (let i = 0; i < this.pool.length; i++) {
+            const z = this.pool[i];
+            if (!z.alive || z.local || z.state === 'dying' || z.type === 'boss' || z.type === 'crawler') continue; // too heavy, or it goes off: the host's
+            const dx = z.x - car.x, dz = z.z - car.z;
+            if (dx * dx + dz * dz > 36 || Math.abs(z.y - car.y) > 4) continue;
+            const lz = dx * sinY + dz * cosY, lx = dx * cosY - dz * sinY;
+            const ox = Math.max(0, Math.abs(lx) - box.halfWidth), oz = Math.max(0, lz - box.front, box.back - lz);
+            if (Math.hypot(ox, oz) - this.types[z.type].radius > 0) continue;
+            const d = Math.hypot(dx, dz) || 1, closing = (car.vx * dx + car.vz * dz) / d;
+            if (closing <= (z.type === 'dog' ? c.dogs.killSpeed : c.killSpeed)) continue;
+            const side = (this.rng() - 0.5) * 4, fwd = c.throwForward;
+            const vx = car.vx * fwd + cosY * side, vz = car.vz * fwd - sinY * side, vy = c.throwUp + closing * c.throwUpPerSpeed;
+            this.kill(z, ctx as ZombieContext, vx, vz, vy, report);
+            z.local = true;
+            hurt.damage += c.killDamage * VehicleConfig.durability.ramDamageTaken;
+            hurt.slowdown += c.killSlowdown;
+            out.push(i, z.gen, round1(vx), round1(vy), round1(vz));
+        }
+        return out;
+    }
+
+    /**
+     * Guest: we shot zombie `handle` (`n` bullets, from (fromX, fromZ) RENDER). If that surely
+     * kills it (a headshot, a dog, or more bullets than it can have left), it dies here now, as the
+     * host will have it; the host still gets the shot and decides. True if it died here.
+     */
+    predictShot(handle: number, fromX: number, fromZ: number, n: number, head: boolean, ctx: Pick<ZombieContext, 'toWorldX' | 'toWorldZ'>, report: ZombieReport, hit: ZombieHit = DEFAULT_HIT): boolean {
+        const o = this.pool[handle];
+        if (!o || !o.alive || o.local || o.state === 'dying' || o.type === 'boss' || o.type === 'crawler') return false;
+        o.shotsIn += n;
+        const most = o.type === 'dog' ? 1 : this.cfg.bulletsMax; // its health is sent as a share: count on the toughest
+        if (!head && Math.ceil((o.seenHp / 100) * most - 1e-6) > o.shotsIn) return false;
+        const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1;
+        if (head || hit.behead) {
+            const at = this.headOf(o, _head);
+            report.headshots.push({ x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d });
+            o.headless = true;
+            this.kill(o, ctx as ZombieContext, (dx / d) * Math.max(1.6, hit.throw * 0.5), (dz / d) * Math.max(1.6, hit.throw * 0.5), Math.max(0.3, hit.lift * 0.3), report);
+            report.hits.pop();
+        } else {
+            this.kill(o, ctx as ZombieContext, (dx / d) * hit.throw, (dz / d) * hit.throw, hit.lift, report);
+            this.scream(o, report);
+        }
+        o.local = true;
+        return true;
+    }
+
+    /** Host: a guest's car ran down zombie (`handle`, `gen`), thrown so (their numbers, so it lands where they saw it). */
+    runOver(handle: number, gen: number, vx: number, vy: number, vz: number, ctx: ZombieContext, report: ZombieReport): boolean {
+        if (!this.sameZombie(handle, gen)) return false;
+        const z = this.pool[handle], lim = (v: number) => Math.max(-40, Math.min(40, v));
+        if (z.type === 'boss') return false;
+        if (z.type === 'crawler') { this.explode(z, ctx, report); return true; }
+        this.kill(z, ctx, lim(vx), lim(vz), Math.max(0, Math.min(20, vy)), report);
+        return true;
     }
 
     /**
@@ -440,11 +542,26 @@ export class ZombieManager {
      * Guest, every frame: glide each zombie to where the host last put it, play its animation,
      * groan now and then (near `car`, RENDER space), and draw. Only `voices` is filled in.
      */
-    mirror(dt: number, car: THREE.Vector3): ZombieReport {
-        const report = emptyReport();
-        const k = Math.min(1, dt * 10);
+    mirror(dt: number, car: THREE.Vector3, ctx?: Pick<ZombieContext, 'toWorldX' | 'toWorldZ'>): ZombieReport {
+        const report = emptyReport(this.smears);
+        report.spurts = this.spurts = [];
+        this.smears.length = 0;
+        const k = Math.min(1, dt * 16);
         for (const z of this.pool) {
             if (!z.alive) continue;
+            if (z.local) {
+                // Ours to finish: it falls here, as the host's would.
+                z.fade = 1;
+                z.time += dt * this.playback(z);
+                z.fromTime += dt;
+                if (ctx) this.fly(z, dt, ctx as ZombieContext); else z.alive = false;
+                if (z.justLanded) { z.justLanded = false; report.landings.push({ x: z.x, z: z.z }); }
+                if (!z.alive) z.local = false;
+                continue;
+            }
+            // Carried on the way it was going, a little past its last snapshot (never long: it may have stopped).
+            if (z.since < 0.2 && z.state !== 'dying' && z.state !== 'attack') { z.tx += z.mvx * dt; z.tz += z.mvz * dt; }
+            z.since += dt;
             if (Math.hypot(z.tx - z.x, z.tz - z.z) > 8) { z.x = z.tx; z.y = z.ty; z.z = z.tz; z.yaw = z.tyaw; }
             z.x += (z.tx - z.x) * k; z.y += (z.ty - z.y) * k; z.z += (z.tz - z.z) * k;
             z.yaw += wrap(z.tyaw - z.yaw) * k;
@@ -1065,7 +1182,16 @@ export class ZombieManager {
 
         // Steer around tree trunks in the way, then turn at a limited rate and walk.
         const nearby = this.collectNearby(z);
-        targetYaw = this.avoidTrees(z, targetYaw, nearby);
+        const tower = this.towers.length ? this.atTower(z, car, dist) : null;
+        if (tower) {
+            targetYaw = tower.yaw;
+            if (z.state === 'idle') { z.state = 'wander'; this.setClip(z, 'walk'); } // no standing about on the stairs
+            if (z.state === 'wander') targetSpeed = Math.max(targetSpeed, t.walkSpeed);
+            targetSpeed = Math.min(targetSpeed, tower.max);
+            if (tower.max === 0) this.setClip(z, t.grabs ? 'attack' : 'idle'); // reaching up, or pounding on the door
+            else if (tower.max < Infinity && z.clip === 'sprint') this.setClip(z, 'run');
+        }
+        if (!z.up) targetYaw = this.avoidTrees(z, targetYaw, nearby);
         const turn = wrap(targetYaw - z.yaw);
         z.yaw += Math.sign(turn) * Math.min(Math.abs(turn), turnRate(z) * dt);
         z.speed += (targetSpeed - z.speed) * Math.min(1, 4 * dt);
@@ -1073,12 +1199,98 @@ export class ZombieManager {
         z.x += Math.sin(z.yaw) * z.speed * dt;
         z.z += Math.cos(z.yaw) * z.speed * dt;
         z.px = ox; z.pz = oz; z.went = z.speed * dt;
+        if (z.up) {
+            // On the stairs or in the cabin: that's its floor, and its walls.
+            const on = z.up, l = toLocal(on, z.x, z.z, _me);
+            z.inside = holdOn(l, z.inside, this.towerOf(car) === on ? !!car.doorOpen : on.open);
+            const at = toRender(on, l.x, l.z, _to), ground = this.height(ctx.toWorldX(at.x), ctx.toWorldZ(at.z), on.y);
+            z.x = at.x; z.z = at.z;
+            z.y = z.inside ? on.y + climbHeight(0) : Math.max(ground, on.y + climbHeight(l.z));
+            if (l.z > STAIR_FOOT + 0.6) z.up = null; // down again
+            return;
+        }
         // Stop at the water's edge (they don't swim).
         if (this.water(ctx.toWorldX(z.x), ctx.toWorldZ(z.z))) { z.x = ox; z.z = oz; z.speed *= 0.5; }
         this.keepOut(z, this.obstacles);
+        for (const o of this.towers) { _ramp[0] = o.ramp; this.keepOut(z, _ramp); }
         this.keepOut(z, nearby);
         this.keepInTunnel(z, ctx);
         z.y = this.height(ctx.toWorldX(z.x), ctx.toWorldZ(z.z), z.y);
+    }
+
+    /**
+     * After someone up a watchtower: a few climb the stairs (and stand at the door if it's shut), the
+     * rest crowd round below, dogs circling. One on the stairs with nobody up there comes down.
+     * Returns where to head and how fast at most (0: it's there), or null: nothing to do with a tower.
+     */
+    private atTower(z: Zombie, car: ZombieTarget, dist: number): { yaw: number; max: number } | null {
+        if (z.up && !this.towers.includes(z.up)) z.up = null; // gone, with its colony
+        const hunting = z.state === 'chase' && dist < 40;
+        const target = hunting && car.foot ? this.towerOf(car) : null;
+        const t = z.up ?? target;
+        if (z.climb !== target) z.climb = null;
+        if (!t || z.state === 'attack' || z.act) return null;
+        const me = toLocal(t, z.x, z.z, _me), off = me.x - STAIR_X;
+        const go = (lx: number, lz: number, max: number) => {
+            const to = toRender(t, lx, lz, _to);
+            return { yaw: Math.atan2(to.x - z.x, to.z - z.z), max };
+        };
+        if (z.up) {
+            const you = toLocal(t, car.x, car.z, _you), up = target === t;
+            if (z.inside && !(up && inRoom(you))) return go(STAIR_X, Math.abs(off) > 0.2 ? 0.3 : STAIR_FOOT + 1, CLIMB_SPEED); // out of the door
+            if (!up) return go(STAIR_X, STAIR_FOOT + 1, CLIMB_SPEED);
+            if (z.inside) return go(you.x, you.z, CLIMB_SPEED);
+            const room = inRoom(you);
+            if (!room && you.z > me.z) return go(STAIR_X, you.z + 0.3, CLIMB_SPEED);
+            // Up: behind whoever is ahead on the stairs, as far as the door.
+            const ahead = this.pool.some((o) => {
+                if (o === z || !o.alive || o.up !== t || o.state === 'dying' || o.inside) return false;
+                const gap = me.z - toLocal(t, o.x, o.z, _other).z;
+                return gap > 0 && gap < 0.75;
+            });
+            const shut = room && !car.doorOpen && me.z < DOORSTEP + 0.1;
+            return go(STAIR_X, 0, ahead || shut ? 0 : CLIMB_SPEED);
+        }
+        if (z.type === 'dog') {
+            const a = this.clock * (z.gait & 1 ? 0.8 : -0.8) + z.tempo * 20;
+            return go(Math.sin(a) * 5.2, Math.cos(a) * 5.2, Infinity);
+        }
+        const i = this.pool.indexOf(z);
+        if (!z.climb && dist < 16 && (z.type === 'man' || z.type === 'woman')
+            && this.pool.reduce((n, o) => n + (o.alive && o.state !== 'dying' && (o.climb === t || o.up === t) ? 1 : 0), 0) < CLIMBERS) z.climb = t;
+        if (z.climb) {
+            const near = Math.hypot(off, me.z - STAIR_FOOT) < 3 ? CLIMB_SPEED : Infinity;
+            // Round to the foot of the stairs, then straight up them.
+            if (me.z < STAIR_FOOT + 0.2 && Math.abs(off) > 0.3) return go(STAIR_X + Math.sign(off) * 1.5, STAIR_FOOT + 0.8, near);
+            if (me.z < STAIR_FOOT - 0.1) return go(STAIR_X + (off < 0 ? -1.5 : 1.5), me.z, near); // under them
+            if (Math.abs(off) > 0.3) return go(STAIR_X, STAIR_FOOT + 0.6, near);
+            if (me.z < STAIR_FOOT + 0.5) { z.up = t; z.inside = false; }
+            return go(STAIR_X, STAIR_FOOT - 1, near);
+        }
+        // Its own place in the crowd, clear of the stairs.
+        const a = i * 2.399963, r = 2.3 + (i % 3) * 0.75;
+        let lx = Math.sin(a) * r;
+        const lz = Math.cos(a) * r;
+        if (lz > 0.8 && Math.abs(lx - STAIR_X) < 1.3) lx = STAIR_X + (lx < STAIR_X ? -1.3 : 1.3);
+        if (Math.hypot(lx - me.x, lz - me.z) < 0.6) return go(0, 0, 0);
+        return go(lx, lz, Infinity);
+    }
+
+    /** The watchtower someone on foot is up on (the cabin, or the stairs above head height). */
+    private towerOf(car: ZombieTarget): ClimbTower | null {
+        const feet = car.y - OnFootConfig.height / 2;
+        for (const t of this.towers) if (feet - t.y > 1 && isUp(toLocal(t, car.x, car.z, _you), feet - t.y)) return t;
+        return null;
+    }
+
+    /** The ground under a body: the terrain, or the stairs or cabin floor it lies on. */
+    private under(z: Zombie, terrain: number): number {
+        const sunk = Math.max(0, z.deadTime - 5) * 0.6;
+        for (const t of this.towers) {
+            const l = toLocal(t, z.x, z.z, _me);
+            if (isUp(l, z.y - t.y, 0.7 + sunk)) return Math.max(terrain, t.y + climbHeight(l.z));
+        }
+        return terrain;
     }
 
     /** Tree trunks near the zombie, reused across zombies to avoid per-frame allocation. */
@@ -1150,6 +1362,14 @@ export class ZombieManager {
         }
     }
 
+    /** One of them up on a watchtower and the other out of reach of it: below, or behind its shut door. */
+    private apart(z: Zombie, car: ZombieTarget): boolean {
+        if (!z.up) return false;
+        const low = car.foot ? car.y - OnFootConfig.height / 2 : car.y;
+        if (Math.abs(low - z.y) > 1.8) return true;
+        return !!car.foot && !car.doorOpen && z.inside !== inRoom(toLocal(z.up, car.x, car.z, _you));
+    }
+
     /**
      * Truck vs zombie, in the truck's frame (x = left/right, z = forward). Fast hit → dead
      * zombie thrown ahead of the truck (a crawler goes off under it). Slow contact → pushed
@@ -1167,6 +1387,8 @@ export class ZombieManager {
         // Out of reach, or with rock between them (one in a tunnel, the other on the mountain).
         // Or up where none can climb (a watchtower's cabin, a rooftop): on foot, well above their heads.
         if (dx * dx + dz * dz > 36 || Math.abs(z.y - car.y) > 8 || (car.foot && car.y - z.y > FOOT_ABOVE_REACH)) { if (z.state === 'attack' && !bystander) z.state = 'chase'; return; }
+        // On a watchtower: a floor between them, or its shut door.
+        if (this.apart(z, car)) { if (z.state === 'attack' && !bystander) z.state = 'chase'; return; }
         const lz = dx * sinY + dz * cosY;   // along the truck
         const lx = dx * cosY - dz * sinY;   // across it
         const r = t.radius;
@@ -1198,6 +1420,9 @@ export class ZombieManager {
             const d = Math.hypot(dx, dz) || 1;
             const closing = car.foot ? 0 : (car.vx * dx + car.vz * dz) / d;
             if (closing > (z.type === 'dog' ? c.dogs.killSpeed : c.killSpeed)) {
+                // A friend's car that sees to its own run-overs: their claim comes (runOver). Ours here
+                // would be from where their car was a moment ago, and late on their screen.
+                if (car.predicts) return;
                 // Thrown up into the air ahead of the truck, a bit sideways.
                 const side = (this.rng() - 0.5) * 4, fwd = c.throwForward;
                 this.kill(z, ctx, car.vx * fwd + Math.cos(car.yaw) * side, car.vz * fwd - Math.sin(car.yaw) * side,
@@ -1446,7 +1671,7 @@ export class ZombieManager {
         }
         this.keepInTunnel(z, ctx);
         const wx = ctx.toWorldX(z.x), wz = ctx.toWorldZ(z.z);
-        const ground = this.height(wx, wz, z.y);
+        const ground = this.under(z, this.height(wx, wz, z.y));
         if (z.y > ground + 0.01 || z.vy > 0) {
             z.vy -= BODY_GRAVITY * dt;
             z.x += z.vx * dt; z.y += z.vy * dt; z.z += z.vz * dt;
@@ -1507,7 +1732,7 @@ export class ZombieManager {
                 const min = this.types[a.type].radius + this.types[b.type].radius;
                 const dx = b.x - a.x, dz = b.z - a.z;
                 const d2 = dx * dx + dz * dz;
-                if (d2 >= min * min || d2 < 1e-6) continue;
+                if (d2 >= min * min || d2 < 1e-6 || Math.abs(a.y - b.y) > 1.5) continue; // (or one is up on a tower)
                 const d = Math.sqrt(d2), push = min - d;
                 // Half each, but nobody moves the boss.
                 const ka = a.type === 'boss' ? 0 : b.type === 'boss' ? 1 : 0.5;
@@ -1590,6 +1815,8 @@ function blank(): Zombie {
         gen: 0, tx: 0, ty: 0, tz: 0, tyaw: 0,
         maxHp: 1, act: '', actTime: 0, actYaw: 0, ax: 0, az: 0, struck: false, cdCharge: 0, cdSlam: 0, cdCall: 0, biteTimer: 0, pack: 0,
         stompTime: 9, stompSide: 1,
+        up: null, inside: false, climb: null,
+        local: false, mvx: 0, mvz: 0, since: 0, shotsIn: 0, seenHp: 100, sx: 0, sz: 0,
     };
 }
 
@@ -1615,7 +1842,7 @@ function unpackTint(n: number, out: THREE.Color): void {
 
 /** The local truck as a zombie target. */
 function carOf(ctx: ZombieContext): ZombieTarget {
-    return { x: ctx.car.x, y: ctx.car.y, z: ctx.car.z, yaw: ctx.carYaw, vx: ctx.carVX, vz: ctx.carVZ, foot: ctx.onFoot, safe: ctx.safe };
+    return { x: ctx.car.x, y: ctx.car.y, z: ctx.car.z, yaw: ctx.carYaw, vx: ctx.carVX, vz: ctx.carVZ, foot: ctx.onFoot, safe: ctx.safe, doorOpen: ctx.doorOpen };
 }
 
 /** Small seeded PRNG (spawns follow the seed, so a server could reproduce them). */

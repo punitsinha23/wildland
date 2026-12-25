@@ -68,6 +68,7 @@ const PATHS = {
     dice: `<rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="currentColor"/>
            <circle cx="8.3" cy="8.3" r="1.6" fill="${SHADE}"/><circle cx="12" cy="12" r="1.6" fill="${SHADE}"/><circle cx="15.7" cy="15.7" r="1.6" fill="${SHADE}"/>
            <circle cx="15.7" cy="8.3" r="1.6" fill="${SHADE}"/><circle cx="8.3" cy="15.7" r="1.6" fill="${SHADE}"/>`,
+    crouch: `<circle cx="13.5" cy="4.6" r="2.4" fill="currentColor"/><path d="M11.2 8.2l-2.6 5.6 4.3 1.6-1.4 5.8M13 9.5l4.2 2.4M9.6 11.4l-3.2 1.5M12.9 15.4l4.4.6v4.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
     play: `<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>`,
     gear: `<circle cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" stroke-width="3.6" stroke-dasharray="3.1 2.08"/>
            <circle cx="12" cy="12" r="4.8" fill="none" stroke="currentColor" stroke-width="2.2"/>`,
@@ -116,6 +117,9 @@ const PATHS = {
     // Garage: a roof over a door.
     garage: `<path d="M2.5 10.5L12 4l9.5 6.5V21h-3.2v-8.5H5.7V21H2.5z" fill="currentColor"/>
              <path d="M7.5 14.5h9M7.5 17.5h9" stroke="currentColor" stroke-width="1.7"/>`,
+    // A door in its frame, with a handle.
+    door: `<path d="M4.500 21.500v-19h15v19" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7.500 5h9v16.500h-9z" fill="currentColor"/>
+           <circle cx="14.300" cy="13.500" r="1.300" fill="${SHADE}"/>`,
     // Camera / view mode.
     scope: `<circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1.500v6M12 16.500v6M1.500 12h6M16.500 12h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="1.5"/>`,
     camera: `<path d="M3.5 7.5h4l1.6-2.2h5.8L16.5 7.5h4A1.5 1.5 0 0 1 22 9v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18V9a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/>

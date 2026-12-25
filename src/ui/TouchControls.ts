@@ -13,6 +13,8 @@ interface Btn { el: HTMLButtonElement; action: Action; zone: Zone; id: string }
 /** These sit in different places in the car and on foot, so each place is moved on its own. */
 const PER_MODE = new Set(['fire', 'grenade', 'camera']);
 
+const CAR_LABEL = 'Get out of the car / get in';
+
 /**
  * On-screen controls for phones and tablets.
  *
@@ -57,7 +59,10 @@ export class TouchControls {
     private grenade: Btn;
     private camera: Btn;
     private useCar: Btn;
+    /** The door the car button works right now, if we're at one. */
+    private door: 'open' | 'shut' | null = null;
     private holster: Btn;
+    private stance: Btn;
     private bagBtn: Btn;
     private fuelCount = h('span', { class: 'tc-count' });
     private repairCount = h('span', { class: 'tc-count' });
@@ -85,8 +90,9 @@ export class TouchControls {
         this.jump = this.button('handbrake', 'actions', 'tc-jump', chevron(-90), 'Jump');
         this.scope = this.button('aim', 'actions', 'tc-scope', icon('scope'), 'Scope: look closer, and back');
         this.camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
-        this.useCar = this.button('enterExit', 'actions', 'tc-car', icon('car'), 'Get out of the car / get in');
+        this.useCar = this.button('enterExit', 'actions', 'tc-car', icon('car'), CAR_LABEL);
         this.holster = this.button('holster', 'actions', 'tc-holster', icon('hand'), 'Put the guns away / take one out');
+        this.stance = this.button('stance', 'actions', 'tc-stance', icon('crouch'), 'Crouch, lie down, stand up');
         this.switchWeapon = this.button('switchWeapon', 'actions', 'tc-switch', icon('ammo'), 'Switch weapon');
         this.grenade = this.button('grenade', 'actions', 'tc-grenade', icon('grenade'), 'Throw grenade');
         this.fire = this.button('fire', 'actions', 'tc-fire', icon('ammo'), 'Shoot');
@@ -100,7 +106,7 @@ export class TouchControls {
             this.stick.el,
             this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el, this.bagBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
-            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
+            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.stance.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
         );
         this.el.hidden = true;
@@ -156,7 +162,7 @@ export class TouchControls {
         this.el.hidden = !show;
     }
 
-    /** At the wheel: the arrows. On foot: the stick, a jump button, and guns to put away. A passenger only looks and shoots. The car button shows when you can get out, or in. */
+    /** At the wheel: the arrows. On foot: the stick, a jump button, and guns to put away. A passenger only looks and shoots. The car button shows when you can get out, or in (or are at a door: setDoor). */
     setOnFoot(onFoot: boolean, canUseCar: boolean, passenger = false): void {
         this.show(this.useCar, canUseCar);
         if (onFoot === this.onFoot && passenger === this.passenger) return;
@@ -167,7 +173,16 @@ export class TouchControls {
         for (const b of this.driving) this.show(b, !onFoot);
         this.show(this.jump, onFoot && !passenger);
         this.show(this.holster, onFoot);
+        this.show(this.stance, onFoot && !passenger);
         this.place();
+    }
+
+    /** At a watchtower's door the car button works the door instead (as the E key does), and shows it. */
+    setDoor(door: 'open' | 'shut' | null): void {
+        if (door === this.door) return;
+        if (!door !== !this.door) this.useCar.el.replaceChildren(icon(door ? 'door' : 'car'));
+        this.door = door;
+        this.useCar.el.setAttribute('aria-label', door ? (door === 'open' ? 'Close the door' : 'Open the door') : CAR_LABEL);
     }
 
     /** Shoot / grenade only appear while there are rounds / grenades to use. */

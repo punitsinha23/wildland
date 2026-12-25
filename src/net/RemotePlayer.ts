@@ -91,6 +91,8 @@ export class RemotePlayer {
     name: string;
     seat: number;
     readonly buffer = new SnapshotBuffer();
+    /** Their game runs down the zombies their car hits, and tells the host (newer pages). */
+    predicts = false;
     car: Vehicle | null = null;
     private body: FriendBody | null = null;
     /** The vehicle it is, its fuel (0..1), and how many times they've traded cars. */
@@ -212,7 +214,7 @@ export class RemotePlayer {
         this.throws = f.throws;
         const doing = { yaw: f.yaw, pitch: f.pitch, gun, aiming: f.aiming, reload: f.reload < 0 ? null : f.reload };
         if (ride) body.drive(dt, ride.root, ride.seat, 0, ride.speed, 0.12 + 0.88 * daylight, doing);
-        else body.update(dt, { ...doing, x: this.place.x, y: f.y, z: this.place.z, vx: f.vx, vz: f.vz, grounded: f.grounded, dead: f.dead });
+        else body.update(dt, { ...doing, x: this.place.x, y: f.y, z: this.place.z, vx: f.vx, vz: f.vz, grounded: f.grounded, dead: f.dead, stance: f.stance });
         if (shot && shot < 50 && gun && body.muzzle(_muzzle, f.yaw)) this.bodies.onShot(gun, _muzzle, f.yaw, f.pitch, ride?.body);
     }
 

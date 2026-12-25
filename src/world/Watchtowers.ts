@@ -5,12 +5,13 @@ import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { Obstacle } from '@/world/Houses';
+import type { ClimbTower } from '@/world/TowerClimb';
 import { overlaps, type Box, type Plot } from '@/world/TownLayout';
 
 /**
  * Watchtowers: a wooden cabin on four legs at the ends of the town and of every colony, a flight
  * of stairs up to its door. You can climb the stairs, open and close the door (E) and stand in
- * the cabin, above the zombies' reach (ZombieManager: they can't climb).
+ * the cabin, above the zombies' reach (ZombieManager unless they come up the stairs, where the shut door stops them: TowerClimb.ts).
  *
  * The tower's own frame (metres): the cabin's middle on the ground at the origin, its door and
  * the foot of its stairs toward +Z.
@@ -88,6 +89,11 @@ export function clearSpots(choices: TowerSpot[][], plots: Plot[]): TowerSpot[] {
     return choices.flatMap((places) => places.find(clear) ?? []);
 }
 
+/** Standing in the cabin? `x, z` in the tower's own frame, `up`: feet above the tower's ground (m). The stairs don't count. */
+export function inCabin(x: number, z: number, up: number): boolean {
+    return Math.abs(x) < C.cabin.hx && Math.abs(z) < C.cabin.hz && up > C.floor - 0.4 && up < C.cabin.roof;
+}
+
 /** One standing tower. */
 interface Tower {
     root: THREE.Group;
@@ -99,6 +105,8 @@ interface Tower {
     /** 0 shut … 1 open, and where it's going. */
     open: number;
     opening: boolean;
+    /** The same tower as the zombies know it. */
+    climb: ClimbTower;
 }
 
 /** Shared model parts, loaded once. */
@@ -129,6 +137,8 @@ function loadModel(): Promise<THREE.Group> {
 export class Watchtowers {
     /** Their legs (RENDER space), for zombie steering; refreshed by shift(). */
     readonly obstacles: Obstacle[] = [];
+    /** Every tower for the zombies to climb (RENDER space); refreshed by shift(). */
+    readonly climbs: ClimbTower[] = [];
     private towers = new Map<string, Tower[]>();
     private template: THREE.Group | null = null;
     /** Asked for before the model was in: built once it is. */
@@ -234,7 +244,8 @@ export class Watchtowers {
         // The door, moved as it swings.
         const door = box(C.door.width / 2, C.door.height / 2, 0.04, 0, 0, 0);
 
-        const t: Tower = { root, hinge, body, door, x, y, z, yaw, open: 0, opening: false };
+        const t: Tower = { root, hinge, body, door, x, y, z, yaw, open: 0, opening: false,
+            climb: { x, y, z, cos, sin, open: false, ramp: { x, z, cos, sin, hx: 0.66, hz: 0.95 } } };
         this.swing(t);
         return t;
     }
@@ -256,6 +267,7 @@ export class Watchtowers {
             const goal = t.opening ? 1 : 0;
             if (t.open === goal) continue;
             t.open = goal > t.open ? Math.min(1, t.open + dt * C.door.speed / C.door.open) : Math.max(0, t.open - dt * C.door.speed / C.door.open);
+            t.climb.open = t.open > 0.5;
             this.swing(t);
         }
     }
@@ -284,14 +296,29 @@ export class Watchtowers {
         };
     }
 
+    /** Someone with feet at (x, feet, z) (RENDER space) is up in a cabin with its door open: the zombies can get in. */
+    openAround(x: number, feet: number, z: number): boolean {
+        for (const list of this.towers.values()) for (const t of list) {
+            if (!t.climb.open) continue;
+            const dx = x - this.origin.toRenderX(t.x), dz = z - this.origin.toRenderZ(t.z);
+            const sin = Math.sin(t.yaw), cos = Math.cos(t.yaw);
+            if (inCabin(dx * cos - dz * sin, dx * sin + dz * cos, feet - t.y)) return true;
+        }
+        return false;
+    }
+
     /** Floating-origin shift (and first placement): render positions from the WORLD ones. */
     shift(): void {
-        this.obstacles.length = 0;
+        this.obstacles.length = this.climbs.length = 0;
         for (const list of this.towers.values()) for (const t of list) {
             const x = this.origin.toRenderX(t.x), z = this.origin.toRenderZ(t.z);
             t.root.position.set(x, t.y, z);
             t.body.setTranslation({ x, y: t.y, z }, false);
             const sin = Math.sin(t.yaw), cos = Math.cos(t.yaw);
+            const mid = (C.stairs.x0 + C.stairs.x1) / 2, low = C.stairs.foot - t.climb.ramp.hz;
+            t.climb.x = x; t.climb.z = z;
+            t.climb.ramp.x = x + mid * cos + low * sin; t.climb.ramp.z = z - mid * sin + low * cos;
+            this.climbs.push(t.climb);
             for (const [lx, lz] of [[-C.legs.x, -C.legs.z], [C.legs.x, -C.legs.z], [-C.legs.x, C.legs.z], [C.legs.x, C.legs.z]]) {
                 this.obstacles.push({ x: x + lx * cos + lz * sin, z: z - lx * sin + lz * cos, cos, sin, hx: 0.2, hz: 0.2 });
             }

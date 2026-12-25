@@ -256,3 +256,33 @@ describe('every vehicle drives', () => {
         });
     }
 });
+
+/** Full lock at speed: how long until the car has turned a quarter circle (s), and how near it came to tipping. */
+function quarterTurn(config: ReturnType<typeof vehicleConfig>, kmh: number) {
+    const w = world();
+    const car = w.spawn(-350, 0.95, w.q, config);
+    while (car.physics.speed < kmh / 3.6) w.run(car, DT, input({ throttle: 1, boost: true }));
+    const heading = () => { const f = new THREE.Vector3(0, 0, 1).applyQuaternion(car.body.rotation() as THREE.Quaternion); return Math.atan2(f.x, f.z); };
+    const start = heading();
+    let t = 0, minUp = 1;
+    while (Math.abs(heading() - start) < Math.PI / 2 && t < 10) {
+        w.run(car, DT, input({ steer: 1, throttle: 0.6 }), () => { minUp = Math.min(minUp, car.physics.uprightness); });
+        t += DT;
+    }
+    return { t, minUp, kmh: car.physics.speed * 3.6 };
+}
+
+describe('turning at speed', () => {
+    beforeAll(async () => { await RAPIER.init(); });
+
+    for (const def of Vehicles) {
+        it(`${def.name} turns a quarter circle at 100 km/h in about 2–3 s, and stays upright`, () => {
+            const on = quarterTurn(vehicleConfig(def), 100);
+            const off = quarterTurn({ ...vehicleConfig(def), cornering: undefined as never }, 100);
+            console.log(`${def.id}: quarter turn at 100 km/h ${on.t.toFixed(2)} s (without the assist ${off.t.toFixed(2)} s), min uprightness ${on.minUp.toFixed(2)}, ${on.kmh.toFixed(0)} km/h after`);
+            expect(on.t).toBeLessThan(3.2);
+            expect(on.t).toBeLessThan(off.t * 0.75);
+            expect(on.minUp).toBeGreaterThan(0.8);
+        });
+    }
+});

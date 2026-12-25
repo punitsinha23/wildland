@@ -9,12 +9,13 @@ import type { SurfaceQuery } from '@/vehicle/VehiclePhysics';
 import type { NetSession } from '@/net/NetSession';
 import { packCar, PLAYER_COLORS, unpackCar, type FootState, type GameMsg, type MatchInfo } from '@/net/Protocol';
 import { RemoteCars, RemotePlayer, type RemoteBodies, type Ride } from '@/net/RemotePlayer';
+import { emptyCar } from '@/net/SnapshotBuffer';
 import type { CarHits, ZombieManager, ZombieReport, ZombieTarget } from '@/gameplay/zombies/ZombieManager';
 import type { FriendPlace } from '@/gameplay/revive/Respawn';
 import { BattleConfig } from '@/gameplay/battle/Battle';
 
 /** Own car updates per second while driving, and while paused / on the game-over screen. */
-const SEND_HZ = 20;
+const SEND_HZ = 30;
 const IDLE_SEND_HZ = 4;
 /** Host → guests time-of-day and weather. */
 const ENV_HZ = 1;
@@ -22,8 +23,8 @@ const ENV_HZ = 1;
 const CLOCK_SLACK_HOURS = 0.05;
 /** Name tags further away than this (m) aren't drawn. */
 const TAG_RANGE = 700;
-/** Host → guests horde updates per second (snapshots, gore, what hit their truck). */
-const HORDE_HZ = 10;
+/** Host → guests horde updates per second (snapshots, gore, what hit their truck). Guests carry zombies on between them. */
+const HORDE_HZ = 15;
 /** Guests get the zombies within this distance of their truck (m). */
 const HORDE_RANGE = 170;
 
@@ -143,10 +144,22 @@ export class NetPlay {
         for (const r of this.remotes.values()) {
             const car = r.car;
             if (!car || !r.shown) continue;
+            ids.push(r.id);
+            // Where they are now, as near as we can tell (not where their car is drawn, a moment behind):
+            // so a zombie reaches for them where they really are. A passenger: where their seat is drawn.
+            const s = _fresh, o = this.deps.origin;
+            if (!r.rides && r.buffer.newest(performance.now(), s)) {
+                const f = s.foot;
+                if (f) out.push({ x: o.toRenderX(f.x), y: f.y + 0.9, z: o.toRenderZ(f.z), yaw: f.yaw, vx: f.vx, vz: f.vz, foot: true, safe: !!f.safe, doorOpen: !!f.doorOpen });
+                else {
+                    _fwd.set(0, 0, 1).applyQuaternion(_q.set(s.qx, s.qy, s.qz, s.qw));
+                    out.push({ x: o.toRenderX(s.x), y: s.y, z: o.toRenderZ(s.z), yaw: Math.atan2(_fwd.x, _fwd.z), vx: s.vx, vz: s.vz, predicts: r.predicts });
+                }
+                continue;
+            }
             const p = r.place, f = r.state.foot;
             _fwd.set(0, 0, 1).applyQuaternion(r.turn);
-            ids.push(r.id);
-            out.push({ x: p.x, y: p.y, z: p.z, yaw: Math.atan2(_fwd.x, _fwd.z), vx: (f ?? r.state).vx, vz: (f ?? r.state).vz, foot: !!f, safe: !!f?.safe });
+            out.push({ x: p.x, y: p.y, z: p.z, yaw: Math.atan2(_fwd.x, _fwd.z), vx: (f ?? r.state).vx, vz: (f ?? r.state).vz, foot: !!f, safe: !!f?.safe, doorOpen: !!f?.doorOpen });
         }
     }
 
@@ -303,7 +316,7 @@ export class NetPlay {
         const foot = this.deps.foot();
         if (foot && !moving) foot.vx = foot.vz = 0;
         const car = this.deps.car();
-        this.session.send({ k: 'car', v: car.v, n: car.n, f: r2(car.f), ...(this.battle ? { sh: car.sh } : {}), ts: Math.round(now), s: packCar({
+        this.session.send({ k: 'car', v: car.v, n: car.n, f: r2(car.f), ...(this.battle ? { sh: car.sh } : {}), ...(this.isHost ? {} : { p: 1 }), ts: Math.round(now), s: packCar({
             x: this.deps.origin.toWorldX(p.x), y: p.y, z: this.deps.origin.toWorldZ(p.z),
             qx: q.x, qy: q.y, qz: q.z, qw: q.w,
             vx: moving ? lv.x : 0, vy: moving ? lv.y : 0, vz: moving ? lv.z : 0,
@@ -318,6 +331,7 @@ export class NetPlay {
                 const r = this.remotes.get(from);
                 if (!s || !r || typeof m.ts !== 'number') return;
                 if (typeof m.v === 'string' && typeof m.n === 'number') r.carIs(m.v, m.n, typeof m.f === 'number' ? m.f : 1);
+                r.predicts = m.p === 1;
                 if (typeof m.sh === 'number') {
                     const n = this.noise.get(from);
                     if (!n) this.noise.set(from, { sh: m.sh, until: 0, far: false });
@@ -396,6 +410,8 @@ export class NetPlay {
 
 const _v = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _fresh = emptyCar();
 const _me = new THREE.Vector3();
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const r2 = (v: number) => Math.round(v * 100) / 100;
