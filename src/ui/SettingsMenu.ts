@@ -123,6 +123,7 @@ export class SettingsMenu extends Layer {
             this.check('Bloom & colour grading', () => s.postEffects, (v) => { s.postEffects = v; this.changed(true); }),
             this.check('Smooth edges (needs bloom & grading)', () => s.antialiasing, (v) => { s.antialiasing = v; this.changed(true); }),
             this.check('Contact shadows (needs bloom & grading)', () => s.ambientOcclusion, (v) => { s.ambientOcclusion = v; this.changed(true); }),
+            this.check('Reflections & sun rays (needs bloom & grading)', () => s.lightEffects, (v) => { s.lightEffects = v; this.changed(true); }),
             this.check('Detailed ground', () => s.groundDetail, (v) => { s.groundDetail = v; this.changed(true); }),
             this.check('Wheel dust', () => s.dust, (v) => { s.dust = v; this.changed(true); }),
             this.check('Rain showers', () => s.weather, (v) => { s.weather = v; this.changed(); }),

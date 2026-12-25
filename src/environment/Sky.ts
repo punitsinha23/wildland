@@ -23,6 +23,8 @@ export class Sky {
     private lightDirection = new THREE.Vector3(0, 1, 0);
     private scene: THREE.Scene;
     private renderer: THREE.WebGLRenderer;
+    private skyGain = { value: 0.4 };
+    private cloudGain = { value: 0.5 };
     private moonColor = new THREE.Color(0.55, 0.65, 1);
     private probe: SkyProbe;
     private lastElapsed = 0;
@@ -45,9 +47,22 @@ export class Sky {
         // The stock sky shader makes the sun disc up to ~60 000× white. That overflows the HDR
         // buffer (a black dot in the sun) and floods the whole screen with bloom. Cap it: still
         // far brighter than white, so the sun and its halo keep a soft glare.
-        this.sky.material.fragmentShader = this.sky.material.fragmentShader.replace(
-            'gl_FragColor = vec4( texColor, 1.0 );',
-            'gl_FragColor = vec4( min( texColor, vec3( 16.0 ) ), 1.0 );');
+        // Its sky is also several times white, which tone-maps to a blank white sheet: brought down
+        // (uSky) and its blue deepened, with the clouds lit on their own (uClouds) so they stand out.
+        u['uSky'] = this.skyGain;
+        u['uClouds'] = this.cloudGain;
+        this.sky.material.fragmentShader = this.sky.material.fragmentShader
+            .replace('void main() {', 'uniform float uSky, uClouds;\nvoid main() {')
+            .replace('vec3 texColor = ( Lin + L0 ) * 0.04 + sundiscColor', `vec3 air = ( Lin + L0 ) * 0.04 * uSky;
+                air = max( vec3( 0.0 ), mix( vec3( dot( air, vec3( 0.2126, 0.7152, 0.0722 ) ) ), air, 1.25 ) );
+                vec3 texColor = air + sundiscColor`)
+            .replace('cloudColor *= max( dayFactor, 0.03 );', 'cloudColor *= max( dayFactor, 0.03 ) * uClouds;')
+            .replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( min( texColor, vec3( 16.0 ) ), 1.0 );');
+        // Fair-weather clouds: separate white heaps with blue between them.
+        u['cloudCoverage'].value = 0.46;
+        u['cloudScale'].value = 0.00055;
+        u['cloudDensity'].value = 0.8;
+        u['cloudElevation'].value = 0.35;
         this.sky.material.needsUpdate = true;
         this.scene.add(this.sky);
 

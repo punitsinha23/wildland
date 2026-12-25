@@ -33,7 +33,8 @@ const WRAP = 4608;
 
 /** GLSL: reading one scanned layer. `gSurface`: the bump to add to the normal (world space) and the roughness. */
 const GROUND_PARS = /* glsl */ `
-    uniform float uGroundOn;
+    uniform float uGroundOn, uWet;
+    float gPuddle = 0.0;
     uniform highp sampler2DArray uGroundColor, uGroundNormal;
     uniform vec3 uGroundMean[${GROUND_LAYERS.length}];
     const float GROUND_TILE[${GROUND_LAYERS.length}] = float[](${GROUND_TILES.map((t) => t.toFixed(2)).join(', ')});
@@ -83,6 +84,7 @@ export class TerrainMaterial {
         uRockHigh: { value: new THREE.Color().fromArray(Palette.rockHigh) },
         uMud: { value: new THREE.Color().fromArray(Palette.mud) },
         uGroundOn: { value: 0 },
+        uWet: { value: 0 },
         uGroundColor: { value: null as THREE.DataArrayTexture | null },
         uGroundNormal: { value: null as THREE.DataArrayTexture | null },
         uGroundMean: { value: [] as THREE.Vector3[] },
@@ -229,12 +231,22 @@ export class TerrainMaterial {
                         vec3 grassHere = col;
                         if (paved > 0.002) {
                             vec4 tar = vec4(0.0, 0.0, 0.0, 0.92);
+                            float far = smoothstep(35.0, 90.0, eye);
                             if (uGroundOn > 0.5) {
                                 // (Its grain is faint: brought out a little.)
                                 asphalt *= max(vec3(0.3), mix(vec3(1.0), ground(4, p.xz, pdx.xz, pdy.xz, tar), 1.6));
                                 tar.xyz = vec3(tar.x, 0.0, -tar.y);
+                                // Two darker bands worn by the wheels in every lane.
+                                float laneOff = abs(abs(roadDist - 4.2 * highway) - 2.1);
+                                float worn = 1.0 - smoothstep(0.1, 0.42, abs(laneOff - 0.8));
+                                asphalt *= 1.0 - 0.2 * worn * smoothstep(0.3, 0.6, macro.g) * (1.0 - street);
+                                // Oil: dark, smoother spots where cars stood, here and there.
+                                vec2 cell = floor(p.xz / 3.2), h = fract(sin(vec2(dot(cell, vec2(127.1, 311.7)), dot(cell, vec2(269.5, 183.3)))) * 43758.5453);
+                                vec2 from = fract(p.xz / 3.2) - (0.3 + 0.4 * h);
+                                float oil = step(h.x, 0.16) * (1.0 - smoothstep(0.03, 0.07 + 0.12 * h.y, length(from) + (d.g - 0.5) * 0.12)) * (1.0 - far);
+                                asphalt *= 1.0 - 0.6 * oil;
+                                tar.w = mix(tar.w, 0.4, oil);
                             }
-                            float far = smoothstep(35.0, 90.0, distance(vTerrainPos, cameraPosition));
                             float faded = texture2D(uDetail, p.xz / 37.0 + 0.61).a;
                             // Sun-bleached: grey overall, paler in big patches.
                             asphalt *= 1.55;
@@ -283,13 +295,33 @@ export class TerrainMaterial {
                         float edge = hw - 0.85;
                         line = max(line, smoothstep(edge - 0.2, edge, roadDist) * (1.0 - smoothstep(edge + 0.2, edge + 0.44, roadDist)) * (1.0 - street));
                         col = mix(col, ${vec3(RoadColors.white)}, line * paved * paint * ${RoadPaint.white});
+                        // Water. The ground darkens and shines when it's wet; puddles stand in the low spots
+                        // of flat roads (a few never dry out) and, in the rain, of bare earth.
+                        if (uGroundOn > 0.5) {
+                            float soak = uWet * (1.0 - 0.5 * w.x * (1.0 - paved));
+                            float low = texture2D(uDetail, p.xz / 27.0 + 0.19).a * 0.84 + texture2D(uDetail, p.xz / 7.7 + 0.53).a * 0.16
+                                + 0.05 * smoothstep(hw * 0.5, hw * 0.95, roadDist) * paved;
+                            float level = mix(0.6, 0.52, uWet);
+                            float where = max(paved, uWet * (w.y + w.w)) * smoothstep(0.985, 0.996, normalize(vTerrainNormal).y);
+                            float damp = smoothstep(level - 0.07, level, low) * where;
+                            gPuddle = smoothstep(level, level + 0.018, low) * where;
+                            col *= 1.0 - 0.45 * max(soak, damp);
+                            gSurface.w = mix(gSurface.w, 0.42, max(soak * 0.8, damp * 0.6));
+                            col = mix(col, col * 0.4, gPuddle);
+                            gSurface = mix(gSurface, vec4(0.0, 0.0, 0.0, 0.05), gPuddle);
+                        }
                         diffuseColor.rgb = col;
                     }`)
+                // Not see-through: above 1 it tells the output pass how much of a mirror this is.
+                .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = 1.0 + gPuddle;')
                 .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gSurface.w;')
                 .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
                     normal = normalize(normal + (viewMatrix * vec4(gSurface.xyz, 0.0)).xyz);`);
         };
     }
+
+    /** How wet the ground is (0..1, Weather.wetness). */
+    setWet(wet: number): void { this.uniforms.uWet.value = wet; }
 
     /** Scanned ground textures on or off (a uniform: no shader rebuild). Loaded the first time they're wanted. */
     setDetail(on: boolean, size = 1024): void {

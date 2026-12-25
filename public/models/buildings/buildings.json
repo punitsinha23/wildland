@@ -6,154 +6,9 @@
   "rural-3.jpg",
   "rural-4.jpg",
   "rural-5.jpg",
-  "rural-6.jpg",
-  "rural-7.jpg",
-  "rural-8.jpg",
-  "suburb-9.jpg"
+  "rural-6.jpg"
  ],
  "models": {
-  "diner1": {
-   "set": "rural",
-   "triangles": 832,
-   "size": [
-    18.3,
-    5.31,
-    8.956
-   ],
-   "colliders": [
-    {
-     "min": [
-      -9.15,
-      0,
-      -4.478
-     ],
-     "max": [
-      9.15,
-      5.31,
-      4.478
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 0,
-     "position": {
-      "offset": 0,
-      "length": 3336,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 13344,
-      "length": 3336,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 26688,
-      "length": 2224,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 35584,
-      "length": 2004,
-      "type": "Uint16Array"
-     }
-    },
-    {
-     "texture": 1,
-     "position": {
-      "offset": 39592,
-      "length": 744,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 42568,
-      "length": 744,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 45544,
-      "length": 496,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 47528,
-      "length": 492,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "diner2": {
-   "set": "rural",
-   "triangles": 797,
-   "size": [
-    14.961,
-    5.48,
-    8.759
-   ],
-   "colliders": [
-    {
-     "min": [
-      -7.481,
-      0,
-      -4.38
-     ],
-     "max": [
-      7.481,
-      5.48,
-      4.38
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 0,
-     "position": {
-      "offset": 48512,
-      "length": 3765,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 63572,
-      "length": 3765,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 78632,
-      "length": 2510,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 88672,
-      "length": 2238,
-      "type": "Uint16Array"
-     }
-    },
-    {
-     "texture": 1,
-     "position": {
-      "offset": 93148,
-      "length": 231,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 94072,
-      "length": 231,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 94996,
-      "length": 154,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 95612,
-      "length": 153,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
   "house_old1": {
    "set": "rural",
    "triangles": 886,
@@ -178,73 +33,25 @@
    ],
    "parts": [
     {
-     "texture": 2,
+     "texture": 0,
      "position": {
-      "offset": 95920,
+      "offset": 0,
       "length": 4545,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 114100,
+      "offset": 18180,
       "length": 4545,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 132280,
+      "offset": 36360,
       "length": 3030,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 144400,
+      "offset": 48480,
       "length": 2658,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "quonset_hut1": {
-   "set": "rural",
-   "triangles": 278,
-   "size": [
-    9.379,
-    4.807,
-    12.516
-   ],
-   "colliders": [
-    {
-     "min": [
-      -4.689,
-      0,
-      -6.258
-     ],
-     "max": [
-      4.689,
-      4.807,
-      6.258
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 3,
-     "position": {
-      "offset": 149716,
-      "length": 1122,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 154204,
-      "length": 1122,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 158692,
-      "length": 748,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 161684,
-      "length": 834,
       "type": "Uint16Array"
      }
     }
@@ -274,47 +81,47 @@
    ],
    "parts": [
     {
-     "texture": 4,
+     "texture": 1,
      "position": {
-      "offset": 163352,
+      "offset": 53796,
       "length": 519,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 165428,
+      "offset": 55872,
       "length": 519,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 167504,
+      "offset": 57948,
       "length": 346,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 168888,
+      "offset": 59332,
       "length": 291,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 169472,
+      "offset": 59916,
       "length": 684,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 172208,
+      "offset": 62652,
       "length": 684,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 174944,
+      "offset": 65388,
       "length": 456,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 176768,
+      "offset": 67212,
       "length": 342,
       "type": "Uint16Array"
      }
@@ -345,70 +152,70 @@
    ],
    "parts": [
     {
-     "texture": 5,
+     "texture": 3,
      "position": {
-      "offset": 177452,
+      "offset": 67896,
       "length": 525,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 179552,
+      "offset": 69996,
       "length": 525,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 181652,
+      "offset": 72096,
       "length": 350,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 183052,
+      "offset": 73496,
       "length": 291,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 6,
+     "texture": 4,
      "position": {
-      "offset": 183636,
+      "offset": 74080,
       "length": 1128,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 188148,
+      "offset": 78592,
       "length": 1128,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 192660,
+      "offset": 83104,
       "length": 752,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 195668,
+      "offset": 86112,
       "length": 570,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 196808,
+      "offset": 87252,
       "length": 72,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 197096,
+      "offset": 87540,
       "length": 72,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 197384,
+      "offset": 87828,
       "length": 48,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 197576,
+      "offset": 88020,
       "length": 36,
       "type": "Uint16Array"
      }
@@ -439,47 +246,47 @@
    ],
    "parts": [
     {
-     "texture": 7,
+     "texture": 5,
      "position": {
-      "offset": 197648,
+      "offset": 88092,
       "length": 648,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 200240,
+      "offset": 90684,
       "length": 648,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 202832,
+      "offset": 93276,
       "length": 432,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 204560,
+      "offset": 95004,
       "length": 378,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 205316,
+      "offset": 95760,
       "length": 576,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 207620,
+      "offset": 98064,
       "length": 576,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 209924,
+      "offset": 100368,
       "length": 384,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 211460,
+      "offset": 101904,
       "length": 294,
       "type": "Uint16Array"
      }
@@ -510,47 +317,47 @@
    ],
    "parts": [
     {
-     "texture": 7,
+     "texture": 5,
      "position": {
-      "offset": 212048,
+      "offset": 102492,
       "length": 405,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 213668,
+      "offset": 104112,
       "length": 405,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 215288,
+      "offset": 105732,
       "length": 270,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 216368,
+      "offset": 106812,
       "length": 261,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 216892,
+      "offset": 107336,
       "length": 765,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 219952,
+      "offset": 110396,
       "length": 765,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 223012,
+      "offset": 113456,
       "length": 510,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 225052,
+      "offset": 115496,
       "length": 393,
       "type": "Uint16Array"
      }
@@ -581,47 +388,47 @@
    ],
    "parts": [
     {
-     "texture": 4,
+     "texture": 1,
      "position": {
-      "offset": 225840,
+      "offset": 116284,
       "length": 369,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 227316,
+      "offset": 117760,
       "length": 369,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 228792,
+      "offset": 119236,
       "length": 246,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 229776,
+      "offset": 120220,
       "length": 243,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 230264,
+      "offset": 120708,
       "length": 456,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 232088,
+      "offset": 122532,
       "length": 456,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 233912,
+      "offset": 124356,
       "length": 304,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 235128,
+      "offset": 125572,
       "length": 246,
       "type": "Uint16Array"
      }
@@ -652,47 +459,47 @@
    ],
    "parts": [
     {
-     "texture": 8,
+     "texture": 6,
      "position": {
-      "offset": 235620,
+      "offset": 126064,
       "length": 390,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 237180,
+      "offset": 127624,
       "length": 390,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 238740,
+      "offset": 129184,
       "length": 260,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 239780,
+      "offset": 130224,
       "length": 234,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 240248,
+      "offset": 130692,
       "length": 840,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 243608,
+      "offset": 134052,
       "length": 840,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 246968,
+      "offset": 137412,
       "length": 560,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 249208,
+      "offset": 139652,
       "length": 426,
       "type": "Uint16Array"
      }
@@ -723,47 +530,47 @@
    ],
    "parts": [
     {
-     "texture": 7,
+     "texture": 5,
      "position": {
-      "offset": 250060,
+      "offset": 140504,
       "length": 192,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 250828,
+      "offset": 141272,
       "length": 192,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 251596,
+      "offset": 142040,
       "length": 128,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 252108,
+      "offset": 142552,
       "length": 114,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 252336,
+      "offset": 142780,
       "length": 342,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 253704,
+      "offset": 144148,
       "length": 342,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 255072,
+      "offset": 145516,
       "length": 228,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 255984,
+      "offset": 146428,
       "length": 192,
       "type": "Uint16Array"
      }
@@ -794,190 +601,48 @@
    ],
    "parts": [
     {
-     "texture": 7,
+     "texture": 5,
      "position": {
-      "offset": 256368,
+      "offset": 146812,
       "length": 450,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 258168,
+      "offset": 148612,
       "length": 450,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 259968,
+      "offset": 150412,
       "length": 300,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 261168,
+      "offset": 151612,
       "length": 300,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 261768,
+      "offset": 152212,
       "length": 426,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 263472,
+      "offset": 153916,
       "length": 426,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 265176,
+      "offset": 155620,
       "length": 284,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 266312,
+      "offset": 156756,
       "length": 240,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "unmobile_home1": {
-   "set": "rural",
-   "triangles": 541,
-   "size": [
-    6.64,
-    4.387,
-    11.381
-   ],
-   "colliders": [
-    {
-     "min": [
-      -3.32,
-      0,
-      -5.69
-     ],
-     "max": [
-      3.32,
-      4.387,
-      5.69
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 1,
-     "position": {
-      "offset": 266792,
-      "length": 1002,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 270800,
-      "length": 1002,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 274808,
-      "length": 668,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 277480,
-      "length": 624,
-      "type": "Uint16Array"
-     }
-    },
-    {
-     "texture": 0,
-     "position": {
-      "offset": 278728,
-      "length": 1959,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 286564,
-      "length": 1959,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 294400,
-      "length": 1306,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 299624,
-      "length": 999,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "wooden_building1": {
-   "set": "rural",
-   "triangles": 1324,
-   "size": [
-    21.067,
-    10.443,
-    17.264
-   ],
-   "colliders": [
-    {
-     "min": [
-      -10.534,
-      0,
-      -8.632
-     ],
-     "max": [
-      10.534,
-      10.443,
-      8.632
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 5,
-     "position": {
-      "offset": 301624,
-      "length": 2655,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 312244,
-      "length": 2655,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 322864,
-      "length": 1770,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 329944,
-      "length": 1605,
-      "type": "Uint16Array"
-     }
-    },
-    {
-     "texture": 6,
-     "position": {
-      "offset": 333156,
-      "length": 4389,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 350712,
-      "length": 4389,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 368268,
-      "length": 2926,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 379972,
-      "length": 2367,
       "type": "Uint16Array"
      }
     }
@@ -1007,47 +672,47 @@
    ],
    "parts": [
     {
-     "texture": 5,
+     "texture": 3,
      "position": {
-      "offset": 384708,
+      "offset": 157236,
       "length": 1395,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 390288,
+      "offset": 162816,
       "length": 1395,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 395868,
+      "offset": 168396,
       "length": 930,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 399588,
+      "offset": 172116,
       "length": 747,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 6,
+     "texture": 4,
      "position": {
-      "offset": 401084,
+      "offset": 173612,
       "length": 2529,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 411200,
+      "offset": 183728,
       "length": 2529,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 421316,
+      "offset": 193844,
       "length": 1686,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 428060,
+      "offset": 200588,
       "length": 1293,
       "type": "Uint16Array"
      }
@@ -1078,70 +743,70 @@
    ],
    "parts": [
     {
-     "texture": 5,
+     "texture": 3,
      "position": {
-      "offset": 430648,
+      "offset": 203176,
       "length": 936,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 434392,
+      "offset": 206920,
       "length": 936,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 438136,
+      "offset": 210664,
       "length": 624,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 440632,
+      "offset": 213160,
       "length": 510,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 6,
+     "texture": 4,
      "position": {
-      "offset": 441652,
+      "offset": 214180,
       "length": 513,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 443704,
+      "offset": 216232,
       "length": 513,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 445756,
+      "offset": 218284,
       "length": 342,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 447124,
+      "offset": 219652,
       "length": 300,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 447724,
+      "offset": 220252,
       "length": 186,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 448468,
+      "offset": 220996,
       "length": 186,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 449212,
+      "offset": 221740,
       "length": 124,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 449708,
+      "offset": 222236,
       "length": 96,
       "type": "Uint16Array"
      }
@@ -1172,70 +837,70 @@
    ],
    "parts": [
     {
-     "texture": 6,
+     "texture": 4,
      "position": {
-      "offset": 449900,
+      "offset": 222428,
       "length": 1509,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 455936,
+      "offset": 228464,
       "length": 1509,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 461972,
+      "offset": 234500,
       "length": 1006,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 465996,
+      "offset": 238524,
       "length": 981,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 0,
+     "texture": 2,
      "position": {
-      "offset": 467960,
+      "offset": 240488,
       "length": 588,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 470312,
+      "offset": 242840,
       "length": 588,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 472664,
+      "offset": 245192,
       "length": 392,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 474232,
+      "offset": 246760,
       "length": 306,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 5,
+     "texture": 3,
      "position": {
-      "offset": 474844,
+      "offset": 247372,
       "length": 1920,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 482524,
+      "offset": 255052,
       "length": 1920,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 490204,
+      "offset": 262732,
       "length": 1280,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 495324,
+      "offset": 267852,
       "length": 1350,
       "type": "Uint16Array"
      }
@@ -1266,1188 +931,48 @@
    ],
    "parts": [
     {
-     "texture": 5,
+     "texture": 3,
      "position": {
-      "offset": 498024,
+      "offset": 270552,
       "length": 606,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 500448,
+      "offset": 272976,
       "length": 606,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 502872,
+      "offset": 275400,
       "length": 404,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 504488,
+      "offset": 277016,
       "length": 354,
       "type": "Uint16Array"
      }
     },
     {
-     "texture": 6,
+     "texture": 4,
      "position": {
-      "offset": 505196,
+      "offset": 277724,
       "length": 2394,
       "type": "Float32Array"
      },
      "normal": {
-      "offset": 514772,
+      "offset": 287300,
       "length": 2394,
       "type": "Float32Array"
      },
      "uv": {
-      "offset": 524348,
+      "offset": 296876,
       "length": 1596,
       "type": "Float32Array"
      },
      "index": {
-      "offset": 530732,
+      "offset": 303260,
       "length": 1224,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "trailer_h1": {
-   "set": "rural",
-   "triangles": 902,
-   "size": [
-    2.832,
-    2.98,
-    9.885
-   ],
-   "colliders": [
-    {
-     "min": [
-      -1.416,
-      0,
-      -4.942
-     ],
-     "max": [
-      1.416,
-      2.98,
-      4.942
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 1,
-     "position": {
-      "offset": 533180,
-      "length": 3393,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 546752,
-      "length": 3393,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 560324,
-      "length": 2262,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 569372,
-      "length": 2706,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "trailer_h2": {
-   "set": "rural",
-   "triangles": 742,
-   "size": [
-    2.832,
-    2.98,
-    7.771
-   ],
-   "colliders": [
-    {
-     "min": [
-      -1.416,
-      0,
-      -3.886
-     ],
-     "max": [
-      1.416,
-      2.98,
-      3.886
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 1,
-     "position": {
-      "offset": 574784,
-      "length": 2868,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 586256,
-      "length": 2868,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 597728,
-      "length": 1912,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 605376,
-      "length": 2226,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot1": {
-   "set": "suburb",
-   "triangles": 1988,
-   "size": [
-    63.358,
-    9.2,
-    60.779
-   ],
-   "colliders": [
-    {
-     "min": [
-      -16.679,
-      0,
-      -30.39
-     ],
-     "max": [
-      12.321,
-      7.2,
-      -9.39
-     ]
-    },
-    {
-     "min": [
-      -27.679,
-      0,
-      -30.39
-     ],
-     "max": [
-      29.321,
-      9.2,
-      30.39
-     ]
-    },
-    {
-     "min": [
-      -31.679,
-      0,
-      -28.39
-     ],
-     "max": [
-      -10.679,
-      9.2,
-      -11.39
-     ]
-    },
-    {
-     "min": [
-      -25.679,
-      0,
-      10.61
-     ],
-     "max": [
-      -10.679,
-      5.2,
-      28.61
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 609828,
-      "length": 13080,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 662148,
-      "length": 13080,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 714468,
-      "length": 8720,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 749348,
-      "length": 5964,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot2": {
-   "set": "suburb",
-   "triangles": 1472,
-   "size": [
-    40.39,
-    9.2,
-    64.464
-   ],
-   "colliders": [
-    {
-     "min": [
-      -20.195,
-      0,
-      -32.232
-     ],
-     "max": [
-      20.195,
-      9.2,
-      8.768
-     ]
-    },
-    {
-     "min": [
-      -0.195,
-      0,
-      -6.232
-     ],
-     "max": [
-      17.805,
-      9.2,
-      15.768
-     ]
-    },
-    {
-     "min": [
-      -18.195,
-      0,
-      10.768
-     ],
-     "max": [
-      -2.195,
-      7.2,
-      32.232
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 761276,
-      "length": 9615,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 799736,
-      "length": 9615,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 838196,
-      "length": 6410,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 863836,
-      "length": 4416,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot3": {
-   "set": "suburb",
-   "triangles": 1258,
-   "size": [
-    50.39,
-    9.2,
-    60
-   ],
-   "colliders": [
-    {
-     "min": [
-      -19.195,
-      0,
-      -30
-     ],
-     "max": [
-      25.195,
-      9.2,
-      30
-     ]
-    },
-    {
-     "min": [
-      -16.195,
-      0,
-      -18
-     ],
-     "max": [
-      2.805,
-      9.2,
-      4
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 872668,
-      "length": 8175,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 905368,
-      "length": 8175,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 938068,
-      "length": 5450,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 959868,
-      "length": 3774,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot4": {
-   "set": "suburb",
-   "triangles": 1134,
-   "size": [
-    40.779,
-    7.2,
-    40
-   ],
-   "colliders": [
-    {
-     "min": [
-      -20.39,
-      0,
-      -18
-     ],
-     "max": [
-      20.39,
-      7.2,
-      -2
-     ]
-    },
-    {
-     "min": [
-      -20.39,
-      0,
-      2
-     ],
-     "max": [
-      0.61,
-      7.2,
-      18
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 967416,
-      "length": 7980,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 999336,
-      "length": 7980,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1031256,
-      "length": 5320,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1052536,
-      "length": 3402,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot5": {
-   "set": "suburb",
-   "triangles": 1134,
-   "size": [
-    20.779,
-    7.2,
-    60
-   ],
-   "colliders": [
-    {
-     "min": [
-      -10.39,
-      0,
-      -28
-     ],
-     "max": [
-      10.39,
-      7.2,
-      -12
-     ]
-    },
-    {
-     "min": [
-      -8.39,
-      0,
-      -11
-     ],
-     "max": [
-      7.61,
-      7.2,
-      11
-     ]
-    },
-    {
-     "min": [
-      -10.39,
-      0,
-      12
-     ],
-     "max": [
-      10.39,
-      7.2,
-      28
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1059340,
-      "length": 7752,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1090348,
-      "length": 7752,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1121356,
-      "length": 5168,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1142028,
-      "length": 3402,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot6": {
-   "set": "suburb",
-   "triangles": 1094,
-   "size": [
-    70,
-    9.2,
-    41.175
-   ],
-   "colliders": [
-    {
-     "min": [
-      -35,
-      0,
-      -20.587
-     ],
-     "max": [
-      -15,
-      9.2,
-      20.587
-     ]
-    },
-    {
-     "min": [
-      -16,
-      0,
-      -3.587
-     ],
-     "max": [
-      13,
-      7.2,
-      17.413
-     ]
-    },
-    {
-     "min": [
-      7,
-      0,
-      -1.587
-     ],
-     "max": [
-      29,
-      9.2,
-      17.413
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1148832,
-      "length": 7125,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1177332,
-      "length": 7125,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1205832,
-      "length": 4750,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1224832,
-      "length": 3282,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot7": {
-   "set": "suburb",
-   "triangles": 940,
-   "size": [
-    73.987,
-    9.2,
-    20
-   ],
-   "colliders": [
-    {
-     "min": [
-      -36.993,
-      0,
-      -10
-     ],
-     "max": [
-      -18.993,
-      3.4,
-      10
-     ]
-    },
-    {
-     "min": [
-      -25.993,
-      0,
-      -10
-     ],
-     "max": [
-      36.993,
-      9.2,
-      10
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1231396,
-      "length": 6003,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1255408,
-      "length": 6003,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1279420,
-      "length": 4002,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1295428,
-      "length": 2820,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot8": {
-   "set": "suburb",
-   "triangles": 850,
-   "size": [
-    44.401,
-    9.2,
-    40
-   ],
-   "colliders": [
-    {
-     "min": [
-      0.799,
-      0,
-      -18
-     ],
-     "max": [
-      22.201,
-      7.2,
-      -2
-     ]
-    },
-    {
-     "min": [
-      -22.201,
-      0,
-      0
-     ],
-     "max": [
-      -10.201,
-      3.4,
-      20
-     ]
-    },
-    {
-     "min": [
-      -16.201,
-      0,
-      1
-     ],
-     "max": [
-      19.799,
-      9.2,
-      20
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1301068,
-      "length": 5847,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1324456,
-      "length": 5847,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1347844,
-      "length": 3898,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1363436,
-      "length": 2550,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot9": {
-   "set": "suburb",
-   "triangles": 756,
-   "size": [
-    40.39,
-    7.2,
-    20.779
-   ],
-   "colliders": [
-    {
-     "min": [
-      1.805,
-      0,
-      -10.39
-     ],
-     "max": [
-      17.805,
-      7.2,
-      10.39
-     ]
-    },
-    {
-     "min": [
-      -20.195,
-      0,
-      -8.39
-     ],
-     "max": [
-      0.805,
-      7.2,
-      7.61
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1368536,
-      "length": 5160,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1389176,
-      "length": 5160,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1409816,
-      "length": 3440,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1423576,
-      "length": 2268,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot10": {
-   "set": "suburb",
-   "triangles": 696,
-   "size": [
-    50,
-    9.2,
-    20.779
-   ],
-   "colliders": [
-    {
-     "min": [
-      -23,
-      0,
-      -10.39
-     ],
-     "max": [
-      14,
-      9.2,
-      10.39
-     ]
-    },
-    {
-     "min": [
-      7,
-      0,
-      -10.39
-     ],
-     "max": [
-      25,
-      3.4,
-      10.39
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1428112,
-      "length": 4620,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1446592,
-      "length": 4620,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1465072,
-      "length": 3080,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1477392,
-      "length": 2088,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot11": {
-   "set": "suburb",
-   "triangles": 472,
-   "size": [
-    20,
-    9.2,
-    40.326
-   ],
-   "colliders": [
-    {
-     "min": [
-      -8,
-      0,
-      -20.163
-     ],
-     "max": [
-      10,
-      9.2,
-      1.837
-     ]
-    },
-    {
-     "min": [
-      -10,
-      0,
-      -4.163
-     ],
-     "max": [
-      10,
-      5.2,
-      20.163
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1481568,
-      "length": 3051,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1493772,
-      "length": 3051,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1505976,
-      "length": 2034,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1514112,
-      "length": 1416,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot12": {
-   "set": "suburb",
-   "triangles": 472,
-   "size": [
-    20,
-    9.2,
-    40.211
-   ],
-   "colliders": [
-    {
-     "min": [
-      -10,
-      0,
-      -20.106
-     ],
-     "max": [
-      10,
-      3.4,
-      -8.106
-     ]
-    },
-    {
-     "min": [
-      -10,
-      0,
-      -15.106
-     ],
-     "max": [
-      9,
-      9.2,
-      20.106
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1516944,
-      "length": 3102,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1529352,
-      "length": 3102,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1541760,
-      "length": 2068,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1550032,
-      "length": 1416,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot13": {
-   "set": "suburb",
-   "triangles": 378,
-   "size": [
-    20.779,
-    7.2,
-    20
-   ],
-   "colliders": [
-    {
-     "min": [
-      -10.39,
-      0,
-      -8
-     ],
-     "max": [
-      10.39,
-      7.2,
-      8
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1552864,
-      "length": 2622,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1563352,
-      "length": 2622,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1573840,
-      "length": 1748,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1580832,
-      "length": 1134,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot14": {
-   "set": "suburb",
-   "triangles": 318,
-   "size": [
-    20,
-    9.2,
-    34.019
-   ],
-   "colliders": [
-    {
-     "min": [
-      -10,
-      0,
-      -17.01
-     ],
-     "max": [
-      10,
-      3.4,
-      -5.01
-     ]
-    },
-    {
-     "min": [
-      -10,
-      0,
-      -11.01
-     ],
-     "max": [
-      8,
-      9.2,
-      10.99
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1583100,
-      "length": 2010,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1591140,
-      "length": 2010,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1599180,
-      "length": 1340,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1604540,
-      "length": 954,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot15": {
-   "set": "suburb",
-   "triangles": 154,
-   "size": [
-    16.8,
-    4.4,
-    13.785
-   ],
-   "colliders": [
-    {
-     "min": [
-      -8.4,
-      0,
-      -6.892
-     ],
-     "max": [
-      8.4,
-      4.4,
-      6.892
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1606448,
-      "length": 1038,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1610600,
-      "length": 1038,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1614752,
-      "length": 692,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1617520,
-      "length": 462,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot16": {
-   "set": "suburb",
-   "triangles": 132,
-   "size": [
-    9,
-    5,
-    16
-   ],
-   "colliders": [
-    {
-     "min": [
-      -4.5,
-      0,
-      -8
-     ],
-     "max": [
-      4.5,
-      5,
-      8
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1618444,
-      "length": 684,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1621180,
-      "length": 684,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1623916,
-      "length": 456,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1625740,
-      "length": 396,
-      "type": "Uint16Array"
-     }
-    }
-   ]
-  },
-  "lot17": {
-   "set": "suburb",
-   "triangles": 93,
-   "size": [
-    20.66,
-    4.4,
-    16
-   ],
-   "colliders": [
-    {
-     "min": [
-      -10.33,
-      0,
-      -8
-     ],
-     "max": [
-      10.33,
-      4.4,
-      8
-     ]
-    }
-   ],
-   "parts": [
-    {
-     "texture": 9,
-     "position": {
-      "offset": 1626532,
-      "length": 501,
-      "type": "Float32Array"
-     },
-     "normal": {
-      "offset": 1628536,
-      "length": 501,
-      "type": "Float32Array"
-     },
-     "uv": {
-      "offset": 1630540,
-      "length": 334,
-      "type": "Float32Array"
-     },
-     "index": {
-      "offset": 1631876,
-      "length": 279,
       "type": "Uint16Array"
      }
     }

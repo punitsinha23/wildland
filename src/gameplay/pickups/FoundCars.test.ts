@@ -1,7 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import fs from 'node:fs';
-import path from 'node:path';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { FoundCarConfig } from '@/config/FoundCarConfig';
 import { vehicleConfig, vehicleDef } from '@/config/Vehicles';
@@ -12,11 +10,11 @@ import { RivalCars } from '@/gameplay/rivals/RivalCars';
 import { sanitizeSavedRun } from '@/gameplay/run/SaveGame';
 import { PhysicsWorld } from '@/physics/PhysicsWorld';
 import { Vehicle } from '@/vehicle/Vehicle';
-import { colonyCars, houseCarInCell, ownedCarFor, roadCarInCell, townCars, type CarSpot } from '@/world/CarPlacement';
-import { ColonyBuildings } from '@/world/TownBuildings';
+import { colonyCars, houseCarInCell, ownCarSpot, ownedCarFor, roadCarInCell, townCars, type CarSpot } from '@/world/CarPlacement';
 import { toColony } from '@/world/ColonyPlacement';
-import { TerrainGenerator, TownConfig } from '@/world/TerrainGenerator';
-import { townPlots } from '@/world/TownLayout';
+import { colonyPlan, townPlan } from '@/world/SettlementPlan';
+import { streetDistance } from '@/world/TownLayout';
+import { TerrainGenerator } from '@/world/TerrainGenerator';
 
 const SEEDS = ['wildlands', 'a', 'zombie'];
 
@@ -31,6 +29,21 @@ describe('where cars are left', () => {
         const a = new TerrainGenerator('a'), b = new TerrainGenerator('a');
         expect(townCars(a)).toEqual(townCars(b));
         expect(roadCars(a, 2)).toEqual(roadCars(b, 2));
+    });
+
+    it('your own car waits in town: near the start, on tarmac, clear of the other cars and players', () => {
+        for (const seed of SEEDS) {
+            const gen = new TerrainGenerator(seed), start = gen.startPoint(), taken = townCars(gen);
+            const spots = [0, 1, 2, 3].map((seat) => ownCarSpot(gen, seat));
+            spots.forEach((p, i) => {
+                const d = Math.hypot(p.x - start.x, p.z - start.z);
+                expect(d, seed).toBeGreaterThan(15);
+                expect(d, seed).toBeLessThan(110);
+                const t = gen.toTown(p.x, p.z);
+                expect(gen.townStreets.some((s) => streetDistance(s, t.u, t.v).d < s.halfWidth), seed).toBe(true);
+                for (const c of [...taken, ...spots.slice(0, i)]) expect(Math.hypot(c.x - p.x, c.z - p.z), seed).toBeGreaterThan(6);
+            });
+        }
     });
 
     it('by the road: on dry, gentle ground at its edge, pointing along it', () => {
@@ -53,13 +66,11 @@ describe('where cars are left', () => {
     });
 
     it('in town: a few at the kerbs, clear of the buildings, of each other and of the start', () => {
-        const meta = JSON.parse(fs.readFileSync(path.resolve('public/models/buildings/buildings.json'), 'utf8'));
-        const models = Object.entries(meta.models as Record<string, { size: number[] }>).map(([name, m]) => ({ name, sizeX: m.size[0], sizeZ: m.size[2] }));
         for (const seed of SEEDS) {
             const gen = new TerrainGenerator(seed), cars = townCars(gen);
             expect(cars.length, seed).toBeGreaterThanOrEqual(3); // a small town now: most cars are out in the colonies
             expect(cars.length, seed).toBeLessThan(25);
-            const plots = townPlots(TownConfig.core, models, () => 0.4);
+            const plots = townPlan(gen.seedHash);
             expect(plots.length).toBeGreaterThan(10);
             cars.forEach((c, i) => {
                 const { u, v } = gen.toTown(c.x, c.z);
@@ -71,14 +82,12 @@ describe('where cars are left', () => {
     });
 
     it('in colonies: one or two on the street, clear of the houses', () => {
-        const meta = JSON.parse(fs.readFileSync(path.resolve('public/models/buildings/buildings.json'), 'utf8'));
-        const models = Object.entries(meta.models as Record<string, { size: number[] }>).map(([name, m]) => ({ name, sizeX: m.size[0], sizeZ: m.size[2] }));
         for (const seed of SEEDS) {
             const gen = new TerrainGenerator(seed), t = gen.town;
             const sites = gen.coloniesNear(t.x, t.z, 2500);
             expect(sites.length, seed).toBeGreaterThan(3);
             for (const site of sites) {
-                const cars = colonyCars(gen, site), plots = ColonyBuildings.plots(site, models, gen.seedHash);
+                const cars = colonyCars(gen, site), plots = colonyPlan(site, gen.seedHash);
                 expect(cars.length, site.id).toBeGreaterThanOrEqual(1);
                 expect(cars.length, site.id).toBeLessThanOrEqual(2);
                 for (const c of cars) {

@@ -14,13 +14,13 @@ export const IMPOSTER_BASE = -0.04;
 /** The leaf shading shared by the real trees and their pictures (GLSL). */
 export const LEAF_CUT = { live: 0.45, dying: 0.93 };
 export const DYING_COLOR = new THREE.Color(0.75, 0.5, 0.28);
-/** Tired leaves: the fresh green drained towards olive and straw. */
-export const TIRED_LEAVES = 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))) * vec3(1.15, 1.0, 0.62), 0.4);';
+/** Tired leaves: the fresh green drained a little towards olive. */
+export const TIRED_LEAVES = 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))) * vec3(1.15, 1.0, 0.62), 0.22);';
 /** Darker low down, lighter at the crown. */
 export const CROWN_LIGHT = (height: string) => `diffuseColor.rgb *= mix(0.72, 1.12, smoothstep(0.05, 0.95, ${height}));`;
 
 /**
- * Far trees as flat pictures (2 triangles instead of 450–800) that turn to face you. The pictures
+ * Far trees as flat pictures (2 triangles instead of 700–2100) that turn to face you. The pictures
  * are taken of the real models when the game starts: their colours in one texture and the way their
  * surfaces face in another, so the sun, the night and the fog light them like the real ones.
  *

@@ -1,5 +1,5 @@
 /**
- * Turns the static models (houses, grenade, rifle) into one small file the game can draw
+ * Turns the static models (grenade, rifle) into one small file the game can draw
  * with one instanced call per model:
  *
  *   public/models/props.json   per prop: size, collision box, offsets into the .bin
@@ -30,10 +30,6 @@ const { mergeGeometries } = await import('three/examples/jsm/utils/BufferGeometr
  * size to scale to: `height` or `length` (longest horizontal side) in metres, plus a yaw.
  */
 const PROPS = {
-    house1: { fbx: 'low-poly-house-1/source/inner/PublicBuilding_7C.fbx', palette: 'low-poly-house-1/textures/Texture_buildings3_256.png', height: 7 },
-    house4: { fbx: 'low-poly-house-4/source/inner/PublicBuilding_4C.fbx', palette: 'low-poly-house-4/textures/Texture_buildings3_256.png', height: 7.5 },
-    house5: { fbx: 'low-poly-house-5/source/inner/PublicBuilding_3C.fbx', palette: 'low-poly-house-5/textures/Texture_buildings3_256.png', height: 7 },
-    cottage: { fbx: 'stylizes-low-poly-house/source/house.fbx', height: 6.5 },
     grenade: { fbx: 'granade-low-poly/source/granade.fbx', height: 0.14 },
     rifle: { fbx: 'low-poly-m4-assault-rifle/source/m4.fbx', length: 0.95 },
 };

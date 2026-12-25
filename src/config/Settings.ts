@@ -27,6 +27,8 @@ export interface QualitySettings {
     postEffects: boolean;
     /** Soft shading where things meet: under cars, along walls (needs postEffects). */
     ambientOcclusion: boolean;
+    /** Reflections in puddles, sunlit haze and sun rays (needs postEffects). */
+    lightEffects: boolean;
     /** Smooth edges, SMAA (needs postEffects). */
     antialiasing: boolean;
     /** Scanned ground textures with bumps, instead of plain painted ground. */
@@ -34,9 +36,9 @@ export interface QualitySettings {
 }
 
 export const QualityPresets: Record<QualityLevel, QualitySettings> = {
-    low:    { resolutionScale: 0.75, viewRadius: 4, shadowMapSize: 512,  grassRadius: 0,  treeDensity: 0.5, vegetationShadows: false, treeRadius: 3, dust: true, postEffects: false, ambientOcclusion: false, antialiasing: false, groundDetail: false },
-    medium: { resolutionScale: 1.0,  viewRadius: 6, shadowMapSize: 1024, grassRadius: 35, treeDensity: 1.0, vegetationShadows: false, treeRadius: 4, dust: true, postEffects: true, ambientOcclusion: false, antialiasing: true, groundDetail: true },
-    high:   { resolutionScale: 1.0,  viewRadius: 9, shadowMapSize: 2048, grassRadius: 80, treeDensity: 1.0, vegetationShadows: true,  treeRadius: 5, dust: true, postEffects: true, ambientOcclusion: true, antialiasing: true, groundDetail: true },
+    low:    { resolutionScale: 0.75, viewRadius: 4, shadowMapSize: 512,  grassRadius: 0,  treeDensity: 0.5, vegetationShadows: false, treeRadius: 3, dust: true, postEffects: false, ambientOcclusion: false, lightEffects: false, antialiasing: false, groundDetail: false },
+    medium: { resolutionScale: 1.0,  viewRadius: 6, shadowMapSize: 1024, grassRadius: 35, treeDensity: 1.0, vegetationShadows: false, treeRadius: 4, dust: true, postEffects: true, ambientOcclusion: false, lightEffects: false, antialiasing: true, groundDetail: true },
+    high:   { resolutionScale: 1.0,  viewRadius: 9, shadowMapSize: 2048, grassRadius: 80, treeDensity: 1.0, vegetationShadows: true,  treeRadius: 5, dust: true, postEffects: true, ambientOcclusion: true, lightEffects: true, antialiasing: true, groundDetail: true },
 };
 
 export type CameraMode = 'chase' | 'far' | 'hood' | 'cockpit';
@@ -111,7 +113,7 @@ const KEY = 'settings.v1';
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
         quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 7, timeScale: 1, brightness: 1, glare: 1, lightsEnabled: true, weather: true, tips: true, seenTips: [], playerName: '',
-        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'third', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
+        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'first', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,
     };

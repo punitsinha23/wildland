@@ -1,5 +1,5 @@
 import type { TerrainSample } from '@/world/TerrainGenerator';
-import { orient, overlaps, HOUSE_MODELS, type Box, type Plot, type PlotModel, type Street } from '@/world/TownLayout';
+import { orient, overlaps, HOUSE_PICKS, type Box, type Plot, type PlotModel, type Street } from '@/world/TownLayout';
 
 /**
  * Colonies: small groups of houses scattered over the world, each on its own flat pad beside a
@@ -34,10 +34,10 @@ export const ColonyConfig = {
     streetHalfWidth: 3.5,
     circleRadius: 7.5,
     streetEndInset: 16,
-    /** Space between the street and the house fronts (m), deepest house (m), gap between houses (m). */
-    setback: 3.5,
-    depth: 30,
-    gap: 4,
+    /** Space between the street and the house fronts (their front yards, m), deepest house (m), gap between houses (room for a driveway each, m). */
+    setback: 5.5,
+    depth: 20,
+    gap: 7,
     /** Houses stay this far (m) inside the edge of the flat core, and this far from the turning circle. */
     coreMargin: 6,
     circleClearance: 3,
@@ -184,7 +184,7 @@ export function fromColony(c: ColonySite, u: number, v: number): { x: number; z:
  */
 export function colonyPlots(models: PlotModel[], pick: (side: number, slot: number) => number, cfg = ColonyConfig): Plot[] {
     const byName = new Map(models.map((m) => [m.name, m]));
-    const houses = HOUSE_MODELS.map((n) => byName.get(n)).filter((m): m is PlotModel => !!m);
+    const houses = HOUSE_PICKS.map((n) => byName.get(n)).filter((m): m is PlotModel => !!m);
     const r = cfg.core - cfg.coreMargin, end = cfg.core - cfg.streetEndInset;
     const circle: Box = { u0: end - cfg.circleRadius, u1: end + cfg.circleRadius, v0: -cfg.circleRadius, v1: cfg.circleRadius };
     const placed: Box[] = [];
@@ -194,11 +194,12 @@ export function colonyPlots(models: PlotModel[], pick: (side: number, slot: numb
         const near = side * (cfg.streetHalfWidth + cfg.setback);
         const fits = houses.filter((m) => orient(m, facing).depth <= cfg.depth);
         if (!fits.length) continue;
-        let slot = 0;
+        let slot = 0, last = '';
         for (let u = -r; u < r;) {
             let done = false;
             for (let attempt = 0; attempt < 4 && !done; attempt++) {
                 const m = fits[Math.floor(pick(side, slot * 4 + attempt) * fits.length)];
+                if (m.name === last && attempt < 3) continue; // no twins side by side
                 const o = orient(m, facing);
                 const v1 = near + side * o.depth;
                 const box: Box = { u0: u, u1: u + o.along, v0: Math.min(near, v1), v1: Math.max(near, v1) };
@@ -206,6 +207,7 @@ export function colonyPlots(models: PlotModel[], pick: (side: number, slot: numb
                 if (!corners.every(([a, b]) => a * a + b * b < r * r)) continue;
                 if (overlaps(box, circle, cfg.circleClearance) || placed.some((p) => overlaps(box, p, cfg.gap))) continue;
                 placed.push(box);
+                last = m.name;
                 out.push({ model: m.name, u: (box.u0 + box.u1) / 2, v: (box.v0 + box.v1) / 2, du: o.along, dv: o.depth, facing, yaw: o.yaw });
                 u = box.u1 + cfg.gap;
                 done = true;

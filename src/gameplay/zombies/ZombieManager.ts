@@ -1349,7 +1349,10 @@ export class ZombieManager {
             let lx = dx * o.cos - dz * o.sin, lz = dx * o.sin + dz * o.cos;
             const px = o.hx + r - Math.abs(lx), pz = o.hz + r - Math.abs(lz);
             if (px <= 0 || pz <= 0) continue;
-            if (px < pz) lx = Math.sign(lx || 1) * (o.hx + r); else lz = Math.sign(lz || 1) * (o.hz + r);
+            if (px < pz) {
+                lx = Math.sign(lx || 1) * (o.hx + r);
+                if (o.fence) lz += Math.sign(lz || 1) * z.went * 0.8; // along it to the nearer gap
+            } else lz = Math.sign(lz || 1) * (o.hz + r);
             z.x = o.x + lx * o.cos + lz * o.sin;
             z.z = o.z - lx * o.sin + lz * o.cos;
         }

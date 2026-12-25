@@ -171,14 +171,14 @@ describe('Vegetation', () => {
         const x0 = cx * SIZE;
         world.prepare(x0 + SIZE / 2, SIZE / 2);
         physics.world.step();
-        // Cast a horizontal ray at each tree trunk. (Render = WORLD here: the origin hasn't moved.)
+        // Cast a horizontal ray at each tree trunk, from close by so nothing else is in the way. (Render = WORLD here: the origin hasn't moved.)
         const veg = buildChunk(world.generator, cx, 0, 8, SIZE, false).vegetation;
         let hits = 0, tried = 0;
         for (let i = 0; i < veg.length && tried < 10; i += 8) {
             if (veg[i] > 2) continue; // trees only
             tried++;
             const x = x0 + veg[i + 2], y = veg[i + 3] + 1, z = veg[i + 4];
-            const hit = physics.castRay({ x: x - 5, y, z }, { x: 1, y: 0, z: 0 }, 10);
+            const hit = physics.castRay({ x: x - 2, y, z }, { x: 1, y: 0, z: 0 }, 4);
             if (hit && Math.abs(hit.point.x - x) < 0.8) hits++;
         }
         expect(tried).toBeGreaterThan(0);

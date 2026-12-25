@@ -1,4 +1,5 @@
 import { housesNear } from '@/world/HousePlacement';
+import { plannedTrees } from '@/world/SettlementPlan';
 import { newTerrainSample, type TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
 
 /** What kind of thing grows at a spot. The renderer picks a concrete model per category. */
@@ -30,8 +31,8 @@ const smooth = (e0: number, e1: number, x: number) => {
  * cell owned by exactly one chunk (by the cell's corner), so neighbouring chunks never place
  * the same thing twice and the result doesn't depend on chunk LOD or loading order.
  */
-/** No vegetation within this distance (m) of a house's centre (houses are up to ~11 m long). */
-const HOUSE_CLEARANCE = 10;
+/** No vegetation within this distance (m) of a house's centre (houses are up to ~17 m long). */
+const HOUSE_CLEARANCE = 13;
 /** Share of trees, rocks and logs left out in a full plain. */
 const PLAINS_THINNING = 0.5;
 /** On the town pad: weight 1 in the core (nothing grows), falling to 0 where it blends into the land. */
@@ -79,10 +80,10 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
         if (s.valley > 0.85 && r(3) > 0.3) return;
         const coniferChance = Math.min(0.95, 0.12 + smooth(30, 190, s.height) * 0.8 + s.mountain * 0.6);
         const roll = r(4);
-        let cat: number = VegCategory.Broadleaf, height = 7 + r(5) * 5;
+        let cat: number = VegCategory.Broadleaf, height = 10 + r(5) * 6;
         // A dying world: about a quarter of the trees are dead (more up high and in the plains).
-        if (roll < 0.22 + 0.08 * smooth(60, 200, s.height) + 0.1 * s.plains) { cat = VegCategory.Bare; height = 6 + r(5) * 5; }
-        else if (roll < coniferChance) { cat = VegCategory.Conifer; height = 9 + r(5) * 8; }
+        if (roll < 0.22 + 0.08 * smooth(60, 200, s.height) + 0.1 * s.plains) { cat = VegCategory.Bare; height = 9 + r(5) * 5; }
+        else if (roll < coniferChance) { cat = VegCategory.Conifer; height = 13 + r(5) * 8; }
         push(cat, r(6), wx, wz, 0.15, r(7) * Math.PI * 2, height, r(8));
     });
 
@@ -106,6 +107,12 @@ export function placeVegetation(gen: TerrainGenerator, cx: number, cz: number, s
         if (s.trail > 0.1 || n.y < 0.9 || w.mud > 0.3) return;
         push(VegCategory.Log, r(3), wx, wz, 0.05, r(4) * Math.PI * 2, 3 + r(5) * 2.5, r(6));
     });
+
+    // The trees people planted: along the town's avenue and in the yards (always there: keep = 0).
+    for (const t of plannedTrees(gen, x0, z0, size)) {
+        gen.sample(t.x, t.z, s);
+        push(VegCategory.Broadleaf, t.pick, t.x, t.z, 0.12, t.pick * 57, t.height, 0);
+    }
 
     return new Float32Array(out);
 }

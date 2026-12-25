@@ -211,6 +211,19 @@ describe('pace', () => {
         for (let i = 4; i < 6; i++) expect(pool[i].z as number).toBeLessThan(14); // the slow ones are past it too
     });
 
+    it('a fence stops them, and they find the gap beside it', () => {
+        const { zm, pool, put, ctx } = setup();
+        const half = 5; // along x at z = 12
+        zm.obstacles = [{ x: 0, z: 12, cos: 0, sin: 1, hx: 0.08, hz: half, fence: true }];
+        const crowd = [0, 1, 2, 3, 4, 5].map((i) => pool[put(i % 2 ? 'man' : 'woman', i - 2.5, 20, 'chase')]);
+        for (let i = 0; i < 60 * 40; i++) {
+            const before = crowd.map((z) => z.z as number);
+            zm.update(1 / 60, { ...ctx(), night: 1 });
+            crowd.forEach((z, k) => { if ((before[k] - 12) * ((z.z as number) - 12) < 0) expect(Math.abs(z.x as number)).toBeGreaterThan(half); });
+        }
+        for (const z of crowd) expect(z.z as number).toBeLessThan(12);
+    });
+
     it('a runner reaches you and claws, instead of running circles round you', () => {
         const crowd = hunt(1, 1, 25, 12), arrived = crowd.filter((z) => Math.abs(z.z) < 2);
         expect(arrived.length).toBeGreaterThanOrEqual(GameplayConfig.zombies.maxGrabbers);

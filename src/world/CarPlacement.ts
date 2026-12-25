@@ -130,3 +130,20 @@ function hash01(ix: number, iz: number, salt: number, seed: number): number {
     h ^= h >>> 16;
     return (h >>> 0) / 4294967296;
 }
+
+/**
+ * Where your own car waits when a new run starts: at the kerb of one of the town's cross streets, a
+ * minute's walk from where you stand, clear of the cars left there. `seat`: players of one game each get their own.
+ */
+export function ownCarSpot(gen: TerrainGenerator, seat = 0): { x: number; z: number; yaw: number } {
+    const taken = townCars(gen), spots: { x: number; z: number; yaw: number }[] = [];
+    for (const s of gen.townStreets) if (s.dir === 'v') for (const v of [-46, -37, -28, 28, 37, 46]) for (const side of [-1, 1]) {
+        const p = gen.fromTown(s.at + side * (s.halfWidth - 1.9), v);
+        // Parked on the right.
+        spots.push({ ...p, yaw: gen.town.yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2) });
+    }
+    const free = spots.filter((p) => taken.every((c) => Math.hypot(c.x - p.x, c.z - p.z) > 8));
+    const list = free.length ? free : spots, first = Math.floor(hash01(1, 2, 7500, gen.seedHash) * list.length);
+    // Far enough apart in the list that no two players' cars touch.
+    return list[(first + seat * 5) % list.length];
+}

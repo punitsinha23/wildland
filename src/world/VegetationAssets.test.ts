@@ -2,20 +2,20 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 
 const file = JSON.parse(fs.readFileSync('public/models/vegetation.json', 'utf8'));
-const trees = file.assets.filter((a: { kind: string }) => a.kind === 'tree');
+const trees = file.assets.filter((a: { kind: string }) => ['tree', 'conifer', 'bare'].includes(a.kind));
 const bytes = (b64: string) => Buffer.from(b64, 'base64');
 
-describe('vegetation.json (textured trees from build-trees.mjs)', () => {
-    it('has the new trees, rocks and props, and no leftover vertex-coloured trees', () => {
-        expect(trees.length).toBe(5);
+describe('vegetation.json (textured trees from build-real-trees.mjs)', () => {
+    it('has broadleaf trees, conifers, dead trees and rocks, all trees textured', () => {
+        const count = (kind: string) => file.assets.filter((a: { kind: string }) => a.kind === kind).length;
+        expect([count('tree'), count('conifer'), count('bare')]).toEqual([3, 2, 2]);
         for (const t of trees) expect(t.parts).toBeDefined();
         expect(file.assets.some((a: { kind: string }) => a.kind === 'rock')).toBe(true);
-        expect(file.assets.some((a: { kind: string }) => a.kind === 'conifer')).toBe(false);
     });
 
-    it('each tree is a bark part and a leaf part with existing textures and matching uvs', () => {
+    it('each tree is a bark part and (living ones) a leaf part with existing textures and matching uvs', () => {
         for (const t of trees) {
-            expect(t.parts.map((p: { alpha: boolean }) => p.alpha)).toEqual([false, true]);
+            expect(t.parts.map((p: { alpha: boolean }) => p.alpha)).toEqual(t.kind === 'bare' ? [false] : [false, true]);
             let tris = 0;
             for (const p of t.parts) {
                 expect(fs.existsSync(`public/models/${p.texture}`)).toBe(true);
@@ -41,10 +41,10 @@ describe('vegetation.json (textured trees from build-trees.mjs)', () => {
                     maxR = Math.max(maxR, Math.hypot(q[i], q[i + 2]) * file.positionScale);
                 }
             }
-            expect(minY).toBeGreaterThan(-0.01);
+            expect(minY).toBeGreaterThan(-0.03);
             expect(minY).toBeLessThan(0.01);
             expect(maxY).toBeCloseTo(1, 2);
-            expect(maxR).toBeLessThan(0.6);
+            expect(maxR).toBeLessThan(0.75);
         }
     });
 });

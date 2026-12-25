@@ -23,7 +23,7 @@ export const WorldConfig = {
      */
     vegetationDetailRing: 1,
     /** Trees nearer than this (m) are full models; further away, flat pictures of them. */
-    fullTreeDistance: 90,
+    fullTreeDistance: 55,
     /** When the car is this far from the render origin, shift the world back (metres). */
     originShiftDistance: 1024,
     /** Main-thread budget for adding finished chunk meshes, in ms per frame (plan: < 3 ms terrain work). */

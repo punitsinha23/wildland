@@ -13,10 +13,8 @@ interface ModelPart { geometry: THREE.BufferGeometry; material: THREE.Material }
 
 interface Kind {
     parts: THREE.InstancedMesh[];
-    /** A glowing outline round each part, in the pickup's colour. */
+    /** An outline round each part, in the pickup's colour. */
     outlines: THREE.InstancedMesh[];
-    /** A soft glow round the whole thing, facing the camera. */
-    halo: THREE.InstancedMesh;
     colour: THREE.Color;
     active: PickupSpot[];
 }
@@ -42,7 +40,7 @@ const MAX_COINS = 96;
 /** Coins stay where they fell for this long (s): drive over them to pick them up. */
 const COIN_LIFETIME = 120;
 const TYPES: PickupType[] = ['fuel', 'repair', ...AMMO_PICKUPS, 'grenade', ...FOUND_GUN_IDS];
-/** Glow colour per pickup: orange fuel, green repair, red grenade, gold for a gun, and each kind of ammo its own (see Ammo). */
+/** Outline colour per pickup: orange fuel, green repair, red grenade, gold for a gun, and each kind of ammo its own (see Ammo). */
 const GLOW_COLOUR: Record<PickupType, number> = {
     fuel: 0xffa040, repair: 0x6cff8a, grenade: 0xff5050,
     ...Object.fromEntries(AMMO_TYPES.map((t) => [AMMO_PICKUP[t], Ammo[t].colour])) as Record<(typeof AMMO_PICKUP)[AmmoType], number>,
@@ -51,7 +49,7 @@ const GLOW_COLOUR: Record<PickupType, number> = {
 
 /**
  * The pickups around the car: which ones exist (from the seeded placement), drawing them
- * (bobbing, spinning, shining with a coloured outline and glow so you can find them), and collecting them.
+ * (bobbing, spinning, with a coloured outline so you can find them), and collecting them.
  *
  * Works in WORLD coordinates and converts to render space each frame, so floating-origin
  * shifts need no special handling.
@@ -79,15 +77,9 @@ export class PickupField {
         this.origin = origin;
         this.spawnX = spawnWX;
         this.spawnZ = spawnWZ;
-        const haloGeo = new THREE.PlaneGeometry(1, 1);
         for (const type of TYPES) {
             const colour = new THREE.Color(GLOW_COLOUR[type]);
-            const halo = new THREE.InstancedMesh(haloGeo, haloMaterial(colour), MAX_PER_KIND);
-            halo.frustumCulled = false; // instances spread over ~1 km; one big bound isn't worth computing
-            halo.count = 0;
-            halo.renderOrder = 2;
-            this.group.add(halo);
-            this.kinds[type] = { parts: [], outlines: [], halo, colour, active: [] };
+            this.kinds[type] = { parts: [], outlines: [], colour, active: [] };
             this.setModel(type, type === 'repair' ? placeholderRepairKit() : isAmmoPickup(type) ? ammoBox(ammoOfPickup(type)) : placeholderFuelCan()); // grenade and the found guns get real models via setModel
         }
         const coin = new THREE.CylinderGeometry(0.2, 0.2, 0.05, 16).rotateX(Math.PI / 2);
@@ -303,8 +295,6 @@ export class PickupField {
         this.coins.count = coins;
         this.coins.instanceMatrix.needsUpdate = true;
 
-        // Every glow breathes together, slowly.
-        glowPulse.value = 0.75 + 0.25 * Math.sin(this.time * 2.6);
         for (const type of TYPES) {
             const k = this.kinds[type];
             // Seeded pickups nearby plus any of this type dropped during the run.
@@ -319,11 +309,8 @@ export class PickupField {
                 _mat.compose(_pos, _quat, ONE);
                 for (const m of k.parts) m.setMatrixAt(i, _mat);
                 for (const m of k.outlines) m.setMatrixAt(i, _mat);
-                _pos.y += 0.3; // round the middle of the thing (the shader turns it to the camera)
-                _mat.compose(_pos, IDENTITY, HALO_SIZE);
-                k.halo.setMatrixAt(i, _mat);
             });
-            for (const m of [...k.parts, ...k.outlines, k.halo]) {
+            for (const m of [...k.parts, ...k.outlines]) {
                 m.count = Math.min(list.length, MAX_PER_KIND);
                 m.instanceMatrix.needsUpdate = true;
             }
@@ -333,14 +320,10 @@ export class PickupField {
 
 const UP = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
-const IDENTITY = new THREE.Quaternion();
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _mat = new THREE.Matrix4();
 
-/** How bright the glows are this moment (they breathe slowly): shared by every outline and halo. */
-const glowPulse = { value: 1 };
-const HALO_SIZE = new THREE.Vector3(1.25, 1.25, 1.25);
 /** Outline width (m). */
 const OUTLINE = 0.03;
 
@@ -370,7 +353,7 @@ function withOutlineNormals(source: THREE.BufferGeometry): THREE.BufferGeometry 
 /** The outline: the model's back faces pushed out a little, in flat colour, so a rim of it shows all round. */
 function outlineMaterial(colour: THREE.Color): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
-        uniforms: { uColor: { value: colour }, uPulse: glowPulse, uWidth: { value: OUTLINE } },
+        uniforms: { uColor: { value: colour }, uWidth: { value: OUTLINE } },
         vertexShader: /* glsl */ `
             attribute vec3 outlineNormal;
             uniform float uWidth;
@@ -383,50 +366,11 @@ function outlineMaterial(colour: THREE.Color): THREE.ShaderMaterial {
             }`,
         fragmentShader: /* glsl */ `
             uniform vec3 uColor;
-            uniform float uPulse;
             void main() {
-                // Brighter than white at the peak, so it glows (blooms) a little after dark.
-                gl_FragColor = vec4(uColor * (0.9 + 1.1 * uPulse), 1.0);
+                gl_FragColor = vec4(uColor, 1.0);
                 #include <colorspace_fragment>
             }`,
         side: THREE.BackSide,
-        fog: false,
-    });
-}
-
-/** The halo: a soft round glow that always faces the camera, so a pickup shines from further away. */
-function haloMaterial(colour: THREE.Color): THREE.ShaderMaterial {
-    return new THREE.ShaderMaterial({
-        uniforms: { uColor: { value: colour }, uPulse: glowPulse },
-        vertexShader: /* glsl */ `
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                vec4 centre = vec4(0.0, 0.0, 0.0, 1.0);
-                float size = 1.0;
-                #ifdef USE_INSTANCING
-                    centre = instanceMatrix * centre;
-                    size = length(instanceMatrix[0].xyz);
-                #endif
-                vec4 view = modelViewMatrix * centre;
-                // Never smaller than a few pixels' worth far off: you still see it shining across a field.
-                size = max(size, -view.z * 0.045);
-                view.xy += position.xy * size;
-                gl_Position = projectionMatrix * view;
-            }`,
-        fragmentShader: /* glsl */ `
-            uniform vec3 uColor;
-            uniform float uPulse;
-            varying vec2 vUv;
-            void main() {
-                float r = length(vUv - 0.5) * 2.0;
-                float a = pow(max(0.0, 1.0 - r), 2.2) * (0.35 + 0.35 * uPulse);
-                gl_FragColor = vec4(uColor * a, 1.0);
-                #include <colorspace_fragment>
-            }`,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
         fog: false,
     });
 }
@@ -463,7 +407,7 @@ function placeholderFuelCan(): ModelPart[] {
 
 /**
  * A box of ammo: an olive army ammo can with a carry handle, a band in its kind's colour (the same as
- * its glow and the HUD) and its rounds standing on the lid, so it never passes for a gun. The kinds
+ * its outline and the HUD) and its rounds standing on the lid, so it never passes for a gun. The kinds
  * differ by that colour first; the can's size and the rounds on top back it up: a long can of tall
  * rounds for the sniper, fat red shells, short pistol rounds, rifle rounds.
  */

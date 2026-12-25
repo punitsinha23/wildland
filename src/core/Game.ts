@@ -26,6 +26,10 @@ import { DayNight, DAWN, NIGHTFALL } from '@/environment/DayNight';
 import { TESTING } from '@/config/Testing';
 import { Vegetation } from '@/world/Vegetation';
 import { Grass } from '@/world/Grass';
+import { GroundPlants } from '@/world/GroundPlants';
+import { ownCarSpot } from '@/world/CarPlacement';
+import { StreetDetails } from '@/world/StreetDetails';
+import { TownFires } from '@/world/TownFires';
 import { Water } from '@/world/Water';
 import { Dust } from '@/vehicle/Dust';
 import { PostProcessing } from '@/render/PostProcessing';
@@ -210,6 +214,11 @@ export class Game {
     /** Tree trunks near the truck, so zombies walk around them instead of through them. */
     private treeField?: TreeField;
     private grass?: Grass;
+    private plants?: GroundPlants;
+    private streets?: StreetDetails;
+    private fires?: TownFires;
+    /** Standing in the heat of a fire, on foot. */
+    private burning = false;
     private water?: Water;
     private dust: Dust;
     private post: PostProcessing;
@@ -464,6 +473,7 @@ export class Game {
         }
         this.treeField = new TreeField(this.world.generator, WorldConfig.chunkSize);
         this.grass = new Grass(this.scene, this.world.generator, this.world.origin, this.settings.grassRadius);
+        this.plants = new GroundPlants(this.scene, this.world.generator, this.world.origin, this.settings.grassRadius);
         this.water = new Water(this.scene, this.world.generator, this.world.origin,
             this.settings.viewRadius * WorldConfig.chunkSize);
         this.dust = new Dust(this.scene);
@@ -508,14 +518,16 @@ export class Game {
         this.weapons = new Weapons(this.scene, this.vehicle.root, o.props?.grenade, weaponDef(o.weaponId));
         // Grenade pickups use the real model (bigger than life so it's easy to spot); ammo is a can (PickupField).
         if (o.props) {
-            this.houses = new Houses(this.scene, this.physics, this.world.generator, this.world.origin, o.props);
-            this.houses.update(this.spawnWX, this.spawnWZ);
             for (const id of FOUND_GUN_IDS) this.pickups.setModel(id, [{ geometry: o.props.rifle.geometry.clone().scale(1.4, 1.4, 1.4), material: propMaterial }]); // until their own are loaded
             this.pickups.setModel('grenade', [{ geometry: o.props.grenade.geometry.clone().scale(4, 4, 4), material: propMaterial }]);
         }
-        // The town's buildings (the terrain already has its pad and streets).
-        loadBuildings()
+        // The town's and the country's buildings (the terrain already has its pad and streets).
+        loadBuildings(this.settings.groundDetail)
             .then((pack) => {
+                this.houses = new Houses(this.scene, this.physics, this.world.generator, this.world.origin, pack);
+                this.houses.setRange(this.settings.viewRadius * WorldConfig.chunkSize);
+                this.streets = new StreetDetails(this.scene, this.physics, this.world.generator, this.world.origin);
+                this.fires = new TownFires(this.scene, this.physics, this.world.generator, this.world.origin);
                 this.town = new TownBuildings(this.scene, this.physics, this.world.generator, this.world.origin, pack);
                 this.lamps.set('town', this.town.lamps);
                 this.towers = new Watchtowers(this.scene, this.physics, this.world.generator, this.world.origin);
@@ -928,6 +940,7 @@ export class Game {
             const night = this.dayNight.state.daylight < 0.45;
             this.killsAtDusk = night ? this.stats.kills : -1;
             if (night) this.nightBanner();
+            else if (this.walker) this.hud.banner('Get to your car', 'It\'s parked in town: follow the compass. The night is coming.', 5.5);
             else this.hud.banner('Gather while it\'s light', 'Find fuel and weapons. The night is coming.', 5.5);
         }
     }
@@ -961,12 +974,12 @@ export class Game {
 
         // Graphics changes rebuild chunks, shadow maps and render targets: only do it when something changed.
         const key = JSON.stringify([s.resolutionScale, s.viewRadius, s.shadowMapSize, s.grassRadius, s.treeDensity,
-            s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare, s.ambientOcclusion, s.antialiasing, s.groundDetail]);
+            s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare, s.ambientOcclusion, s.antialiasing, s.groundDetail, s.lightEffects]);
         if (key === this.graphicsKey) return;
         this.graphicsKey = key;
         this.renderer.setPixelRatio(this.pixelRatio());
         this.renderer.setSize(innerWidth, innerHeight);
-        this.post.setEnabled(s.postEffects, s.ambientOcclusion, s.antialiasing);
+        this.post.setEnabled(s.postEffects, s.ambientOcclusion, s.antialiasing, s.lightEffects);
         this.world.chunks.terrainMaterial.setDetail(s.groundDetail, isTouchDevice() ? 512 : 1024);
         this.post.glare = s.glare;
         this.post.setSize(innerWidth, innerHeight, this.pixelRatio());
@@ -978,6 +991,7 @@ export class Game {
         // Only trees that are drawn are solid.
         this.world.chunks.setTreeDensity(s.treeDensity);
         this.grass?.setRadius(s.grassRadius);
+        this.plants?.setRadius(s.grassRadius);
         this.water?.setRange(s.viewRadius * WorldConfig.chunkSize);
         this.dust.enabled = s.dust;
     }
@@ -1160,6 +1174,7 @@ export class Game {
      * With `saved`, carry on a saved run instead: its stats, weapons, time of day and place.
      */
     restart(next: 'loading' | 'menu' = 'loading', saved?: RunSnapshot): void {
+        this.settings.footView = 'first'; // every run starts looking through your own eyes (the camera key changes it)
         const inv = this.stats.inventory; // keep the same object (the debug panel is bound to it)
         Object.assign(this.stats, newRunStats());
         this.bossWarned = this.dogsWarned = -1;
@@ -1244,7 +1259,32 @@ export class Game {
             this.footHealth = saved.foot.health;
             this.stepOut(x, this.world.heightAt(x, z), z, saved.foot.yaw);
         }
+        if (!saved && next === 'loading') this.startOnFoot(wx, wz);
         this.setState(next);
+    }
+
+    /**
+     * A new run starts on foot, in first person, in the middle of the main street (or at WORLD x, z); the car is
+     * parked somewhere in town and the compass points to it. In a battle everyone starts in their car.
+     */
+    startOnFoot(wx = this.spawnWX, wz = this.spawnWZ): void {
+        if (this.battle) return;
+        const o = this.world.origin, gen = this.world.generator;
+        this.settings.footView = 'first';
+        if (this.matchSpawn) {
+            // A saved co-op world carried on can start anywhere: you stand next to your car then.
+            this.settle(wx, wz, 0);
+            this.world.prepare(o.toRenderX(wx), o.toRenderZ(wz));
+            const at = this.besideCar(this.parkedCar(), this.vehicle.position.y);
+            if (at) this.stepOut(at.x, at.feet, at.z, 0);
+            return;
+        }
+        const car = ownCarSpot(gen, this.spawnSeat);
+        this.resetVehicle(o.toRenderX(car.x), o.toRenderZ(car.z), car.yaw);
+        this.settle(car.x, car.z, car.yaw);
+        const x = o.toRenderX(wx), z = o.toRenderZ(wz);
+        this.world.prepare(x, z);
+        this.stepOut(x, this.world.heightAt(x, z), z, gen.town.yaw);
     }
 
     /**
@@ -1298,6 +1338,9 @@ export class Game {
         this.followCam.snap();
         this.resetVehicle(p.x, p.z, yaw);
     }
+
+    /** Out of the car, walking. */
+    get onFoot(): boolean { return this.walker !== null; }
 
     /** Just respawned: nothing can hurt us for a moment. */
     private get shielded(): boolean { return this.shieldTime > 0; }
@@ -1587,6 +1630,7 @@ export class Game {
         const x = o.toRenderX(spot.x), z = o.toRenderZ(spot.z);
         this.stopWalking();
         this.footHealth = 1;
+        this.settings.footView = 'first';
         this.falling = 0;
         this.calmDown();
         this.stamina.reset();
@@ -2565,6 +2609,10 @@ export class Game {
 
         this.updateZombies(dt);
         this.updateWeapons(dt);
+        const heat = this.walker && this.riding === null && !this.down ? this.fires?.heatAt(this.walker.position) ?? 0 : 0;
+        if (heat > 0 && !this.burning) this.hud.toast('Fire! Get away from it', 1.8, 'warning');
+        if (!this.down) this.burning = heat > 0;
+        this.hurtPlayer(heat * OnFootConfig.firePerSecond * dt);
 
         // How a run ends.
         if (this.footHealth <= 0) {
@@ -2573,7 +2621,7 @@ export class Game {
             // On foot you see yourself go down first.
             this.falling += dt;
             if (this.walker && this.soldier.ready && this.falling < SoldierConfig.fallSeconds + 0.6) return;
-            this.wreck('You did not survive');
+            this.wreck(this.burning ? 'You burned to death' : 'You did not survive');
             return;
         }
         if (this.walker) {
@@ -2815,6 +2863,9 @@ export class Game {
             this.vegetation?.shift(shift.dx, shift.dz);
             this.worldProps?.shift(shift.dx, shift.dz);
             this.grass?.shift(shift.dx, shift.dz);
+            this.plants?.shift(shift.dx, shift.dz);
+            this.streets?.shift();
+            this.fires?.shift();
             this.water?.shift(shift.dx, shift.dz);
             this.dust.shift(shift.dx, shift.dz);
             this.birds.shift(shift.dx, shift.dz);
@@ -2901,8 +2952,11 @@ export class Game {
             for (const o of this.houses?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.town?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.colonies?.obstacles ?? []) this.obstacles.push(o);
+            for (const o of this.town?.fences ?? []) this.obstacles.push(o);
+            for (const o of this.colonies?.fences ?? []) this.obstacles.push(o);
             for (const o of this.towers?.obstacles ?? []) this.obstacles.push(o);
             for (const o of this.worldProps?.obstacles ?? []) this.obstacles.push(o);
+            for (const o of this.fires?.obstacles ?? []) this.obstacles.push(o);
             if (this.walker) this.obstacles.push(this.parkedCar()); // they walk round it
             this.found.obstacles(this.obstacles);
             this.zombies.obstacles = this.obstacles;
@@ -3104,6 +3158,12 @@ export class Game {
 
         this.post.fading = this._state === 'menu' ? 0 : this.nearDeath.level;
         this.post.setTimeOfDay(light, this.dayNight.state.golden, gloom);
+        const day = this.dayNight.state;
+        this.post.setSun(this.dayNight.sunDirection, day.sunColor, Math.min(1, day.sunIntensity / 3) * (1 - gloom), day.fogColor);
+        this.world.chunks.terrainMaterial.setWet(this.weather.wetness);
+        this.streets?.setWet(this.weather.wetness);
+        this.fires?.update(this.time.elapsedReal, light * (1 - 0.5 * gloom), this.scene.fog as THREE.FogExp2);
+        this.plants?.update(dt, carWX, carWZ);
         this.vegetation?.setDaylight(light * (1 - gloom));
         this.birds.update(dt, this.camera.position, this.dayNight.state.daylight);
         // Behind the loading screen nobody sees the frame: draw only now and then (compiles shaders,

@@ -375,6 +375,7 @@ export class App {
         gameAnalytics.gameStarted({ difficulty: this.settings.difficulty, vehicle: this.progress.equipped, weapon: this.progress.equippedWeapon, multiplayer: false });
         gameLog.info('run started', { difficulty: this.settings.difficulty, vehicle: this.progress.equipped });
         this.mainMenu.hide();
+        this.game!.startOnFoot();
         this.waitForWorld();
     }
 
@@ -603,9 +604,11 @@ export class App {
                 game.setState('playing');
                 this.audio?.begin();
                 const b = this.input.bindings;
-                game.hud.showHelp(
-                    `${keyLabel(b.forward[0])}${keyLabel(b.left[0])}${keyLabel(b.back[0])}${keyLabel(b.right[0])} drive · ` +
-                    `${keyLabel(b.boost[0])} boost · ${keyLabel(b.handbrake[0])} handbrake · ${keyLabel(b.camera[0])} camera · Esc pause`);
+                const move = `${keyLabel(b.forward[0])}${keyLabel(b.left[0])}${keyLabel(b.back[0])}${keyLabel(b.right[0])}`;
+                if (game.onFoot) game.hud.showHelp(
+                    `${move} walk · ${keyLabel(b.boost[0])} run · ${keyLabel(b.enterExit[0])} get in the car · ${keyLabel(b.camera[0])} camera · Esc pause`);
+                else game.hud.showHelp(
+                    `${move} drive · ${keyLabel(b.boost[0])} boost · ${keyLabel(b.handbrake[0])} handbrake · ${keyLabel(b.camera[0])} camera · Esc pause`);
                 then?.();
                 return;
             }

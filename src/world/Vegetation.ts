@@ -8,7 +8,7 @@ import { CROWN_LIGHT, DYING_COLOR, LEAF_CUT, TIRED_LEAVES, TreeImposters } from 
 /** Trees and rocks are drawn or skipped in blocks this big (m); a whole number of them fits a chunk. */
 const BLOCK = 64;
 /** How far a tree's crown reaches past its block, and how high trees get above the ground they stand on (m). */
-const OVERHANG = 6, TREE_HEIGHT = 16;
+const OVERHANG = 10, TREE_HEIGHT = 22;
 
 /** Copies of one model in one block: instance matrices (relative to the chunk's corner) and colours. */
 interface Batch { key: string; asset: VegetationAsset; count: number; matrices: Float32Array; colors: Float32Array }
@@ -49,7 +49,7 @@ export interface VegetationOptions {
  * world at once. Every chunk is cut into blocks whose instances are worked out once; each frame the
  * blocks the camera can see are picked, and only when that changes are they copied into the meshes.
  *
- * Near the car each tree is one of the pack's full models (450–800 triangles); further out a flat
+ * Near the car each tree is one of the pack's full models (700–2100 triangles); further out a flat
  * picture of the same model (see TreeImposters). Trees behind the camera can still throw a shadow
  * into view, so the near ones are listed after the visible ones, for the shadow map only.
  */
@@ -88,7 +88,9 @@ export class Vegetation {
         const dead: VegetationAsset[] = byKind('tree')
             .filter((a) => a.parts.some((p) => p.alpha))
             .map((a) => ({ ...a, name: a.name + '-dead', kind: 'bare' as const }));
-        const bare = dead.length ? dead : byKind('bare');
+        // The pack's own dead trees (textured, nothing but branches) come first.
+        const own = byKind('bare').filter((a) => a.parts.some((p) => p.texture));
+        const bare = own.length ? own : dead.length ? dead : byKind('bare');
         this.near = {
             [VegCategory.Broadleaf]: byKind('tree'),
             // The textured tree packs have no conifers: mountain forests use the same trees.
@@ -144,7 +146,7 @@ export class Vegetation {
                 // Dying trees: only the densest bits of the leaf cards survive, and they're brown.
                 alphaTest: part.alpha ? (dying ? LEAF_CUT.dying : LEAF_CUT.live) : 0, side: part.alpha ? THREE.DoubleSide : THREE.FrontSide,
                 color: dying ? DYING_COLOR : new THREE.Color(1, 1, 1),
-                flatShading: !part.alpha,           // leaves come with soft crown normals
+                flatShading: !part.alpha && !part.geometry.userData.smooth, // leaves come with soft crown normals
             })
             : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
         mat.onBeforeCompile = (shader) => {
@@ -164,10 +166,20 @@ export class Vegetation {
             shader.fragmentShader = shader.fragmentShader
                 .replace('#include <common>', '#include <common>\nuniform float uFill;\nvarying float vH;')
                 .replace('#include <color_fragment>', `#include <color_fragment>
+                    ${part.alpha ? `
+                    // A leaf card seen edge on is a streak, not leaves: thin it out to nothing.
+                    vec3 cardNormal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+                    diffuseColor.a *= smoothstep(0.08, 0.4, abs(dot(cardNormal, normalize(vViewPosition))));` : ''}
                     ${CROWN_LIGHT('vH')}
                     ${part.alpha ? TIRED_LEAVES : ''}`)
                 .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
                     totalEmissiveRadiance += diffuseColor.rgb * uFill;`);
+            // The sun shines through leaves: they light up when you look towards it.
+            if (part.alpha) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+                #if NUM_SUN_LIGHTS > 0
+                    float through = max(0.0, dot(-geometryViewDir, sunLights[0].direction));
+                    reflectedLight.directDiffuse += diffuseColor.rgb * sunLights[0].color * (0.02 + 0.1 * through * through * through) * smoothstep(0.1, 0.8, vH);
+                #endif`);
             // Cut-out leaves fade to nothing in the smaller mip levels (the alpha averages out), so
             // distant trees turn into bare sticks. Boost alpha by the mip level being sampled.
             if (part.alpha) shader.fragmentShader = shader.fragmentShader

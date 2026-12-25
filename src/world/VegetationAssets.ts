@@ -35,7 +35,7 @@ interface AssetFile {
 
 /**
  * Loads public/models/vegetation.json — rocks and props extracted from the Sketchfab low-poly
- * pack by scripts/extract-vegetation.mjs, and the textured trees from scripts/build-trees.mjs
+ * pack by scripts/extract-vegetation.mjs, and the textured trees from scripts/build-real-trees.mjs
  * (their textures, in public/models/trees/, are loaded here too).
  */
 export async function loadVegetationAssets(url = import.meta.env.BASE_URL + 'models/vegetation.json'): Promise<VegetationAsset[]> {
@@ -104,6 +104,7 @@ function texturedGeometry(p: FilePart, positionScale: number, uvScale: number): 
         const normals = new Float32Array(n.length);
         for (let i = 0; i < n.length; i++) normals[i] = n[i] / 127;
         geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        geometry.userData.smooth = true;
     } else {
         geometry.computeVertexNormals(); // non-indexed → flat normals
     }

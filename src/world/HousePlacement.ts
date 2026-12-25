@@ -1,7 +1,8 @@
 import type { TerrainGenerator, TerrainSample } from '@/world/TerrainGenerator';
 
-export type HouseType = 'house1' | 'house4' | 'house5' | 'cottage';
-export const HOUSE_TYPES: HouseType[] = ['house1', 'house4', 'house5', 'cottage'];
+/** Models of the building pack (BuildingAssets.ts) that stand on their own in the country. */
+export type HouseType = 'house_old1' | 'wooden_building2' | 'wooden_building5';
+export const HOUSE_TYPES: HouseType[] = ['house_old1', 'wooden_building2', 'wooden_building5'];
 
 /**
  * The terrain as house placement sees it: everything except the house pads themselves (the
@@ -34,14 +35,14 @@ export const HouseConfig = {
     /** Houses per group: 1..maxPerGroup. */
     maxPerGroup: 3,
     /** Distances (m) from the road's centre to a house's centre to try (nearest first), and between neighbours. */
-    setbacks: [16, 20, 25, 30],
-    spacing: 22,
+    setbacks: [18, 21, 25, 30],
+    spacing: 32,
     /** Flat enough to build on (degrees), checked at the centre and corners. The base sits at the lowest corner. */
     maxSlope: 9,
-    /** Half the footprint (m) used for the flatness check and base height (houses are ~7–11 m). */
-    footprint: 5,
+    /** Half the footprint (m) used for the flatness check and base height (houses are ~7–17 m). */
+    footprint: 7,
     /** The ground is flat within this radius (m) of a house (then blends back to the land), so no corner is buried or floats. */
-    padRadius: 8,
+    padRadius: 11.5,
     /** The house stands this far (m) below its pad's surface, so no gap shows under the walls. */
     sink: 0.1,
 };
@@ -99,7 +100,7 @@ function lonelyFarm(gen: HouseGround, cx: number, cz: number, r: (k: number) => 
     for (let k = 0; k < 30; k++) {
         const x = (cx + 0.15 + 0.7 * r(510 + k * 2)) * cfg.cellSize, z = (cz + 0.15 + 0.7 * r(511 + k * 2)) * cfg.cellSize;
         if (!buildable(gen, x, z, cfg)) continue;
-        return [{ id: `house:${cx}:${cz}:0`, type: 'cottage', x, z, y: baseHeight(gen, x, z, cfg), yaw: r(520) * Math.PI * 2 }];
+        return [{ id: `house:${cx}:${cz}:0`, type: 'house_old1', x, z, y: baseHeight(gen, x, z, cfg), yaw: r(520) * Math.PI * 2 }];
     }
     return [];
 }

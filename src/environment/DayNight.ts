@@ -72,10 +72,10 @@ export class DayNight {
         const golden = smooth(h, -0.05, 0.05) * (1 - smooth(h, 0.08, 0.35)); // sunrise / sunset glow
         s.golden = golden;
 
-        // After the end of the world: the sun comes through a haze of dust and smoke, so it's
-        // dimmer and yellower; the sky light is grey, not blue; the air is a dirty grey-brown.
-        // Sun light: pale yellow by day, deep orange low down, gone at night.
-        s.sunColor.setRGB(1, 0.9, 0.74, SRGB).lerp(_tmp.setRGB(1, 0.5, 0.24, SRGB), golden);
+        // Clear days: warm sunshine against blue sky light, and blue-grey air in the distance.
+        // The dread is for the night (and for storms, see Weather.tint).
+        // Sun light: warm white by day, deep orange low down, gone at night.
+        s.sunColor.setRGB(1, 0.94, 0.84, SRGB).lerp(_tmp.setRGB(1, 0.5, 0.24, SRGB), golden);
         // Crisp: the sky light (SkyProbe) keeps the shady side readable, so the sun can be strong.
         s.sunIntensity = 3.1 * smooth(h, -0.02, 0.2);
         // Moon: cold light from the opposite side: shapes and the road at a distance. Night is still
@@ -83,19 +83,18 @@ export class DayNight {
         // It only comes up once the sun is gone, so the shadows don't jump as one takes over from the other.
         s.moonIntensity = 1.1 * (1 - smooth(h, -0.1, 0));
 
-        s.hemiSky.setRGB(0.66, 0.68, 0.7, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.25, 0.33, 0.5, SRGB), 1 - s.daylight);
+        s.hemiSky.setRGB(0.58, 0.68, 0.82, SRGB).lerp(_tmp.setRGB(0.9, 0.62, 0.48, SRGB), golden * 0.6).lerp(_tmp.setRGB(0.25, 0.33, 0.5, SRGB), 1 - s.daylight);
         s.hemiGround.setRGB(0.3, 0.26, 0.2, SRGB).lerp(_tmp.setRGB(0.07, 0.07, 0.09, SRGB), 1 - s.daylight);
         s.hemiIntensity = 0.6 + 0.15 * s.daylight;
 
-        // Fog ≈ horizon colour: dusty grey-brown by day, rust at sunset, deep blue at night (a little
+        // Fog ≈ horizon colour: pale blue-grey by day, rust at sunset, deep blue at night (a little
         // under the night sky's own horizon, see Sky: far things melt into haze, not into black).
-        s.fogColor.setRGB(0.6, 0.58, 0.54, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.1, 0.135, 0.2, SRGB), 1 - s.daylight);
+        s.fogColor.setRGB(0.66, 0.73, 0.8, SRGB).lerp(_tmp.setRGB(0.72, 0.46, 0.32, SRGB), golden).lerp(_tmp.setRGB(0.1, 0.135, 0.2, SRGB), 1 - s.daylight);
 
         s.headlights = 1 - smooth(h, -0.02, 0.12);
-        // A dusty blue, paler than a clean sky but still blue overhead; little haze: in clear weather
-        // with the sun low, thick haze turns half the screen into glare.
-        s.rayleigh = 1.7 + 1.3 * golden;
-        s.turbidity = 4.5 + 3 * golden;
+        // A clean blue; little haze: with the sun low, thick haze turns half the screen into glare.
+        s.rayleigh = 1.5 + 1.3 * golden;
+        s.turbidity = 2.5 + 3 * golden;
         s.exposure = 1 + 0.15 * (1 - s.daylight); // the eye adapts a little at night, not enough to see by
     }
 

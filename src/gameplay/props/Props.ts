@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 
 /** Static models built by scripts/build-props.mjs. */
-export type PropName = 'house1' | 'house4' | 'house5' | 'cottage' | 'grenade' | 'rifle';
+export type PropName = 'grenade' | 'rifle';
 
 export interface Prop {
     /** Vertex-coloured, metres, facing +Z, standing on y = 0, centred in x/z. */
     geometry: THREE.BufferGeometry;
     /** Overall size (m). */
     size: THREE.Vector3;
-    /** Collision box in the model's own space (houses: from their collider mesh). */
+    /** Collision box in the model's own space (from its collider mesh, if it has one). */
     collider: THREE.Box3;
 }
 

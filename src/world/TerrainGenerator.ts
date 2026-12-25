@@ -4,7 +4,7 @@ import { dominantSurface, type SurfaceType, type SurfaceWeights } from '@/world/
 import { LakeConfig, LAKE_CARVE_REACH, lakesInCell, type LakeSpot } from '@/world/LakePlacement';
 import { TunnelConfig, coverAt, floorAt, tunnelsInCell, type TunnelSpot } from '@/world/TunnelPlacement';
 import { HouseConfig, placeHousesInCell, type HouseGround, type HouseSpot } from '@/world/HousePlacement';
-import { townStreets, streetDistance, type Street } from '@/world/TownLayout';
+import { KERB_HEIGHT, townPavements, townStreets, streetDistance, type Pavement, type Street } from '@/world/TownLayout';
 import { ColonyConfig, placeColonyInCell, type ColonyGround, type ColonySite } from '@/world/ColonyPlacement';
 
 const smoothstep = (e0: number, e1: number, x: number) => {
@@ -799,8 +799,19 @@ export class TerrainGenerator {
     groundAt(x: number, y: number, z: number): number {
         const s = this.sample(x, z, this._s);
         if (!Number.isNaN(s.tunnelFloor) && y < s.tunnelFloor + TunnelConfig.height + 2) return s.tunnelFloor;
-        return s.height;
+        return s.height + this.kerbAt(x, z);
     }
+
+    /** How far the town's pavement stands above the ground at (x, z): 0 off it. */
+    kerbAt(x: number, z: number): number {
+        if (this.townPending) return 0;
+        const t = this.town, dx = x - t.x, dz = z - t.z;
+        if (dx * dx + dz * dz > (TownConfig.core + 5) ** 2) return 0; // (the corners of the outermost pavements)
+        const u = dx * t.ax + dz * t.az, v = dx * t.az - dz * t.ax;
+        for (const p of this._pavements ??= townPavements(TownConfig.core)) if (u > p.u0 && u < p.u1 && v > p.v0 && v < p.v1) return KERB_HEIGHT;
+        return 0;
+    }
+    private _pavements: Pavement[] | null = null;
 
     /** Height the physics heightfield uses: the tunnel floor in a bore, the surface elsewhere. */
     static colliderHeight(s: TerrainSample): number {

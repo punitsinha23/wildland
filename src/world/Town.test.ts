@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { HighwayConfig, TerrainGenerator, TownConfig } from '@/world/TerrainGenerator';
-import { MODEL_FRONT, TownLayoutConfig, townPlots, townStreets, type PlotModel } from '@/world/TownLayout';
+import { plannedTrees, townPlan } from '@/world/SettlementPlan';
+import { HOUSE_MODELS, MODEL_FRONT, TownLayoutConfig, townCrossings, townPlots, townStreets, type PlotModel } from '@/world/TownLayout';
 import { placeVegetation, VEG_STRIDE } from '@/world/VegetationPlacement';
 import { housesNear } from '@/world/HousePlacement';
 import { WorldConfig } from '@/config/WorldConfig';
@@ -72,7 +73,7 @@ describe('town', () => {
     it('has paved side streets that join the avenue', () => {
         const gen = new TerrainGenerator('wildlands');
         const streets = townStreets(TownConfig.core);
-        expect(streets.length).toBe((TownLayoutConfig.outer === null ? 2 : 4) + TownLayoutConfig.cross.length);
+        expect(streets.length).toBe(2 + TownLayoutConfig.cross.length);
         for (const st of streets) {
             for (let a = st.from + 2; a <= st.to - 2; a += 7) {
                 const p = st.dir === 'u' ? gen.fromTown(a, st.at) : gen.fromTown(st.at, a);
@@ -94,7 +95,7 @@ describe('town', () => {
         for (const seed of SEEDS) {
             const gen = new TerrainGenerator(seed);
             const plots = townPlots(TownConfig.core, models, (a, b) => ((Math.sin(a * 12.9898 + b * 78.233 + gen.seedHash) * 43758.5453) % 1 + 1) % 1);
-            expect(plots.length, seed).toBeGreaterThan(40);
+            expect(plots.length, seed).toBeGreaterThan(30);
             const boxes = plots.map((p) => ({ u0: p.u - p.du / 2, u1: p.u + p.du / 2, v0: p.v - p.dv / 2, v1: p.v + p.dv / 2, p }));
             for (const [i, a] of boxes.entries()) {
                 // Inside the flat core, every corner.
@@ -111,7 +112,7 @@ describe('town', () => {
                 }
                 // A street right in front of it…
                 const front = a.p.facing > 0 ? a.v1 : a.v0;
-                const w = gen.fromTown(a.p.u, front + a.p.facing * (TownLayoutConfig.setback.avenue + 1.5));
+                const w = gen.fromTown(a.p.u, front + a.p.facing * ((HOUSE_MODELS.includes(a.p.model) ? TownLayoutConfig.setback.street : TownLayoutConfig.setback.avenue) + 1.5));
                 expect(gen.sample(w.x, w.z).road, `${seed} ${a.p.model} has no street in front`).toBeGreaterThan(0.5);
                 // …and the model's front side turned towards it.
                 const m = models.find((x) => x.name === a.p.model)!;
@@ -141,7 +142,22 @@ describe('town', () => {
         }
     });
 
-    it('has no lakes, houses or trees in its core', () => {
+    it('plants trees clear of the buildings, the streets and the crossings', () => {
+        for (const seed of SEEDS) {
+            const gen = new TerrainGenerator(seed), t = gen.town, r = TownConfig.core, plots = townPlan(gen.seedHash);
+            const trees = plannedTrees(gen, t.x - r, t.z - r, 2 * r);
+            expect(trees.length, seed).toBeGreaterThan(20);
+            for (const tree of trees) {
+                const { u, v } = gen.toTown(tree.x, tree.z);
+                if (Math.abs(v) < 12) expect(Math.abs(v)).toBeGreaterThan(9.5); // on the avenue's pavement
+                else expect(gen.sample(tree.x, tree.z).road, `${seed} tree at ${u}, ${v}`).toBeLessThan(0.01);
+                for (const p of plots) expect(Math.abs(u - p.u) > p.du / 2 + 0.3 || Math.abs(v - p.v) > p.dv / 2 + 0.3, `${seed} tree in ${p.model}`).toBe(true);
+                for (const c of townCrossings()) expect(u > c.u0 && u < c.u1 && v > c.v0 && v < c.v1).toBe(false);
+            }
+        }
+    });
+
+    it('has no lakes, houses or wild trees in its core', () => {
         for (const seed of SEEDS) {
             const gen = new TerrainGenerator(seed);
             for (const [x, z] of corePoints(gen, 40)) expect(gen.isUnderwater(x, z), `${seed} water at ${x},${z}`).toBe(false);
@@ -155,8 +171,10 @@ describe('town', () => {
             for (let cz = c0z - r; cz <= c0z + r; cz++) {
                 for (let cx = c0x - r; cx <= c0x + r; cx++) {
                     const veg = placeVegetation(gen, cx, cz, size);
+                    const planted = plannedTrees(gen, cx * size, cz * size, size);
                     for (let i = 0; i < veg.length; i += VEG_STRIDE) {
                         const x = cx * size + veg[i + 2], z = cz * size + veg[i + 4];
+                        if (planted.some((p) => Math.hypot(p.x - x, p.z - z) < 0.01)) continue;
                         expect(gen.sample(x, z).town, `${seed}: something grows at ${x},${z}`).toBeLessThan(0.7);
                     }
                 }

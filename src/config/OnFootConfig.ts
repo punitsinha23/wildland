@@ -322,6 +322,8 @@ export const OnFootConfig = {
      * within `healSafeDistance` (m), and not hurt for `healDelay` (s).
      */
     healDelay: 6,
+    /** Health lost per second (0..1) right up against a fire. */
+    firePerSecond: 0.16,
     healSafeDistance: 30,
     healPerSecond: 0.05,
     /**

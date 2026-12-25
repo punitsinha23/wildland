@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseBuildings, type BuildingsMeta } from '@/world/BuildingAssets';
 
-/** The real pack in public/ (built by scripts/build-buildings.mjs). */
+/** The real pack in public/ (built by scripts/build-buildings.mjs). */import { HOUSE_TYPES } from '@/world/HousePlacement';
+import { PLOT_MODELS } from '@/world/SettlementPlan';
+import { AVENUE_MODELS, HOUSE_MODELS } from '@/world/TownLayout';
+
 const dir = path.resolve('public/models/buildings');
 const meta = JSON.parse(fs.readFileSync(path.join(dir, 'buildings.json'), 'utf8')) as BuildingsMeta;
 const file = fs.readFileSync(path.join(dir, 'buildings.bin'));
@@ -11,10 +14,15 @@ const bin = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength
 const models = parseBuildings(meta, bin);
 
 describe('building pack', () => {
-    it('has both sets', () => {
-        const sets = [...models.values()].map((m) => m.set);
-        expect(sets.filter((s) => s === 'rural').length).toBe(20);
-        expect(sets.filter((s) => s === 'suburb').length).toBeGreaterThanOrEqual(10);
+    it('has exactly the models the settlements are planned with, at the same size', () => {
+        const all = [...AVENUE_MODELS, ...HOUSE_MODELS].sort();
+        expect([...models.keys()].sort()).toEqual(all);
+        expect(PLOT_MODELS.map((m) => m.name).sort()).toEqual(all);
+        for (const m of PLOT_MODELS) {
+            expect(m.sizeX, m.name).toBeCloseTo(models.get(m.name)!.size.x, 1);
+            expect(m.sizeZ, m.name).toBeCloseTo(models.get(m.name)!.size.z, 1);
+        }
+        for (const t of HOUSE_TYPES) expect(models.get(t)!.colliders.length, t).toBe(1);
     });
 
     it('has every texture on disk', () => {

@@ -3,32 +3,29 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
-import { propMaterial, type Props } from '@/gameplay/props/Props';
-import { weather } from '@/render/Weathering';
+import type { BuildingModel, BuildingPack } from '@/world/BuildingAssets';
 import { HOUSE_TYPES, HouseConfig, housesInCell, type HouseSpot, type HouseType } from '@/world/HousePlacement';
 
 const MAX_PER_TYPE = 48;
-/** The props' material, weathered for the houses only (pickups and the garage keep the clean one). */
-const houseMaterial = weather(propMaterial.clone(), { fade: 0.3, grime: 0.6 });
 /** Houses within this distance (m) of the truck get colliders. */
 const COLLIDER_RANGE = 200;
 /** Re-check which houses to show once the truck has moved this far (m). */
 const REFRESH_STEP = 60;
 
 /** A house footprint in RENDER space, for keeping zombies out of walls. */
-export interface Obstacle { x: number; z: number; cos: number; sin: number; hx: number; hz: number }
+export interface Obstacle { x: number; z: number; cos: number; sin: number; hx: number; hz: number; /** Long and thin (along its z): zombies feel their way to its nearer end. */ fence?: boolean }
 
 interface Placed { spot: HouseSpot; body?: RAPIER.RigidBody }
 
 /**
- * The houses near the truck: one instanced mesh per house type (four draw calls in all),
+ * The houses near the truck: one instanced mesh per house type and texture (five draw calls in all),
  * solid box colliders for the ones close by, and their footprints for the zombies.
  * Placement is seeded (HousePlacement.ts); this only shows and collides what's in range.
  */
 export class Houses {
-    private meshes = new Map<HouseType, THREE.InstancedMesh>();
+    private meshes = new Map<HouseType, THREE.InstancedMesh[]>();
     private placed = new Map<string, Placed>();
-    private props: Props;
+    private models: BuildingPack['models'];
     private physics: PhysicsWorld;
     private gen: TerrainGenerator;
     private origin: FloatingOrigin;
@@ -38,21 +35,25 @@ export class Houses {
     /** Footprints of the houses near the truck (RENDER space), updated on refresh. */
     readonly obstacles: Obstacle[] = [];
 
-    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, props: Props) {
-        this.props = props;
+    constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack) {
+        this.models = pack.models;
         this.physics = physics;
         this.gen = gen;
         this.origin = origin;
         for (const t of HOUSE_TYPES) {
-            const m = new THREE.InstancedMesh(props[t].geometry, houseMaterial, MAX_PER_TYPE);
-            m.castShadow = true;
-            m.receiveShadow = true;
-            m.frustumCulled = false; // spread over a kilometre; only ever a handful
-            m.count = 0;
-            scene.add(m);
-            this.meshes.set(t, m);
+            this.meshes.set(t, this.model(t).parts.map((part) => {
+                const m = new THREE.InstancedMesh(part.geometry, pack.materials[part.texture], MAX_PER_TYPE);
+                m.castShadow = true;
+                m.receiveShadow = true;
+                m.frustumCulled = false; // spread over a kilometre; only ever a handful
+                m.count = 0;
+                scene.add(m);
+                return m;
+            }));
         }
     }
+
+    private model(t: HouseType): BuildingModel { return this.models.get(t)!; }
 
     get count(): number { return this.placed.size; }
 
@@ -102,15 +103,15 @@ export class Houses {
         const counts = new Map<HouseType, number>();
         this.obstacles.length = 0;
         for (const { spot } of this.placed.values()) {
-            const m = this.meshes.get(spot.type)!;
             const i = counts.get(spot.type) ?? 0;
             if (i >= MAX_PER_TYPE) continue;
             const x = this.origin.toRenderX(spot.x), z = this.origin.toRenderZ(spot.z);
             _q.setFromAxisAngle(UP, spot.yaw);
-            m.setMatrixAt(i, _m.compose(_p.set(x, spot.y, z), _q, ONE));
+            _m.compose(_p.set(x, spot.y, z), _q, ONE);
+            for (const m of this.meshes.get(spot.type)!) m.setMatrixAt(i, _m);
             counts.set(spot.type, i + 1);
             // Footprint from the collision box, in render space.
-            const c = this.props[spot.type].collider;
+            const c = this.model(spot.type).colliders[0];
             const cx = (c.min.x + c.max.x) / 2, cz = (c.min.z + c.max.z) / 2;
             const cos = Math.cos(spot.yaw), sin = Math.sin(spot.yaw);
             this.obstacles.push({
@@ -118,7 +119,7 @@ export class Houses {
                 hx: (c.max.x - c.min.x) / 2, hz: (c.max.z - c.min.z) / 2,
             });
         }
-        for (const [t, m] of this.meshes) {
+        for (const [t, list] of this.meshes) for (const m of list) {
             m.count = counts.get(t) ?? 0;
             m.instanceMatrix.needsUpdate = true;
         }
@@ -128,13 +129,13 @@ export class Houses {
         return { x: this.origin.toRenderX(spot.x), z: this.origin.toRenderZ(spot.z) };
     }
 
-    /** A fixed box collider from the house's collision mesh (or its bounds), turned to face the road. */
+    /** A fixed box collider from the house's bounds, turned to face the road. */
     private createBody(spot: HouseSpot): RAPIER.RigidBody {
         const t = this.renderCentre(spot);
         const q = _q.setFromAxisAngle(UP, spot.yaw);
         const body = this.physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed()
             .setTranslation(t.x, spot.y, t.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }));
-        const c = this.props[spot.type].collider;
+        const c = this.model(spot.type).colliders[0];
         this.physics.world.createCollider(RAPIER.ColliderDesc.cuboid(
             (c.max.x - c.min.x) / 2, (c.max.y - c.min.y) / 2, (c.max.z - c.min.z) / 2)
             .setTranslation((c.min.x + c.max.x) / 2, (c.min.y + c.max.y) / 2, (c.min.z + c.max.z) / 2)

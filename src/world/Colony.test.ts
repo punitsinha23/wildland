@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { TerrainGenerator, TownConfig } from '@/world/TerrainGenerator';
 import { ColonyConfig, colonyPlots, fromColony, type ColonySite } from '@/world/ColonyPlacement';
+import { plannedTrees } from '@/world/SettlementPlan';
 import { MODEL_FRONT, type PlotModel } from '@/world/TownLayout';
 import { placeVegetation, VEG_STRIDE } from '@/world/VegetationPlacement';
 import { WorldConfig } from '@/config/WorldConfig';
@@ -72,9 +73,11 @@ describe('Colonies', () => {
                 const cell = WorldConfig.chunkSize;
                 const cx = Math.floor(c.x / cell), cz = Math.floor(c.z / cell);
                 const veg = placeVegetation(gen, cx, cz, cell);
+                const planted = plannedTrees(gen, cx * cell, cz * cell, cell);
                 for (let i = 0; i < veg.length; i += VEG_STRIDE) {
                     const x = cx * cell + veg[i + 2], z = cz * cell + veg[i + 4];
                     if (veg[i] > 1) continue; // trees only (broadleaf, conifer)
+                    if (planted.some((p) => Math.hypot(p.x - x, p.z - z) < 0.01)) continue; // in the yards
                     expect(Math.hypot(x - c.x, z - c.z), `${c.id} tree`).toBeGreaterThan(ColonyConfig.core - 8);
                 }
             }

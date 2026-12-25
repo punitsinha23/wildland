@@ -4,12 +4,10 @@
  * Pure data from the town's size and the building sizes, so the terrain (which paves the
  * streets) and the buildings (which stand on the plots) always agree.
  *
- *     │       │  ─────────── homes (facing the outer street) ────────────────────
- *     │ cross │      outer street (v = +outer)
- *     │streets│  ─────────── homes, back to back with the row below ─────────────
- *     │       │  ─────────── homes (facing the back street) ─────────────────────
- *     │       │      back street (v = +back)
- *     │       │  ─────────── shops, diners and the gas station face the avenue ──
+ *     │       │  ─────────── homes, facing the back street ──────────────────────
+ *     │ cross │      back street (v = +back)
+ *     │streets│  ─────────── homes on this side too, their yards behind the shops ─
+ *     │       │  ─────────── shops face the avenue ──────────────────────────────
  *   ══╪═══════╪══ avenue (the highway, v = 0) ═════════════════════════════════
  *     │       │  ─────────── the same on the other side ──────────────────────
  *
@@ -18,37 +16,35 @@
 export const TownLayoutConfig = {
     /** Half-width (m) of the side streets (narrow, two lanes). */
     streetHalfWidth: 3.5,
-    /**
-     * Back streets (and outer streets, if any: null for none) run along the avenue at these |v| (m).
-     * Shops line the avenue; houses line the far side of each back street and both sides of each
-     * outer street, their back yards meeting in the middle of the block. The start town is small
-     * now (more of the houses are out in the colonies, ColonyPlacement.ts): back streets only.
-     */
-    back: 46,
-    outer: null as number | null,
+    /** Back streets run along the avenue at these |v| (m), homes on both sides: far enough out for two rows of buildings between. */
+    back: 68,
     /** Cross streets (from the avenue out to the farthest street) at these u (m). */
     cross: [-58, 58],
-    /** Space (m) between a street's edge and the front of the buildings: pavement and front yard. */
-    setback: { avenue: 3, street: 3.5 },
+    /** Zebra crossings over the avenue away from the cross streets, at these u (m). */
+    crossings: [-24, 24],
+    /** Space (m) between a street's edge and the front of the buildings: pavement, and by the homes a front yard. */
+    setback: { avenue: 3, street: 6.8 },
+    /** How far (m) the pavement of a side street reaches past the street's edge: the front yards begin there. */
+    houseWalk: 1.3,
     /** Deepest building (m, front to back) on the avenue and on the house streets. */
-    depth: { avenue: 26, street: 41 },
-    /** Gap (m) between neighbouring buildings, and kept clear around streets they don't face. */
+    depth: { avenue: 26, street: 20 },
+    /** Gap (m) between neighbours: shops, homes (room for a driveway each), and between the yards of homes and the shops behind. */
     gap: 4,
-    streetClearance: 3,
+    houseGap: 7,
+    /** Kept clear around streets a building doesn't face (m). */
+    streetClearance: 5,
     /** Buildings stay this far (m) inside the edge of the pad's flat core. */
     coreMargin: 6,
 };
 
-/** Which side of each model is its front (door, porch, shop window, garage): checked by eye. Default +Z. */
-export const MODEL_FRONT: Record<string, '+Z' | '-Z' | '+X' | '-X'> = {
-    unmobile_home1: '+X', trailer_h1: '-X', trailer_h2: '-X', lot11: '-Z', lot13: '-Z', lot17: '+X',
-};
-/** Shops, diners, sheds and the gas station: along the avenue. */
-export const AVENUE_MODELS = ['diner1', 'diner2', 'quonset_hut1', 'store_small1', 'store_small2', 'store_small3', 'store_small4',
-    'store_small5', 'store_small6', 'store_small7', 'store_small8', 'lot16', 'lot17'];
-/** Single homes: along the house streets. (lot1–lot10 are clusters of houses facing every way: not used.) */
-export const HOUSE_MODELS = ['lot11', 'lot12', 'lot13', 'lot14', 'lot15', 'house_old1', 'unmobile_home1', 'trailer_h1', 'trailer_h2',
-    'wooden_building1', 'wooden_building2', 'wooden_building3', 'wooden_building4', 'wooden_building5'];
+/** Which side of each model is its front (door, porch, shop window): checked by eye. Default +Z. */
+export const MODEL_FRONT: Record<string, '+Z' | '-Z' | '+X' | '-X'> = {};
+/** Shops: along the avenue. */
+export const AVENUE_MODELS = ['store_small1', 'store_small2', 'store_small3', 'store_small4', 'store_small5', 'store_small6', 'store_small7', 'store_small8'];
+/** Homes: along the house streets and in the colonies. */
+export const HOUSE_MODELS = ['house_old1', 'wooden_building2', 'wooden_building3', 'wooden_building4', 'wooden_building5'];
+/** How often each home is picked (one entry per share): mostly the family-sized ones, the long ranch house now and then. */
+export const HOUSE_PICKS = ['house_old1', 'house_old1', 'house_old1', 'wooden_building2', 'wooden_building2', 'wooden_building2', 'wooden_building5', 'wooden_building5', 'wooden_building3', 'wooden_building4'];
 
 export interface Street {
     /** 'u': runs along the avenue at v = `at`; 'v': runs across it at u = `at`. */
@@ -89,12 +85,10 @@ export function townStreets(core: number, cfg = TownLayoutConfig): Street[] {
     const r = core - 2;
     const hw = cfg.streetHalfWidth;
     const out: Street[] = [];
-    for (const v of cfg.outer === null ? [cfg.back] : [cfg.back, cfg.outer]) {
-        const reach = Math.sqrt(Math.max(0, r * r - v * v));
-        for (const s of [-1, 1]) out.push({ dir: 'u', at: s * v, from: -reach, to: reach, halfWidth: hw });
-    }
+    const along = Math.sqrt(Math.max(0, r * r - cfg.back * cfg.back));
+    for (const s of [-1, 1]) out.push({ dir: 'u', at: s * cfg.back, from: -along, to: along, halfWidth: hw });
     for (const u of cfg.cross) {
-        const reach = Math.min(cfg.outer ?? cfg.back, Math.sqrt(Math.max(0, r * r - u * u)));
+        const reach = Math.min(cfg.back, Math.sqrt(Math.max(0, r * r - u * u)));
         out.push({ dir: 'v', at: u, from: -reach, to: reach, halfWidth: hw });
     }
     return out;
@@ -112,8 +106,8 @@ export const overlaps = (a: Box, b: Box, gap: number) =>
     a.u0 < b.u1 + gap && b.u0 < a.u1 + gap && a.v0 < b.v1 + gap && b.v0 < a.v1 + gap;
 
 /**
- * Building plots along every street: both sides of the avenue (shops), the far side of each back
- * street and both sides of each outer street (homes). Every building's front faces its street. `pick(frontage, slot)` is a 0..1 random number (seeded) to choose models.
+ * Building plots along every street: both sides of the avenue (shops) and both sides of each back
+ * street (homes). Every building's front faces its street. `pick(frontage, slot)` is a 0..1 random number (seeded) to choose models.
  * Buildings never overlap each other (≥ `gap` apart) or a street, and stay on the flat core.
  */
 export function townPlots(core: number, models: PlotModel[], pick: (frontage: number, slot: number) => number, cfg = TownLayoutConfig): Plot[] {
@@ -127,16 +121,13 @@ export function townPlots(core: number, models: PlotModel[], pick: (frontage: nu
     ];
     const byName = new Map(models.map((m) => [m.name, m]));
     const avenue = AVENUE_MODELS.map((n) => byName.get(n)).filter((m): m is PlotModel => !!m);
-    const houses = HOUSE_MODELS.map((n) => byName.get(n)).filter((m): m is PlotModel => !!m);
+    const houses = HOUSE_PICKS.map((n) => byName.get(n)).filter((m): m is PlotModel => !!m);
     const hw = cfg.streetHalfWidth;
     // Frontages: a street line (v), its half-width, which side the buildings are on, setback, deepest building, models.
-    const frontages: { at: number; hw: number; side: number; setback: number; depth: number; list: PlotModel[] }[] = [];
+    const frontages: { at: number; hw: number; side: number; setback: number; depth: number; gap: number; list: PlotModel[] }[] = [];
     for (const side of [-1, 1]) {
-        frontages.push({ at: 0, hw: 9, side, setback: cfg.setback.avenue, depth: cfg.depth.avenue, list: avenue });
-        frontages.push({ at: side * cfg.back, hw, side, setback: cfg.setback.street, depth: cfg.depth.street, list: houses });
-        if (cfg.outer === null) continue;
-        frontages.push({ at: side * cfg.outer, hw, side: -side, setback: cfg.setback.street, depth: cfg.depth.street, list: houses });
-        frontages.push({ at: side * cfg.outer, hw, side, setback: cfg.setback.street, depth: cfg.depth.street, list: houses });
+        frontages.push({ at: 0, hw: 9, side, setback: cfg.setback.avenue, depth: cfg.depth.avenue, gap: cfg.gap, list: avenue });
+        for (const s of [side, -side]) frontages.push({ at: side * cfg.back, hw, side: s, setback: cfg.setback.street, depth: cfg.depth.street, gap: cfg.houseGap, list: houses });
     }
     const placed: Box[] = [];
     const out: Plot[] = [];
@@ -146,12 +137,13 @@ export function townPlots(core: number, models: PlotModel[], pick: (frontage: nu
         const own = f.at === 0 ? streetBoxes[0] : streetBoxes.find((b) => b.v0 < f.at && b.v1 > f.at && b.u1 - b.u0 > b.v1 - b.v0);
         const fits = f.list.filter((m) => orient(m, facing).depth <= f.depth);
         if (!fits.length) return;
-        let slot = 0;
+        let slot = 0, last = '';
         for (let u = -r; u < r;) {
             // Try a few models at this spot, then move on.
             let done = false;
             for (let attempt = 0; attempt < 4 && !done; attempt++) {
                 const m = fits[Math.floor(pick(fi, slot * 4 + attempt) * fits.length)];
+                if (m.name === last && attempt < 3) continue; // no twins side by side
                 const o = orient(m, facing);
                 const v0 = near, v1 = near + f.side * o.depth;
                 const box: Box = { u0: u, u1: u + o.along, v0: Math.min(v0, v1), v1: Math.max(v0, v1) };
@@ -161,13 +153,67 @@ export function townPlots(core: number, models: PlotModel[], pick: (frontage: nu
                 if (streetBoxes.some((s) => s !== own && overlaps(box, s, cfg.streetClearance))) continue;
                 if (placed.some((p) => overlaps(box, p, cfg.gap))) continue;
                 placed.push(box);
+                last = m.name;
                 out.push({ model: m.name, u: (box.u0 + box.u1) / 2, v: (box.v0 + box.v1) / 2, du: o.along, dv: o.depth, facing, yaw: o.yaw });
-                u = box.u1 + cfg.gap;
+                u = box.u1 + f.gap;
                 done = true;
             }
             slot++;
             if (!done) u += 3;
         }
     });
+    return out;
+}
+
+/** The pavement's top above the road (m), and its width along the avenue and along the side streets. */
+export const KERB_HEIGHT = 0.12;
+const PAVEMENT = { avenue: 2.9, street: 1.9 };
+/** The kerb stands this far in on the asphalt (m), over its crumbled edge. */
+const KERB_INSET = 0.6;
+
+/** One straight stretch of pavement (town frame). `kerb`: which of its long sides faces the road. */
+export interface Pavement extends Box { dir: 'u' | 'v'; kerb: 1 | -1 }
+
+/**
+ * Pavements along both sides of the avenue and every side street, with gaps where another street
+ * joins. At a corner the pavement along the avenue (or a back street) runs up to the crossing
+ * street, and the crossing street's own begins behind it, so they never overlap.
+ */
+export function townPavements(core: number, cfg = TownLayoutConfig): Pavement[] {
+    const avenue: Street = { dir: 'u', at: 0, from: -(core - 4), to: core - 4, halfWidth: 9 };
+    const streets = [avenue, ...townStreets(core, cfg)], width = (s: Street) => (s === avenue ? PAVEMENT.avenue : PAVEMENT.street);
+    const out: Pavement[] = [];
+    for (const s of streets) for (const side of [-1, 1] as const) {
+        const edge = s.at + side * (s.halfWidth - KERB_INSET), far = edge + side * width(s);
+        const cuts = streets.filter((o) => o.dir !== s.dir && edge > o.from - o.halfWidth && edge < o.to + o.halfWidth)
+            .map((o) => { const half = o.halfWidth - KERB_INSET + (s.dir === 'v' ? width(o) : 0); return [o.at - half, o.at + half]; })
+            .sort((a, b) => a[0] - b[0]);
+        let from = s.from;
+        for (const [a, b] of [...cuts, [s.to, Infinity]]) {
+            const to = Math.min(a, s.to), lo = Math.min(edge, far), hi = Math.max(edge, far);
+            if (to - from > 2) out.push({ dir: s.dir, kerb: side === 1 ? -1 : 1, ...(s.dir === 'u' ? { u0: from, u1: to, v0: lo, v1: hi } : { u0: lo, u1: hi, v0: from, v1: to }) });
+            from = Math.max(from, b);
+        }
+    }
+    return out;
+}
+
+/** A zebra crossing (town frame). Its stripes run along `stripes`: the way the traffic goes. */
+export interface Crossing extends Box { stripes: 'u' | 'v' }
+
+/** Zebra crossings: over the avenue on both sides of every cross street and at `crossings`, over the mouths of the cross streets, and where they meet the back streets. */
+export function townCrossings(cfg = TownLayoutConfig): Crossing[] {
+    const out: Crossing[] = [], hw = cfg.streetHalfWidth - KERB_INSET, wide = 9 - KERB_INSET;
+    const avenue = (u: number) => out.push({ u0: u - 1.5, u1: u + 1.5, v0: -wide, v1: wide, stripes: 'u' });
+    cfg.crossings.forEach(avenue);
+    for (const at of cfg.cross) for (const side of [-1, 1]) {
+        avenue(at + side * (cfg.streetHalfWidth + 2.6));
+        const mouth = side * (wide + 1.45), end = side * (cfg.back - cfg.streetHalfWidth - 1);
+        for (const v of [mouth, end]) out.push({ u0: at - hw, u1: at + hw, v0: v - 1.2, v1: v + 1.2, stripes: 'v' });
+        for (const s of [-1, 1]) {
+            const u = at + s * (cfg.streetHalfWidth + 2);
+            out.push({ u0: u - 1.2, u1: u + 1.2, v0: side * cfg.back - hw, v1: side * cfg.back + hw, stripes: 'u' });
+        }
+    }
     return out;
 }

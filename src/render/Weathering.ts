@@ -71,7 +71,10 @@ export function weather<T extends THREE.MeshStandardMaterial>(material: T, o: We
                     // Soot and damp blotches.
                     float blotch = smoothstep(0.55, 0.85, wNoise(vec2(along, wp.y) * 0.45 + wp.xz * 0.02) * 0.65 + wNoise(vec2(along, wp.y) * 1.7) * 0.35);
                     float wall = 1.0 - smoothstep(0.5, 0.8, abs(n.y));
-                    float dirt = (streak * 0.55 + blotch * 0.45) * wall;
+                    // Narrow black runs where water has dripped for years, and fine dirt all over.
+                    float drip = smoothstep(0.62, 0.9, wNoise(vec2(along * 7.0, wp.y * 0.22))) * smoothstep(0.35, 0.7, wNoise(vec2(along * 0.5 + 31.0, wp.y * 0.3)));
+                    float fine = wNoise(vec2(along, wp.y) * 6.0) * 0.5 + wNoise(vec2(along, wp.y) * 17.0) * 0.5;
+                    float dirt = (streak * 0.5 + blotch * 0.45 + drip * 0.5 + (fine - 0.4) * 0.25) * wall;
                     // Roofs and ledges: dirty all over, moss in patches.
                     float up = smoothstep(0.45, 0.85, n.y);
                     float moss = smoothstep(0.5, 0.75, wNoise(wp.xz * 0.6)) * up;
