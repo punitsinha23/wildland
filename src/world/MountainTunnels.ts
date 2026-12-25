@@ -273,7 +273,7 @@ function shutOutDaylight(material: THREE.MeshStandardMaterial): void {
         shader.vertexShader = shader.vertexShader
             .replace('#include <common>', '#include <common>\nattribute float daylight;\nvarying float vDaylight;')
             .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDaylight = daylight;');
-        const sun = 'getDirectionalLightInfo( directionalLight, directLight );';
+        const sun = 'getSunLightInfo( sunLight, directLight );';
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', '#include <common>\nvarying float vDaylight;')
             .replace('#include <lights_fragment_begin>',

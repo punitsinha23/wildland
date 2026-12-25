@@ -37,14 +37,17 @@ export class Grass {
         this.gen = gen;
         this.origin = origin;
         this.radius = radius;
-        this.geometries = [makeGrassClump(1), makeGrassClump(2, 11), makeGrassClump(3, 7)];
+        this.geometries = [makeGrassClump(1), makeGrassClump(2, 20), makeGrassClump(3, 13)];
         this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide });
         this.material.onBeforeCompile = (shader) => {
             shader.uniforms.uTime = this.time;
             shader.vertexShader = shader.vertexShader
-                .replace('#include <common>', '#include <common>\nuniform float uTime;')
+                .replace('#include <common>', '#include <common>\nuniform float uTime;\nattribute vec2 side;')
                 .replace('#include <begin_vertex>', `#include <begin_vertex>
                     #ifdef USE_INSTANCING
+                        // Far blades would be thinner than a pixel and flicker: up to 4.5× as wide there.
+                        float away = distance((modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz, cameraPosition);
+                        transformed.xz += side * 3.5 * smoothstep(5.0, 45.0, away);
                         // Wind: bends with height along the blade; gusts roll across the field.
                         vec2 wp = instanceMatrix[3].xz;
                         float gust = 0.55 + 0.45 * sin(uTime * 0.7 + wp.x * 0.045 + wp.y * 0.03);
@@ -55,7 +58,9 @@ export class Grass {
             // Double-sided blades: don't flip the normal on the back side (that turns them black);
             // both sides are lit like the ground they grow from.
             shader.fragmentShader = shader.fragmentShader
-                .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);');
+                .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
+                // Not a see-through value: it tells the ambient occlusion to go easy here (thin blades turn into black specks).
+                .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = 0.2;');
         };
         this.geometries.forEach((g) => {
             const m = new THREE.InstancedMesh(g, this.material, 256);

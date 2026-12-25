@@ -3,6 +3,7 @@ import { createNoise4D } from 'simplex-noise';
 import alea from 'alea';
 import { Palette } from '@/world/TerrainPalette';
 import { TunnelConfig } from '@/world/TunnelPlacement';
+import { GROUND_LAYERS, GROUND_TILES, loadGround, placeholderGround } from '@/world/GroundTextures';
 
 /** Most tunnel bores the terrain shader cuts holes for at once (the nearest ones). */
 export const MAX_SHADER_TUNNELS = 8;
@@ -30,6 +31,33 @@ const TILE = 6;
 /** Floating-origin offsets are wrapped to this period so the pattern never jumps (multiple of TILE·8). */
 const WRAP = 4608;
 
+/** GLSL: reading one scanned layer. `gSurface`: the bump to add to the normal (world space) and the roughness. */
+const GROUND_PARS = /* glsl */ `
+    uniform float uGroundOn;
+    uniform highp sampler2DArray uGroundColor, uGroundNormal;
+    uniform vec3 uGroundMean[${GROUND_LAYERS.length}];
+    const float GROUND_TILE[${GROUND_LAYERS.length}] = float[](${GROUND_TILES.map((t) => t.toFixed(2)).join(', ')});
+    vec4 gSurface = vec4(0.0, 0.0, 0.0, 0.92);
+    float gFar, gNear;
+    // Colour relative to the layer's average (≈ 1), and in 'bump' the normal's x, y (in the image) and roughness (w).
+    vec3 ground(int layer, vec2 at, vec2 dx, vec2 dy, out vec4 bump) {
+        float k = 1.0 / GROUND_TILE[layer];
+        // Close by the texture itself; further off a bigger, turned copy, so the repeat never lines up
+        // into a grid. Both are read only in the short stretch where one fades into the other.
+        vec3 c = vec3(0.0);
+        if (gFar < 0.99) c = textureGrad(uGroundColor, vec3(at * k, layer), dx * k, dy * k).rgb;
+        if (gFar > 0.01) {
+            mat2 m = mat2(0.8, 0.6, -0.6, 0.8) * (k * 0.23);
+            c = mix(c, textureGrad(uGroundColor, vec3(m * at, layer), m * dx, m * dy).rgb, gFar);
+        }
+        bump = vec4(0.0, 0.0, 0.0, 0.92);
+        if (gNear > 0.01) {
+            vec3 n = textureGrad(uGroundNormal, vec3(at * k, layer), dx * k, dy * k).rgb;
+            bump = mix(bump, vec4(n.xy * 2.0 - 1.0, 0.0, clamp(n.z, 0.45, 1.0)), gNear);
+        }
+        return c / uGroundMean[layer];
+    }`;
+
 /**
  * Stylised-realistic terrain shading.
  *
@@ -38,8 +66,11 @@ const WRAP = 4608;
  *  1. roughens the weights with a soft noise, so grass/dirt/rock borders are ragged and organic
  *     instead of smooth gradients;
  *  2. blends the palette colours (dirt → worn trail, rock → pale high rock) with those weights;
- *  3. adds gentle painterly detail (soft clumps, mottling, strata) — not photo grit.
- * Rock detail is triplanar so cliffs don't smear.
+ *  3. adds soft detail (clumps, mottling, strata);
+ *  4. with `setDetail(true)`, lays scanned textures over it (GroundTextures): their colour RELATIVE to
+ *     their average, so the palette still sets the colour and distant ground looks the same, plus
+ *     their bumps and roughness close by.
+ * Rock is triplanar so cliffs don't smear.
  */
 export class TerrainMaterial {
     readonly material: THREE.MeshStandardMaterial;
@@ -51,6 +82,10 @@ export class TerrainMaterial {
         uRock: { value: new THREE.Color().fromArray(Palette.rock) },
         uRockHigh: { value: new THREE.Color().fromArray(Palette.rockHigh) },
         uMud: { value: new THREE.Color().fromArray(Palette.mud) },
+        uGroundOn: { value: 0 },
+        uGroundColor: { value: null as THREE.DataArrayTexture | null },
+        uGroundNormal: { value: null as THREE.DataArrayTexture | null },
+        uGroundMean: { value: [] as THREE.Vector3[] },
         uTunnelCount: { value: 0 },
         uTunnelA: { value: Array.from({ length: MAX_SHADER_TUNNELS }, () => new THREE.Vector4()) },
         uTunnelB: { value: Array.from({ length: MAX_SHADER_TUNNELS }, () => new THREE.Vector4()) },
@@ -59,6 +94,10 @@ export class TerrainMaterial {
 
     constructor() {
         this.uniforms.uDetail.value = makeDetailTexture(256);
+        const blank = placeholderGround();
+        this.uniforms.uGroundColor.value = blank.color;
+        this.uniforms.uGroundNormal.value = blank.normal;
+        this.uniforms.uGroundMean.value = blank.means;
         this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
         this.material.onBeforeCompile = (shader) => {
             Object.assign(shader.uniforms, this.uniforms);
@@ -86,6 +125,7 @@ export class TerrainMaterial {
                     uniform sampler2D uDetail;
                     uniform vec2 uTexOffset;
                     uniform vec3 uDirt, uTrail, uRock, uRockHigh, uMud;
+                    ${GROUND_PARS}
                     uniform int uTunnelCount;
                     uniform vec4 uTunnelA[${MAX_SHADER_TUNNELS}]; // A.x, A.y, A.z, length
                     uniform vec4 uTunnelB[${MAX_SHADER_TUNNELS}]; // dir.x, dir.z, B.y, unused
@@ -133,7 +173,39 @@ export class TerrainMaterial {
                         vec3 dirt = mix(uDirt, uTrail, trailAmt);
                         vec3 rock = mix(uRock, uRockHigh, smoothstep(220.0, 380.0, vTerrainPos.y));
                         vec3 grass = diffuseColor.rgb * (0.9 + 0.2 * macro.r);
-                        vec3 col = grass * w.x + dirt * w.y + rock * w.z + uMud * w.w;
+                        vec3 mud = uMud;
+
+                        // Scanned ground. Only the layers that show here are read. Derivatives are taken
+                        // first: inside the branches they'd be undefined.
+                        vec3 pdx = dFdx(p), pdy = dFdy(p);
+                        float eye = distance(vTerrainPos, cameraPosition);
+                        gFar = smoothstep(14.0, 32.0, eye);
+                        gNear = 1.0 - smoothstep(22.0, 45.0, eye);
+                        float road0 = smoothstep(0.08, 0.88, vRoadInfo.y);
+                        // Solid road hides the soil, except along its crumbling edge.
+                        if (uGroundOn > 0.5 && (road0 < 0.99 || abs(vRoadInfo.x) > vRoadWidth - 4.0)) {
+                            vec4 lum = vec4(1.0);
+                            vec4 bump[4];
+                            bump[0] = bump[1] = bump[2] = bump[3] = vec4(0.0, 0.0, 0.0, 0.92);
+                            vec3 t;
+                            if (w.x > 0.03) { t = ground(0, p.xz, pdx.xz, pdy.xz, bump[0]); grass *= t; lum.x = dot(t, vec3(0.333)); bump[0].xyz = vec3(bump[0].x, 0.0, -bump[0].y); }
+                            if (w.y > 0.03) { t = ground(1, p.xz, pdx.xz, pdy.xz, bump[1]); dirt *= t; lum.y = dot(t, vec3(0.333)); bump[1].xyz = vec3(bump[1].x, 0.0, -bump[1].y); }
+                            if (w.w > 0.03) { t = ground(3, p.xz, pdx.xz, pdy.xz, bump[3]); mud *= t; lum.w = dot(t, vec3(0.333)); bump[3].xyz = vec3(bump[3].x, 0.0, -bump[3].y); }
+                            if (w.z > 0.03) {
+                                vec4 b; vec3 tint = vec3(0.0); vec4 sum = vec4(0.0); float total = 0.0;
+                                if (bw.y > 0.05) { tint += ground(2, p.xz, pdx.xz, pdy.xz, b) * bw.y; sum += vec4(b.x, 0.0, -b.y, b.w) * bw.y; total += bw.y; }
+                                if (bw.x > 0.05) { tint += ground(2, p.zy, pdx.zy, pdy.zy, b) * bw.x; sum += vec4(0.0, -b.y, b.x, b.w) * bw.x; total += bw.x; }
+                                if (bw.z > 0.05) { tint += ground(2, p.xy, pdx.xy, pdy.xy, b) * bw.z; sum += vec4(b.x, -b.y, 0.0, b.w) * bw.z; total += bw.z; }
+                                rock *= tint / total;
+                                lum.z = dot(tint, vec3(0.333)) / total;
+                                bump[2] = sum / total;
+                            }
+                            // The higher (brighter) bits of each surface show through first where two meet.
+                            w *= clamp(lum, 0.35, 1.8);
+                            w /= max(dot(w, vec4(1.0)), 0.0001);
+                            gSurface = bump[0] * w.x + bump[1] * w.y + bump[2] * w.z + bump[3] * w.w;
+                        }
+                        vec3 col = grass * w.x + dirt * w.y + rock * w.z + mud * w.w;
 
                         // 3. Gentle painterly detail.
                         float detail = dot(w, vec4(d.r, d.g, rockDetail, d.a));
@@ -156,6 +228,12 @@ export class TerrainMaterial {
                         float paint = 1.0;
                         vec3 grassHere = col;
                         if (paved > 0.002) {
+                            vec4 tar = vec4(0.0, 0.0, 0.0, 0.92);
+                            if (uGroundOn > 0.5) {
+                                // (Its grain is faint: brought out a little.)
+                                asphalt *= max(vec3(0.3), mix(vec3(1.0), ground(4, p.xz, pdx.xz, pdy.xz, tar), 1.6));
+                                tar.xyz = vec3(tar.x, 0.0, -tar.y);
+                            }
                             float far = smoothstep(35.0, 90.0, distance(vTerrainPos, cameraPosition));
                             float faded = texture2D(uDetail, p.xz / 37.0 + 0.61).a;
                             // Sun-bleached: grey overall, paler in big patches.
@@ -182,12 +260,13 @@ export class TerrainMaterial {
                                 (1.0 - smoothstep(0.0, 0.007 + fwidth(c2) * 1.2, abs(c2 - 0.5))) * 0.8);
                             // Only in stretches of badly broken road, not an even web everywhere.
                             float broken = smoothstep(0.44, 0.6, texture2D(uDetail, p.xz / 29.0 + 0.83).g + (macro.r - 0.5) * 0.4);
-                            crack *= broken * (1.0 - far);
+                            crack *= broken * (1.0 - far) * mix(1.0, 0.5, uGroundOn); // (the scan has its own fine wear)
                             vec3 crackCol = mix(vec3(0.012), grassHere * 0.7, smoothstep(0.55, 0.7, d.r));
                             asphalt = mix(asphalt, crackCol, crack * 0.85);
                             // Paint: worn thin, gone in stretches, never over holes and cracks.
                             paint = (0.25 + 0.4 * smoothstep(0.3, 0.7, d.g)) * smoothstep(0.44, 0.54, texture2D(uDetail, p.xz / 19.0 + 0.09).b + (d.r - 0.5) * 0.25)
                                   * (1.0 - hole) * (1.0 - crack) * (1.0 - dust * 0.7);
+                            gSurface = mix(gSurface, tar, paved);
                         }
                         col = mix(col, asphalt, paved);
                         float dash = smoothstep(-0.08, 0.08, vRoadInfo.w);
@@ -205,9 +284,35 @@ export class TerrainMaterial {
                         line = max(line, smoothstep(edge - 0.2, edge, roadDist) * (1.0 - smoothstep(edge + 0.2, edge + 0.44, roadDist)) * (1.0 - street));
                         col = mix(col, ${vec3(RoadColors.white)}, line * paved * paint * ${RoadPaint.white});
                         diffuseColor.rgb = col;
-                    }`);
+                    }`)
+                .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gSurface.w;')
+                .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+                    normal = normalize(normal + (viewMatrix * vec4(gSurface.xyz, 0.0)).xyz);`);
         };
     }
+
+    /** Scanned ground textures on or off (a uniform: no shader rebuild). Loaded the first time they're wanted. */
+    setDetail(on: boolean, size = 1024): void {
+        this.detail = on;
+        this.uniforms.uGroundOn.value = on && this.loaded ? 1 : 0;
+        if (!on || this.loading) return;
+        this.loading = true;
+        loadGround(size).then((g) => {
+            if (this.disposed) { g.color.dispose(); g.normal.dispose(); return; }
+            const u = this.uniforms;
+            u.uGroundColor.value?.dispose();
+            u.uGroundNormal.value?.dispose();
+            u.uGroundColor.value = g.color;
+            u.uGroundNormal.value = g.normal;
+            u.uGroundMean.value = g.means;
+            this.loaded = true;
+            u.uGroundOn.value = this.detail ? 1 : 0;
+        }).catch((err) => console.warn('Ground textures failed to load; using the plain ground:', err));
+    }
+    private detail = false;
+    private loading = false;
+    private loaded = false;
+    private disposed = false;
 
     /** The tunnel bores near the camera (render space), nearest first. Extra ones are ignored. */
     setTunnels(list: readonly ShaderTunnel[]): void {
@@ -228,7 +333,10 @@ export class TerrainMaterial {
 
     dispose(): void {
         this.material.dispose();
+        this.disposed = true;
         this.uniforms.uDetail.value?.dispose();
+        this.uniforms.uGroundColor.value?.dispose();
+        this.uniforms.uGroundNormal.value?.dispose();
     }
 }
 

@@ -25,12 +25,18 @@ export interface QualitySettings {
     dust: boolean;
     /** Bloom + colour grading. */
     postEffects: boolean;
+    /** Soft shading where things meet: under cars, along walls (needs postEffects). */
+    ambientOcclusion: boolean;
+    /** Smooth edges, SMAA (needs postEffects). */
+    antialiasing: boolean;
+    /** Scanned ground textures with bumps, instead of plain painted ground. */
+    groundDetail: boolean;
 }
 
 export const QualityPresets: Record<QualityLevel, QualitySettings> = {
-    low:    { resolutionScale: 0.75, viewRadius: 4, shadowMapSize: 512,  grassRadius: 0,  treeDensity: 0.5, vegetationShadows: false, treeRadius: 3, dust: true, postEffects: false },
-    medium: { resolutionScale: 1.0,  viewRadius: 6, shadowMapSize: 1024, grassRadius: 35, treeDensity: 1.0, vegetationShadows: false, treeRadius: 4, dust: true, postEffects: true },
-    high:   { resolutionScale: 1.0,  viewRadius: 9, shadowMapSize: 2048, grassRadius: 80, treeDensity: 1.0, vegetationShadows: true,  treeRadius: 5, dust: true, postEffects: true },
+    low:    { resolutionScale: 0.75, viewRadius: 4, shadowMapSize: 512,  grassRadius: 0,  treeDensity: 0.5, vegetationShadows: false, treeRadius: 3, dust: true, postEffects: false, ambientOcclusion: false, antialiasing: false, groundDetail: false },
+    medium: { resolutionScale: 1.0,  viewRadius: 6, shadowMapSize: 1024, grassRadius: 35, treeDensity: 1.0, vegetationShadows: false, treeRadius: 4, dust: true, postEffects: true, ambientOcclusion: false, antialiasing: true, groundDetail: true },
+    high:   { resolutionScale: 1.0,  viewRadius: 9, shadowMapSize: 2048, grassRadius: 80, treeDensity: 1.0, vegetationShadows: true,  treeRadius: 5, dust: true, postEffects: true, ambientOcclusion: true, antialiasing: true, groundDetail: true },
 };
 
 export type CameraMode = 'chase' | 'far' | 'hood' | 'cockpit';

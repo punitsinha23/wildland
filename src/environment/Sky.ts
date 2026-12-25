@@ -2,15 +2,18 @@ import * as THREE from 'three';
 import { Sky as ThreeSky } from 'three/addons/objects/Sky.js';
 import type { DayNight } from '@/environment/DayNight';
 import { SkyProbe } from '@/environment/SkyProbe';
+import { SunLight } from 'three/addons/lights/SunLight.js';
+import { SunShadow } from '@/environment/SunShadow';
 
 /**
- * Sky dome, sun/moon light (with a shadow box that follows the car), sky light and fog.
+ * Sky dome, sun/moon light (with two shadow boxes round the player, see SunShadow), sky light and fog.
  * Colours and directions come from DayNight every frame. The sky light is image-based (SkyProbe:
  * light from the whole sky and reflections on every PBR material); the hemisphere light only adds
  * a little for the few materials that don't take an environment map.
  */
 export class Sky {
-    readonly sun: THREE.DirectionalLight;
+    readonly sun: SunLight;
+    private shadow = new SunShadow();
     readonly hemi: THREE.HemisphereLight;
     readonly sky = new ThreeSky();
     /** Dark-blue gradient with stars, the moon and thin clouds, faded in as daylight goes (the sky shader turns black at night). */
@@ -27,7 +30,8 @@ export class Sky {
     constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
         this.scene = scene;
         this.renderer = renderer;
-        this.sun = new THREE.DirectionalLight(0xfff1dd, 3);
+        this.sun = new SunLight(0xfff1dd, 3);
+        this.sun.shadow = this.shadow;
         this.hemi = new THREE.HemisphereLight(0xbfd8ff, 0x5a4a32, 0.8);
         this.probe = new SkyProbe(renderer);
         this.scene.environment = this.probe.texture; // before any shader compiles: none needs a rebuild
@@ -146,19 +150,10 @@ export class Sky {
         this.overcast.visible = false;
         this.scene.add(this.overcast);
 
-        const s = this.sun.shadow;
         this.sun.castShadow = true;
-        s.camera.left = -60;
-        s.camera.right = 60;
-        s.camera.top = 60;
-        s.camera.bottom = -60;
-        s.camera.near = 1;
-        s.camera.far = 400;
-        s.autoUpdate = false; // see follow()
-        s.bias = -0.0005;
-        s.normalBias = 0.05;
+        this.shadow.autoUpdate = false; // see follow()
         this.setShadowMapSize(1024);
-        this.scene.add(this.sun, this.sun.target, this.hemi);
+        this.scene.add(this.sun, this.hemi);
 
         // Fog colour ≈ sky horizon so the terrain edge melts into the sky.
         this.scene.fog = new THREE.FogExp2(0xc3d3e0, 0.0022);
@@ -210,7 +205,7 @@ export class Sky {
     setShadowMapSize(size: number): void {
         this.sun.castShadow = size > 0;
         if (size > 0) {
-            this.sun.shadow.mapSize.set(size, size);
+            this.shadow.setSize(size);
             this.sun.shadow.map?.dispose();
             this.sun.shadow.map = null; // re-created at the new size on the next render
             this.sun.shadow.needsUpdate = true;
@@ -255,16 +250,16 @@ export class Sky {
     private cloud = 0;
 
     /**
-     * Keep the small, sharp shadow box centred on what the player is looking at. The shadows are
+     * Keep the shadow boxes centred on what the player is looking at. The shadows are
      * redrawn every second frame, or every frame while something moves `fast`: its shadow would
      * visibly lag behind it otherwise. In between, the old map stays right where it was drawn.
      */
     follow(target: THREE.Vector3, fast: boolean) {
-        const { sun } = this, jumped = sun.target.position.distanceToSquared(target) > 4; // a teleport, or the origin moved
-        sun.target.position.copy(target);
-        sun.position.copy(target).addScaledVector(this.lightDirection, 150);
+        const { sun, shadow } = this, jumped = shadow.centre.distanceToSquared(target) > 4; // a teleport, or the origin moved
+        shadow.centre.copy(target);
+        sun.position.copy(this.lightDirection); // a SunLight shines from its position towards the origin
         this.shadowsSkipped = !(fast || jumped || this.shadowsSkipped);
-        if (!this.shadowsSkipped) sun.shadow.needsUpdate = true;
+        if (!this.shadowsSkipped) shadow.needsUpdate = true;
     }
     private shadowsSkipped = false;
 

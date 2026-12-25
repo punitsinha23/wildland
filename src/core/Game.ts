@@ -961,12 +961,13 @@ export class Game {
 
         // Graphics changes rebuild chunks, shadow maps and render targets: only do it when something changed.
         const key = JSON.stringify([s.resolutionScale, s.viewRadius, s.shadowMapSize, s.grassRadius, s.treeDensity,
-            s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare]);
+            s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare, s.ambientOcclusion, s.antialiasing, s.groundDetail]);
         if (key === this.graphicsKey) return;
         this.graphicsKey = key;
         this.renderer.setPixelRatio(this.pixelRatio());
         this.renderer.setSize(innerWidth, innerHeight);
-        this.post.setEnabled(s.postEffects);
+        this.post.setEnabled(s.postEffects, s.ambientOcclusion, s.antialiasing);
+        this.world.chunks.terrainMaterial.setDetail(s.groundDetail, isTouchDevice() ? 512 : 1024);
         this.post.glare = s.glare;
         this.post.setSize(innerWidth, innerHeight, this.pixelRatio());
         this.world.chunks.setViewRadius(s.viewRadius);
