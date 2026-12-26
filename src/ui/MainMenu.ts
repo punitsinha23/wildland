@@ -34,6 +34,7 @@ export class MainMenu extends Layer {
     private saved: string | null = null;
     private continueInfo = h('span', { class: 'mm-sub' });
     private continueBtn: HTMLButtonElement;
+    private playIcon = h('span', { class: 'mm-play-icon' }, icon('play'));
     private playLabel = h('span', { class: 'mm-label' }, 'New game');
     private playBtn: HTMLButtonElement;
     private difficultyRow = h('div', { class: 'mm-difficulty', role: 'group', 'aria-label': 'Difficulty' });
@@ -43,7 +44,7 @@ export class MainMenu extends Layer {
     private readonly backdrop: MenuBackdrop;
 
     constructor(initialSeed: string, onPlay: (seed: string) => void, onContinue: () => void, onGarage: () => void,
-        onSettings: () => void, onBest: () => void, onGuide: () => void, onFriends: () => void) {
+        onSettings: () => void, onBest: () => void, onGuide: () => void, onTutorial: () => void, onFriends: () => void) {
         super('main-menu');
         this.el.classList.add('mm');
         // The painting comes alive in WebGL; the CSS picture stays underneath until it's ready (or if it fails).
@@ -60,7 +61,7 @@ export class MainMenu extends Layer {
             h('span', { class: 'mm-text' }, h('span', { class: 'mm-label' }, 'Continue'), this.continueInfo));
         this.continueBtn.hidden = true;
         // With a saved run, a new one would replace it: ask for a second tap first.
-        this.playBtn = confirmButton('mm-item primary', [icon('plus'), this.playLabel], 'Tap again: start over (the saved run is lost)',
+        this.playBtn = confirmButton('mm-item primary', [this.playIcon, this.playLabel], 'Tap again: start over (the saved run is lost)',
             () => this.saved !== null, () => this.play());
         const dice = h('button', { class: 'mm-dice', title: 'Random world', 'aria-label': 'Random world', onclick: () => { this.seed.value = randomSeed(); } }, icon('dice'));
 
@@ -78,6 +79,7 @@ export class MainMenu extends Layer {
                     this.playBtn,
                     bar('people', 'Multiplayer', onFriends),
                     bar('garage', h('span', { class: 'mm-text' }, h('span', { class: 'mm-label' }, 'Garage'), this.equippedName), onGarage),
+                    bar('keyboard', 'How to play', onTutorial),
                     bar('book', 'How to survive', onGuide),
                     bar('gear', 'Settings', onSettings),
                     bar('trophy', 'Your best', onBest)),
@@ -110,12 +112,24 @@ export class MainMenu extends Layer {
     /** True while the menu fills the screen (not hidden, not fading out): nothing behind it shows. */
     get coversScreen(): boolean { return this.visible && !this.el.classList.contains('leaving'); }
 
-    /** Show the menu. (The controls live in "How to survive" and on the HUD now.) */
+    /** Show the menu. (The controls are in "How to play".) */
     open(_bindings: Bindings): void {
         clearTimeout(this.fadeTimer);
         this.el.classList.remove('leaving');
         this.show();
-        this.el.querySelector<HTMLButtonElement>('.mm-item.primary:not([hidden])')?.focus();
+        this.focus();
+    }
+
+    focus(): void { this.el.querySelector<HTMLButtonElement>('.mm-item.primary:not([hidden])')?.focus(); }
+
+    /** Only the painting, while the opening (Intro) plays over it. */
+    wait(): void { this.el.classList.add('waiting'); }
+
+    /** The opening is over: logo, bars and cards slide in. */
+    enter(): void {
+        this.el.classList.remove('waiting');
+        this.el.classList.add('entering');
+        window.setTimeout(() => this.el.classList.remove('entering'), 1700);
     }
 
     /** Show Continue for a saved run (`description`), or hide it (null). The other bar becomes "New game". */
@@ -123,6 +137,7 @@ export class MainMenu extends Layer {
         this.saved = description;
         this.continueBtn.hidden = description === null;
         this.continueInfo.textContent = description ?? '';
+        this.playIcon.replaceChildren(icon(description === null ? 'play' : 'plus'));
         this.playLabel.textContent = description === null ? 'Play' : 'New game';
         this.playBtn.classList.toggle('primary', description === null);
     }

@@ -1,0 +1,13 @@
+/*
+ * The game's lettering, one family for everything: Barlow Condensed ("Wild Head") for titles, buttons, keys
+ * and the HUD, and Barlow ("Wild Text") for anything you read.
+ *
+ * Each weight asked for gets the next heavier cut: light letters are lost over a moving picture. `size-adjust`
+ * brings them to the size the layouts were made for (condensed letters are small for their font size).
+ */
+@font-face { font-family: 'Wild Head'; font-style: normal; font-weight: 100 400; font-display: swap; size-adjust: 113%; src: url('@fontsource/barlow-condensed/files/barlow-condensed-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Wild Head'; font-style: normal; font-weight: 500; font-display: swap; size-adjust: 113%; src: url('@fontsource/barlow-condensed/files/barlow-condensed-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Wild Head'; font-style: normal; font-weight: 600 900; font-display: swap; size-adjust: 113%; src: url('@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Wild Text'; font-style: normal; font-weight: 100 400; font-display: swap; size-adjust: 103%; src: url('@fontsource/barlow/files/barlow-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Wild Text'; font-style: normal; font-weight: 500; font-display: swap; size-adjust: 103%; src: url('@fontsource/barlow/files/barlow-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Wild Text'; font-style: normal; font-weight: 600 900; font-display: swap; size-adjust: 103%; src: url('@fontsource/barlow/files/barlow-latin-700-normal.woff2') format('woff2'); }

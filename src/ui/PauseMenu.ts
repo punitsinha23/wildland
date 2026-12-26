@@ -1,13 +1,14 @@
 import { confirmButton, h, Layer } from '@/ui/dom';
-import { icon } from '@/ui/Icons';
-import { controlsCard } from '@/ui/ControlsCard';
-import type { Bindings } from '@/input/InputManager';
+import { icon, type IconName } from '@/ui/Icons';
+import { formatDistance, formatTime, type RunStats } from '@/gameplay/run/RunStats';
 
 export interface PauseActions {
     resume: () => void;
     /** Save the run as it is now (one slot). */
     save: () => void;
     settings: () => void;
+    /** "How to play": what every key does. */
+    tutorial: () => void;
     restart: () => void;
     quit: () => void;
     /** A saved game exists for this run (restarting would throw it away). */
@@ -18,7 +19,11 @@ export interface PauseActions {
 
 /** Esc menu. The game behind it is frozen (physics, clock and sound). */
 export class PauseMenu extends Layer {
-    private side = h('div', { class: 'pause-side' });
+    /** "Medium · Day 1". */
+    private where = h('p', { class: 'pause-where' });
+    private stats = h('div', { class: 'stats' });
+    /** It came up or went away (badges wait while it's up). */
+    onToggle: (up: boolean) => void = () => {};
     private status = h('p', { class: 'save-status' });
     private saveBtn: HTMLButtonElement;
     private saveTimer = 0;
@@ -30,20 +35,19 @@ export class PauseMenu extends Layer {
     constructor(a: PauseActions) {
         super('pause dim');
         this.saveBtn = h('button', { class: 'btn wide', onclick: a.save }, icon('save'), this.saveLabel);
-        this.restartBtn = confirmButton('btn wide', ['Restart run'], 'Tap again: lose this run', () => a.hasSave() || a.hasUnsaved(), a.restart);
-        this.el.append(h('div', { class: 'menu-wrap' },
-            h('div', { class: 'panel' },
-                h('h2', {}, 'Paused'),
-                h('div', { class: 'stack' },
-                    h('button', { class: 'btn primary wide', onclick: a.resume }, 'Resume'),
-                    this.saveBtn,
-                    h('button', { class: 'btn wide', onclick: a.settings }, 'Settings'),
-                    this.restartBtn,
-                    confirmButton('btn wide', [this.quitLabel], 'Tap again: lose unsaved coins', a.hasUnsaved, a.quit),
-                ),
-                this.status,
+        this.restartBtn = confirmButton('btn wide', [icon('flip'), 'Restart run'], 'Tap again: lose this run', () => a.hasSave() || a.hasUnsaved(), a.restart);
+        this.el.append(h('div', { class: 'panel pause-panel' },
+            h('header', { class: 'pause-head' }, h('h2', {}, 'Paused'), this.where),
+            h('div', { class: 'stack' },
+                h('button', { class: 'btn primary wide', onclick: a.resume }, icon('play'), 'Resume'),
+                this.saveBtn,
+                h('button', { class: 'btn wide', onclick: a.settings }, icon('gear'), 'Settings'),
+                h('button', { class: 'btn wide', onclick: a.tutorial }, icon('keyboard'), 'How to play'),
+                this.restartBtn,
+                confirmButton('btn wide pause-quit', [icon('door'), this.quitLabel], 'Tap again: lose unsaved coins', a.hasUnsaved, a.quit),
             ),
-            this.side,
+            h('section', { class: 'pause-run', 'aria-label': 'This run' }, h('h3', {}, 'This run'), this.stats),
+            this.status,
         ));
     }
 
@@ -51,8 +55,16 @@ export class PauseMenu extends Layer {
      * `saveBlocked`: zombies are chasing, so no saving this time. `multiplayer`: no saving at all
      * (coins are banked when you leave), and the world doesn't stop for the others.
      */
-    open(bindings: Bindings, saveStatus: string, saveBlocked: boolean, multiplayer = false, coop = false): void {
-        this.side.replaceChildren(controlsCard(bindings));
+    open(run: RunStats, where: string, saveStatus: string, saveBlocked: boolean, multiplayer = false, coop = false): void {
+        const stat = (symbol: IconName, value: string, label: string) => h('div', { class: 'stat' }, icon(symbol), h('b', {}, value), h('span', {}, label));
+        this.where.textContent = where;
+        this.stats.replaceChildren(
+            stat('sun', formatTime(run.time), 'Survived'),
+            stat('moon', String(run.nights), run.nights === 1 ? 'Night' : 'Nights'),
+            stat('skull', String(run.kills), 'Zombies'),
+            stat('scope', String(run.headshots), 'Headshots'),
+            stat('road', formatDistance(run.distance), 'Driven'),
+            stat('coin', String(run.coins), 'Coins'));
         // A co-op world can be saved to carry on later; a battle can't.
         this.saveBtn.hidden = multiplayer && !coop;
         this.saveLabel.textContent = multiplayer ? 'Save this world' : 'Save game';
@@ -63,6 +75,9 @@ export class PauseMenu extends Layer {
         this.show();
         this.el.querySelector<HTMLButtonElement>('.btn.primary')?.focus();
     }
+
+    override show(): void { super.show(); this.onToggle(true); }
+    override hide(): void { super.hide(); this.onToggle(false); }
 
     /** "Saved just now" / "Not saved — quitting loses this run". */
     setSaveStatus(text: string, isError = false): void {

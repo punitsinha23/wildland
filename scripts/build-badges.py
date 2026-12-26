@@ -69,6 +69,9 @@ FINGERS = ('M338 225L354 225L363 258L361 278L351 268Z M380 222L396 218L401 252L3
 # --- emblems, in a circle of radius 100 ----------------------------------------------------------
 BONE, SHADE, DARK, RED, GOLD, STEEL = '#d8ccb2', '#8b826e', '#141516', '#9c1813', '#c8952f', '#6f7072'
 guns = dict(re.findall(r"(\w+): `(<path.*?)`", (ROOT / 'src/ui/GunArt.ts').read_text()))
+# No longer drawn in the HUD, still on the armory badge.
+guns.setdefault('sniper', '<path d="M2 18h58v2.600H2zM2 16h9v6.500H2zM50 16h24v8H50zM74 14.500h24V25H74zM66 5.500h34v6H66zM62 4.500h6v8h-6zM98 4.500h6v8h-6zM74 11h3v4h-3zM90 11h3v4h-3zM78 25h9v7h-9zM96 15.500h12l28-1.500v18l-10 1-16-8h-5l2 9h-7z"/>')
+guns.setdefault('rpg', '<path d="M2 18l12-6 12 2v10l-12 2zM26 16h84v7H26zM110 16l14-5v17l-14-5zM60 23h7l3 13h-7zM80 23h7l3 13h-7zM66 8h3v8h-3zM64 7h12v3H64z"/>')
 
 def gun(name, angle, size=1.3, y=0, flip=1, color=BONE):
     return f'<g transform="translate(0 {y}) rotate({angle}) scale({size * flip} {size}) translate(-69 -20)" fill="{color}">{guns[name]}</g>'
@@ -133,6 +136,12 @@ EMBLEMS = {
     'garage': f'<g fill="{BONE}"><g transform="rotate(45) scale(1.15)">{WRENCH}</g><g transform="rotate(-45) scale(1.15)">{WRENCH}</g></g><g transform="translate(0 12) scale(.8)">{CAR}</g>',
     'armory': gun('rpg', 90, 1.3, 0, 1, SHADE) + gun('m4', 38, 1.3) + gun('sniper', -38, 1.3, 0, -1),
     'flag': gun('m4', 40, 1.3, 14, 1, SHADE) + gun('m4', -40, 1.3, 14, -1, SHADE) + f'<path fill="{BONE}" d="M-40 -84H-32V78H-40Z"/><path fill="{RED}" d="M-32 -78Q-6 -92 18 -76T70 -76L58 -58L72 -44L56 -30L64 -8Q42 -18 18 -8T-32 -8Z"/><g transform="translate(16 -44) scale(.3)">{rose(5, 80, 34, BONE, BONE)}</g>',
+    # The Brute: a small head sunk between huge shoulders, eyes lit, tusks up, bleeding from the crown.
+    'brute': (f'<path fill="#47443e" d="M-104 104V40Q-100 -8 -52 -18L-30 -30H30L52 -18Q100 -8 104 40V104Z"/><path fill="#312f2b" d="M-104 104V66Q-70 30 -44 44Q-20 62 0 50Q20 62 44 44Q70 30 104 66V104Z"/>'
+              f'<path fill="{BONE}" d="M-96 18L-88 -26L-70 2ZM-72 0L-58 -42L-46 -12ZM96 18L88 -26L70 2ZM72 0L58 -42L46 -12Z"/>'
+              f'<path fill="#8f8877" stroke="#141516" stroke-width="5" d="M-36 -50Q-34 -86 0 -88Q34 -86 36 -50L42 -14L30 26H-30L-42 -14Z"/><path fill="#686254" d="M-30 26L-38 -4H38L30 26Z"/>'
+              f'<path fill="#141516" d="M-34 -48L-6 -34V-20H-30ZM34 -48L6 -34V-20H30ZM-6 -14L0 -22L6 -14ZM-26 0H26L20 18H-20Z"/><path fill="#ff3b24" d="M-26 -36L-9 -28V-23H-24ZM26 -36L9 -28V-23H24Z"/>'
+              f'<path fill="{BONE}" d="M-27 16L-20 -14L-13 16ZM27 16L20 -14L13 16ZM-9 0H-2L-5 9ZM2 0H9L5 9Z"/><path fill="{RED}" d="M6 -88L16 -86L8 -66L18 -58L4 -40L8 -58L-2 -66Z"/>'),
     'trophy': f'<path fill="none" stroke="{SHADE}" stroke-width="12" d="M-42 -58H-74Q-76 -12 -32 -2M42 -58H74Q76 -12 32 -2"/><path fill="{GOLD}" d="M-48 -74H48Q50 6 10 22V46H30V58H-30V46H-10V22Q-50 6 -48 -74Z"/><path fill="#8e6118" d="M18 -74H48Q50 6 10 22V46H2Q22 0 18 -74Z"/><path fill="{SHADE}" d="M-44 58H44V80H-44Z"/><g transform="translate(-4 -36) scale(.3)">{rose(5, 90, 38, BONE, "#fff3d6")}</g>',
 }
 
@@ -140,6 +149,7 @@ EMBLEMS = {
 BADGES = {
     'career-kills-1000': (500, ['1K'], 'CAREER KILLS', None), 'career-kills-5000': (1000, ['5K'], 'CAREER KILLS', None),
     'career-kills-10000': (2000, ['10K'], 'CAREER KILLS', None),
+    'giant-slayer': (500, ['GIANT', 'SLAYER'], 'THE BRUTE KILLED', 'brute'),
     'headshots-25': (200, ['25'], 'HEADSHOTS', 'aim'), 'headshots-50': (500, ['50'], 'HEADSHOTS', 'aim'), 'headshots-100': (500, ['100'], 'HEADSHOTS', 'aim'),
     'career-headshots-500': (1000, ['500'], 'CAREER HEADSHOTS', 'aim'), 'career-headshots-1000': (2000, ['1000'], 'CAREER HEADSHOTS', 'aim'),
     'nights-3': (500, ['3'], 'NIGHTS SURVIVED', 'moon-hand'), 'nights-5': (500, ['5'], 'NIGHTS SURVIVED', 'full-moon'),

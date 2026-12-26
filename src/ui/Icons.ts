@@ -126,6 +126,11 @@ const PATHS = {
     eye: `<path d="M2 12.500C4.600 8 8 5.700 12 5.700s7.400 2.300 10 6.800c-2.600 4.500-6 6.800-10 6.800S4.600 17 2 12.500z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12.500" r="3.200" fill="currentColor"/>`,
     camera: `<path d="M3.5 7.5h4l1.6-2.2h5.8L16.5 7.5h4A1.5 1.5 0 0 1 22 9v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18V9a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/>
              <circle cx="12" cy="13.2" r="4" fill="${SHADE}"/><circle cx="12" cy="13.2" r="2.3" fill="currentColor"/>`,
+    keyboard: `<rect x="2" y="5.500" width="20" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 9.500h.01M10 9.500h.01M14 9.500h.01M18 9.500h.01M6 13h.01M18 13h.01M9.500 14.500h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
+    // The touch buttons' own pictures: one round, change guns, jump.
+    round: `<g transform="rotate(40 12 12)" fill="currentColor"><path d="M12 1c2.500 2 3.600 4.600 3.600 7.600v1.400H8.400V8.600C8.400 5.600 9.500 3 12 1z"/><path d="M8.400 11.400h7.200v8H8.400zM7.600 20.600h8.800v2.200H7.600z"/></g>`,
+    swap: `<path d="M4 8.500h15M15 4.500l4 4-4 4M20 16H5M9 12l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>`,
+    jump: `<path d="M5.500 11.500L12 5l6.500 6.500M5.500 18.500L12 12l6.500 6.500" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>`,
     // Zombie silhouettes for the guide. Runner: mid-sprint, arms reaching forward.
     // Walker: upright and stiff, both arms straight out, dragging a foot.
     // Crawler: flat on the ground, pulling itself forward, with a spark (it explodes).

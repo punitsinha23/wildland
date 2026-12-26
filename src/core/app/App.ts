@@ -37,7 +37,10 @@ import { GameOverScreen } from '@/ui/GameOver';
 import { ReviveScreen } from '@/ui/ReviveScreen';
 import { carryWorld, coopWorldKey, markDown, payReviveAndSave, reviveOffer, worldMark } from '@/gameplay/revive/Revive';
 import { BestScreen } from '@/ui/BestScreen';
+import { GameplayConfig } from '@/config/GameplayConfig';
 import { GuideScreen } from '@/ui/GuideScreen';
+import { Tutorial } from '@/ui/Tutorial';
+import { Intro } from '@/ui/Intro';
 import { keyLabel } from '@/input/InputManager';
 import { Lobby } from '@/ui/Lobby';
 import { h } from '@/ui/dom';
@@ -111,9 +114,10 @@ export class App {
     private world = '';
     private bestScreen = new BestScreen();
     readonly badgePopup = new BadgePopup(
-        () => document.hidden || this.game?.state === 'loading' || (this.game?.state === 'playing' && this.game.hud.announcing),
+        () => document.hidden || this.pauseMenu?.visible || this.game?.state === 'loading' || (this.game?.state === 'playing' && this.game.hud.announcing),
         (b) => this.audio?.badge(b.xp >= 1000));
     private guide = new GuideScreen();
+    private tutorial = new Tutorial();
     private credits = new CreditsScreen();
     /** Coins, upgrades and personal bests kept between runs (M8). */
     private progress: Progress = loadProgress();
@@ -145,6 +149,7 @@ export class App {
         });
         this.mainMenu = new MainMenu(this.settings.seed, (seed) => void this.play(seed), () => this.continueRun(), () => this.openGarage(),
             () => this.openSettings(), () => this.bestScreen.open(this.progress, () => {}), () => this.guide.open(this.input.bindings, false, () => {}),
+            () => this.openTutorial(),
             () => this.openLobby());
         this.lobby = new Lobby({
             session: () => this.netSession(),
@@ -172,11 +177,13 @@ export class App {
             resume: () => this.resume(),
             save: () => this.saveGame(),
             settings: () => this.openSettings(),
+            tutorial: () => this.openTutorial(),
             restart: () => this.restart(),
             quit: () => this.toMenu(),
             hasSave: () => this.runSaved && !!this.saved,
             hasUnsaved: () => this.unsavedCoins() > 0,
         });
+        this.pauseMenu.onToggle = (up) => this.badgePopup.freeze(up);
         this.settingsMenu = new SettingsMenu(this.settings, this.input, () => this.applySettings(), () => this.credits.open(() => {}), () => this.arrangeButtons());
         applyBrightness(this.settings);
         this.gameOver = new GameOverScreen(() => this.restart(), () => this.openGarage(), () => this.toMenu());
@@ -212,7 +219,18 @@ export class App {
             this.mainMenu.setStatus('Preparing the world…');
             // An invite link (?room=ABCD): straight to the lobby with the code filled in.
             const code = inviteCode();
-            if (code) this.openLobby(code);
+            const first = !this.settings.seenTutorial; // the first time anyone opens the game here
+            if (code) { // friends are waiting: no opening
+                this.openLobby(code);
+                if (first) this.openTutorial();
+            } else {
+                this.mainMenu.wait();
+                new Intro().play(first, {
+                    hit: () => this.audio?.boom(),
+                    leave: () => { this.audio?.boom(true); this.mainMenu.enter(); },
+                    done: () => { if (first) this.openTutorial(); else this.mainMenu.focus(); },
+                });
+            }
         }
         // Don't reopen the lobby on later reloads (a new seed, a match starting).
         if (inviteCode()) {
@@ -617,7 +635,17 @@ export class App {
         requestAnimationFrame(tick);
     }
 
+    /** "How to play". Seen once it's closed, however far they got. */
+    private openTutorial(): void {
+        this.tutorial.open(this.input.bindings, () => {
+            if (this.settings.seenTutorial) return;
+            this.settings.seenTutorial = true;
+            saveSettings(this.settings);
+        });
+    }
+
     private onPauseKey(): void {
+        if (this.tutorial.visible) { this.tutorial.close(); return; }
         if (this.touchEditor?.visible) { this.touchEditor.close(); return; }
         if (this.settingsMenu.visible) { this.settingsMenu.close(); return; }
         if (this.garage.visible) { this.garage.close(); return; }
@@ -635,7 +663,8 @@ export class App {
         this.pausedFrom = st;
         this.game!.setState('paused');
         const g = this.game!;
-        this.pauseMenu.open(this.input.bindings, this.saveStatus(), g.hunted && !g.multiplayer, g.multiplayer, g.matchMode === 'coop');
+        const where = `${GameplayConfig.difficultyLevels[g.difficulty].name} · Day ${g.stats.nights + 1}`;
+        this.pauseMenu.open(g.stats, where, this.saveStatus(), g.hunted && !g.multiplayer, g.multiplayer, g.matchMode === 'coop');
     }
 
     private resume(): void {

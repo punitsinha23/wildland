@@ -26,7 +26,8 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "@fontsource/anton": "^5.3.1",
-    "@fontsource/oswald": "^5.3.1",
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
     "alea": "^1.0.1",
     "posthog-js": "^1.467.8",
     "simplex-noise": "^4.0.3",

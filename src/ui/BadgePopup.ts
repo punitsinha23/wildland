@@ -11,6 +11,7 @@ export class BadgePopup {
     private queue: { badge: Badge; caption: string; art: HTMLElement | null }[] = [];
     private busy = false;
     private retry = 0;
+    private showing: Animation | null = null;
     private hold: () => boolean;
     private onShow: (badge: Badge) => void;
 
@@ -29,6 +30,12 @@ export class BadgePopup {
         if (!(art instanceof HTMLImageElement)) { ready(art); return; }
         // A picture that won't load: the plain plate with its name instead.
         art.decode().then(() => ready(art), () => ready(badgeArt({ ...badge, shape: undefined })));
+    }
+
+    /** Out of the way of the pause menu, and back where it was afterwards. */
+    freeze(on: boolean): void {
+        this.el.style.visibility = on ? 'hidden' : '';
+        if (on) this.showing?.pause(); else this.showing?.play();
     }
 
     /** Forget those still to come. */
@@ -52,8 +59,9 @@ export class BadgePopup {
             { opacity: 1, transform: 'translate(-50%, -50%) scale(1)', offset: 0.88 },
             { opacity: 0, transform: 'translate(-50%, -58%) scale(0.97)' },
         ], { duration: 4200 });
+        this.showing = show;
         this.onShow(item.badge);
-        const done = () => { this.busy = false; this.next(); };
+        const done = () => { this.busy = false; this.showing = null; this.next(); };
         show.finished.then(done, done);
     }
 }

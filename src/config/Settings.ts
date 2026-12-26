@@ -110,6 +110,8 @@ export interface PlayerSettings extends QualitySettings {
     showDebug: boolean;
     /** The "How to survive" guide has been shown (it opens by itself before the first game). */
     seenGuide: boolean;
+    /** "How to play" (the controls) has been shown: it opens by itself the first time the game is opened. */
+    seenTutorial: boolean;
 }
 
 const KEY = 'settings.v1';
@@ -119,7 +121,7 @@ export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings 
         quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 7, timeScale: 1, brightness: 1, glare: 1, lightsEnabled: true, weather: true, tips: true, seenTips: [], playerName: '',
         seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'first', headMotion: 1, invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
-        keyBindings: {}, showDebug: false, seenGuide: false,
+        keyBindings: {}, showDebug: false, seenGuide: false, seenTutorial: false,
     };
 }
 

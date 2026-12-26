@@ -1045,6 +1045,26 @@ export class AudioManager {
         src.start();
     }
 
+    /** The opening's hit: a deep falling thud with a rumble after it. `press`: this press may be what lets sound play at all, so wait for it. */
+    boom(press = false): void {
+        if (this.ctx.state !== 'running') {
+            if (press) void this.ctx.resume().then(() => { if (this.ctx.state === 'running') this.boom(); }).catch(() => { /* still blocked: silent */ });
+            return;
+        }
+        const ctx = this.ctx, t = ctx.currentTime;
+        for (const [from, to, seconds, level] of [[110, 30, 1.6, 0.6], [55, 24, 2.6, 0.4]]) {
+            const o = ctx.createOscillator(), g = ctx.createGain();
+            o.frequency.setValueAtTime(from, t);
+            o.frequency.exponentialRampToValueAtTime(to, t + seconds * 0.35);
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.exponentialRampToValueAtTime(level, t + 0.012);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+            o.connect(g).connect(this.uiGain);
+            o.start(t);
+            o.stop(t + seconds + 0.02);
+        }
+    }
+
     /** Coin collected: a short bright ding (rate-limited so a shower of coins doesn't clip). */
     coin(): void {
         if (this.ctx.state !== 'running') return;

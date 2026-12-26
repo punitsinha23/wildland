@@ -275,7 +275,7 @@ export class Minimap {
         // North on the rim.
         const n = at(0, Infinity, half - 9 * u);
         ctx.fillStyle = 'rgba(9,8,7,0.85)'; ctx.fillRect(n.x - 8 * u, n.y - 8 * u, 16 * u, 16 * u);
-        ctx.fillStyle = '#f4eddd'; ctx.font = `500 ${12 * u}px Oswald, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#f4eddd'; ctx.font = `500 ${12 * u}px 'Wild Head', sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText('N', n.x, n.y + 0.5 * u);
     }
 }
