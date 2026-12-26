@@ -21,7 +21,8 @@ const CAR_LABEL = 'Get out of the car / get in';
  *   in the car   left thumb: up / down arrows (gas, brake-reverse), boost and handbrake beside them
  *                right thumb: left / right arrows to steer, shoot and grenade just above
  *   on foot      left thumb: a stick to walk and run (ui/Joystick.ts)
- *                right thumb: shoot (dragging it aims, too), grenade, scope, jump; drag anywhere else to look
+ *                right thumb: shoot (dragging it aims, too), grenade, scope, jump; the eye, held and dragged, looks behind;
+ *                drag anywhere else to look
  *   both         a column beside the right thumb: car, switch weapon, camera or guns away;
  *                refuel and first aid, with counts, beside the left thumb
  *
@@ -51,7 +52,7 @@ export class TouchControls {
     private scope: Btn;
     private onFoot: boolean | null = null;
     private passenger = false;
-    /** The finger on the shoot button, where it was last: on foot, dragging it aims. */
+    /** The finger on the shoot (or look around) button, where it was last: on foot, dragging it turns the view. */
     private aim: { id: number; x: number; y: number } | null = null;
     private onLook: (dx: number, dy: number) => void;
     private fire: Btn;
@@ -63,6 +64,7 @@ export class TouchControls {
     private door: 'open' | 'shut' | null = null;
     private holster: Btn;
     private stance: Btn;
+    private look: Btn;
     private bagBtn: Btn;
     private fuelCount = h('span', { class: 'tc-count' });
     private repairCount = h('span', { class: 'tc-count' });
@@ -73,7 +75,7 @@ export class TouchControls {
     /** Being arranged: the buttons only show where they go, and press nothing. */
     private editing = false;
 
-    /** `onLook`: a finger holding the shoot button on foot moved this far (px). */
+    /** `onLook`: a finger holding the shoot or look-around button on foot moved this far (px). */
     constructor(input: InputManager, onLook: (dx: number, dy: number) => void) {
         this.input = input;
         this.onLook = onLook;
@@ -92,7 +94,8 @@ export class TouchControls {
         this.camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
         this.useCar = this.button('enterExit', 'actions', 'tc-car', icon('car'), CAR_LABEL);
         this.holster = this.button('holster', 'actions', 'tc-holster', icon('hand'), 'Put the guns away / take one out');
-        this.stance = this.button('stance', 'actions', 'tc-stance', icon('crouch'), 'Crouch, lie down, stand up');
+        this.stance = this.button('stance', 'actions', 'tc-stance', icon('crouch'), 'Crouch, lie down, stand up; while running: slide');
+        this.look = this.button('freeLook', 'actions', 'tc-look', icon('eye'), 'Hold and drag: look around and behind you');
         this.switchWeapon = this.button('switchWeapon', 'actions', 'tc-switch', icon('ammo'), 'Switch weapon');
         this.grenade = this.button('grenade', 'actions', 'tc-grenade', icon('grenade'), 'Throw grenade');
         this.fire = this.button('fire', 'actions', 'tc-fire', icon('ammo'), 'Shoot');
@@ -106,7 +109,7 @@ export class TouchControls {
             this.stick.el,
             this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el, this.bagBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
-            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.stance.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
+            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.stance.el, this.look.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
         );
         this.el.hidden = true;
@@ -174,6 +177,7 @@ export class TouchControls {
         this.show(this.jump, onFoot && !passenger);
         this.show(this.holster, onFoot);
         this.show(this.stance, onFoot && !passenger);
+        this.show(this.look, onFoot && !passenger);
         this.place();
     }
 
@@ -238,11 +242,11 @@ export class TouchControls {
             e.stopPropagation(); // not a camera drag
             z.setPointerCapture(e.pointerId);
             this.hold(e.pointerId, b);
-            if (b === this.fire) this.aim = { id: e.pointerId, x: e.clientX, y: e.clientY };
+            if (b === this.fire || b === this.look) this.aim = { id: e.pointerId, x: e.clientX, y: e.clientY };
         });
         z.addEventListener('pointermove', (e) => {
             const cur = this.fingers.get(e.pointerId), aim = this.aim;
-            if (cur === this.fire && aim?.id === e.pointerId) {
+            if (cur && (cur === this.fire || cur === this.look) && aim?.id === e.pointerId) {
                 if (this.onFoot) this.onLook(e.clientX - aim.x, e.clientY - aim.y);
                 aim.x = e.clientX; aim.y = e.clientY;
             }

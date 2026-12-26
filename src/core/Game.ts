@@ -10,6 +10,7 @@ import { TunnelEntrances } from '@/world/TunnelEntrances';
 import { MountainTunnels } from '@/world/MountainTunnels';
 import { isTouchDevice, keyLabel, type ControlState, type InputManager } from '@/input/InputManager';
 import { VehicleController } from '@/vehicle/VehicleController';
+import { CrashMeter } from '@/vehicle/CrashMeter';
 import { Vehicle } from '@/vehicle/Vehicle';
 import { FollowCamera } from '@/camera/FollowCamera';
 import { VehicleConfig } from '@/config/VehicleConfig';
@@ -41,7 +42,7 @@ import { runXp } from '@/gameplay/career/Career';
 import { addDriving, newRunStats, type RunStats } from '@/gameplay/run/RunStats';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { PickupField } from '@/gameplay/pickups/PickupField';
-import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/run/Survival';
+import { applyDamage, burnFuel, crashDamage, crashInjury, refill } from '@/gameplay/run/Survival';
 import { RespawnConfig, respawnSpot } from '@/gameplay/revive/Respawn';
 import { Battle, BattleConfig } from '@/gameplay/battle/Battle';
 import { outside, Zone, ZoneConfig, type ZoneState } from '@/gameplay/battle/Zone';
@@ -87,6 +88,8 @@ import { Hands, flashTexture } from '@/onfoot/Hands';
 import { LookControls } from '@/onfoot/LookControls';
 import { Stamina } from '@/onfoot/Stamina';
 import { NearDeath } from '@/onfoot/NearDeath';
+import { FreeLook } from '@/onfoot/FreeLook';
+import { TorchBeam, TorchConfig } from '@/onfoot/TorchBeam';
 import { Walker, type Stance } from '@/onfoot/Walker';
 import { HeadMotion } from '@/onfoot/HeadMotion';
 import { ShoulderCam } from '@/onfoot/ShoulderCam';
@@ -102,15 +105,6 @@ import type { MatchInfo } from '@/net/Protocol';
  * - playing:  everything runs
  * - paused / gameOver: the frame keeps rendering, but physics, the clock and sound are frozen
  */
-/** Most velocity change (m/s) normal driving can cause in 0.2 s: hard braking or a sharp turn (~1 g). */
-const DRIVING_DV = 2;
-/** Velocity change beyond DRIVING_DV (m/s in 0.2 s) that counts as a hit and starts measuring a crash. */
-const HIT_TRIGGER = 2.5;
-/** A crash is over once it hasn't got worse for this long (s); you hear it by then, or this long after it began. */
-const HIT_SETTLED = 0.05;
-const HIT_HEARD = 0.08;
-/** Seconds a crash is followed in all. */
-const HIT_WINDOW = 0.5;
 /** How far the tyres keep printing blood after a kill. */
 const BLOODY_TIRE_METRES = 30;
 const _screen = new THREE.Vector3();
@@ -312,15 +306,10 @@ export class Game {
     // Car position last frame in world coordinates, for the distance counter.
     private lastWX = 0;
     private lastWZ = 0;
-    // Impact detection (landing thuds now; damage in M6).
-    private airTime = 0;
-    private fallSpeed = 0;
-    /** The crash being measured right now (see detectImpacts): `still` seconds it hasn't grown, `charged` the damage already taken for it. */
-    private hit = { open: false, timer: 0, cooldown: 0, crash: 0, landing: 0, refX: 0, refZ: 0, still: 0, charged: 0, told: false };
-    /** Horizontal velocity over the last 0.2 s (x, z pairs), for crash detection. */
-    private velHistory = new Float32Array(12 * 2);
-    private velIndex = 0;
-    private velFilled = 0;
+    // Impact detection: landings and crashes.
+    private crashes = new CrashMeter();
+    /** The damage already taken for the crash being measured (0..1). */
+    private charged = 0;
     /** Last measured crash, for the F3 readout (speed lost in m/s, health lost 0..1). */
     private lastHit = { crash: 0, landing: 0, damage: 0 };
     private graphicsKey = '';
@@ -375,6 +364,9 @@ export class Game {
     /** Out of the car (null = driving). The car stays parked where it was left. */
     private walker: Walker | null = null;
     private footstepClock = 0;
+    /** Asked to slide this many seconds ago or less (in the air, or just after the last one: as soon as you can). */
+    private slideAsked = 0;
+    private slideDust = 0;
     private hands: Hands;
     private firearms = new Firearms();
     /** Rounds carried for a gun on foot: of the kind of ammo it fires. */
@@ -413,6 +405,7 @@ export class Game {
     private footAiming = false;
     /** When the view was last turned by mouse or finger (real seconds). */
     private lookedAt = -Infinity;
+    private freeLook = new FreeLook();
     /** Multiplayer guest: how many zombies the host last said are clawing at us. */
     private netAttackers = 0;
     private shoulder = new ShoulderCam();
@@ -421,9 +414,15 @@ export class Game {
     private sinceFootShot = Infinity;
     /** Carried in the hand at night. On only while the car's headlights are off, so there's never more than one spotlight. */
     /** The flashlight's beam: from the lens in the soldier's hand (or by the camera in first person) to what you aim at. */
-    private torch = new THREE.SpotLight(0xfff3dc, 0, 85, 0.36, 0.6, 1.2);
+    private torch = new THREE.SpotLight(TorchConfig.colour, 0, TorchConfig.reach, TorchConfig.angle, 1, TorchConfig.decay);
+    private torchBeam = new TorchBeam();
+    /** Which way the hand really points it (it follows your eyes), and how far it is out: 0 on the belt … 1 in the hand. */
+    private torchWay = new THREE.Vector3();
+    private torchLevel = 0;
     /** The flashlight is switched on (L); it only lights anything once it's dark. */
     private torchOn = true;
+    /** It's dark enough to have it out. */
+    private torchDark = false;
     /** Multiplayer guest: zombies touching our truck, as the host last said (RENDER space), and when. */
     private netGrabs: HordeContact[] = [];
     private netGrabsAt = 0;
@@ -552,7 +551,8 @@ export class Game {
             })
             .catch((err) => console.warn('Soldier: model failed to load:', err)); // first person only, then
         this.torch.visible = false;
-        this.scene.add(this.torch, this.torch.target); // placed every frame (see aimTorch)
+        this.scene.add(this.torch, this.torch.target, this.torchBeam.root); // placed every frame (see aimTorch)
+        this.renderer.compile(this.torchBeam.root, this.camera, this.scene);
         this.lookControls = new LookControls(this.renderer.domElement, !isTouchDevice(), {
             look: (dx, dy) => this.lookBy(dx, dy),
             lost: () => { if (this._state === 'playing') this.hud.onPause?.(); },
@@ -766,7 +766,7 @@ export class Game {
                 if (!playing) return; // paused / dead: nothing more to take
                 if (this.walker || this.broken) {
                     // On foot, or in a car with nothing left to lose, it's us they're clawing at, for as long as these updates are apart.
-                    this.hurtPlayer(this.netAttackers * OnFootConfig.clawPerSecond * (this.walker ? 1 : OnFootConfig.deadCarShelter) * 0.1);
+                    this.hurtPlayer(this.netAttackers * OnFootConfig.clawPerSecond * (this.walker ? (this.sliding ? OnFootConfig.slide.harm : 1) : OnFootConfig.deadCarShelter) * 0.1);
                     if (this.walker && Number.isFinite(m.foot) && m.foot! > 0) { this.bittenHard(1); this.hurtPlayer(Math.min(1, m.foot!)); } // bitten, or the boss
                     return;
                 }
@@ -846,7 +846,7 @@ export class Game {
                 return;
             }
             case 'cabin':
-                if (this.riding === from && Number.isFinite(m.dmg)) this.hurtPlayer(Math.min(1, Math.max(0, m.dmg)), true);
+                if (this.riding === from && Number.isFinite(m.dmg)) this.hurtPlayer(Math.min(1, Math.max(0, m.dmg)), true, !!this.ridden?.carWorks);
                 return;
             case 'down': {
                 // Someone went down: the kill feed, and the coins if it was our kill.
@@ -1178,6 +1178,7 @@ export class Game {
      * With `saved`, carry on a saved run instead: its stats, weapons, time of day and place.
      */
     restart(next: 'loading' | 'menu' = 'loading', saved?: RunSnapshot): void {
+        this.audio?.stopCar();
         this.settings.footView = 'first'; // every run starts looking through your own eyes (the camera key changes it)
         const inv = this.stats.inventory; // keep the same object (the debug panel is bound to it)
         Object.assign(this.stats, newRunStats());
@@ -1680,88 +1681,37 @@ export class Game {
         // Burn with the pedal that's actually driving (S drives in reverse).
         const pedal = v.drivetrain.gear < 0 ? controls.brake : controls.throttle;
         if (!this.refuel && !this.broken && burnFuel(this.stats, VehicleConfig.fuel, pedal, v.boosting, dt)) this.events.emit('fuelEmpty', {});
-        // The speed going in: after the step a crash has already taken it off (for ram damage).
+        // The speed going in: after the step a crash has already taken it off (for crash and ram damage).
         const pre = this.vehicle.body.linvel(), preVX = pre.x, preVZ = pre.z;
         this.physics.step();
         this.vehicle.postPhysics();
         this.checkRams(dt, preVX, preVZ);
         this.rivals.postPhysics();
-        this.detectImpacts(dt);
+        this.detectImpacts(dt, preVX, preVZ);
     }
 
-    /**
-     * Landings and crashes. A crash plays out over several physics steps (the truck squashes
-     * into a tree, bounces, stops), so per-step jumps in velocity are small even in a big
-     * crash. Instead we compare the horizontal velocity with what it was 0.2 s ago: driving
-     * (hard braking, sharp turns) can't change it by more than ~2 m/s in that time, so
-     * anything beyond that is a hit. Each crash is one event: when a hit is detected we keep
-     * the velocity from just before it, follow the crash for half a second measuring the
-     * whole change against that velocity. Damage is charged once the blow is over, and at the
-     * end for anything a second knock added. Landings use how fast
-     * the truck was falling when it touched down.
-     */
-    private detectImpacts(dt: number): void {
-        const v = this.vehicle.body.linvel();
-        const grounded = this.vehicle.physics.groundedWheels > 0;
-        const d = VehicleConfig.durability;
-        let landing = 0;
-        if (!grounded) {
-            this.airTime += dt;
-            this.fallSpeed = Math.max(0, -v.y);
-        } else {
-            if (this.airTime > 0.25) landing = this.fallSpeed;
-            this.airTime = 0;
+    /** Landings and crashes (see CrashMeter). `(vx, vz)`: our velocity going into the physics step. */
+    private detectImpacts(dt: number, vx: number, vz: number): void {
+        const v = this.vehicle.body.linvel(), d = VehicleConfig.durability;
+        const news = this.crashes.step(v.x - vx, v.z - vz, v.y, this.vehicle.physics.groundedWheels > 0, dt, d);
+        if (!news) return;
+        if (news.began) {
+            this.charged = 0;
+            this.audio?.impact(Math.max((news.began.landing - 3) / 12, (news.began.recent + 4) / 16));
         }
-
-        // Horizontal velocity history (ring buffer, 0.2 s).
-        const hist = this.velHistory;
-        const i = this.velIndex;
-        const oldX = hist[i * 2], oldZ = hist[i * 2 + 1];
-        hist[i * 2] = v.x;
-        hist[i * 2 + 1] = v.z;
-        this.velIndex = (i + 1) % (hist.length / 2);
-        if (this.velFilled < hist.length / 2) { this.velFilled++; return; } // not enough history yet (just spawned/reset)
-        const recent = Math.max(0, Math.hypot(v.x - oldX, v.z - oldZ) - DRIVING_DV);
-
-        const hit = this.hit;
-        hit.cooldown -= dt;
-        if (!hit.open && hit.cooldown <= 0 && (recent > HIT_TRIGGER || landing > d.safeLandingSpeed * 0.5)) {
-            hit.open = true;
-            hit.timer = HIT_WINDOW;
-            hit.crash = hit.landing = hit.still = hit.charged = 0;
-            hit.told = false;
-            hit.refX = oldX; // velocity before the hit
-            hit.refZ = oldZ;
-            this.audio?.impact(Math.max((landing - 3) / 12, (recent + 4) / 16));
-        }
-        if (!hit.open) return;
-
-        const crash = Math.hypot(v.x - hit.refX, v.z - hit.refZ) - DRIVING_DV;
-        hit.still = crash > hit.crash + 0.3 || landing > hit.landing ? 0 : hit.still + dt;
-        hit.crash = Math.max(hit.crash, crash);
-        hit.landing = Math.max(hit.landing, landing);
-        hit.timer -= dt;
-        // The blow is over as soon as it stops growing: that's when you hear and feel it. The rest of
-        // the half second only adds what a second knock (bounced into a wall, say) still does.
-        const last = hit.timer <= 0;
-        if (!last && (hit.told || (hit.still < HIT_SETTLED && hit.timer > HIT_WINDOW - HIT_HEARD))) return;
-        if (!hit.told) {
-            hit.told = true;
-            // Solid crashes (not landings) get the crunch sound, louder the harder they were.
-            if (hit.crash > d.safeCrashSpeed) this.audio?.crash(Math.min(1, (hit.crash - d.safeCrashSpeed) / 15));
-        }
-        if (last) {
-            hit.open = false;
-            hit.cooldown = 0.25; // the 0.2 s history still remembers this crash; don't count it twice
-        }
-        const total = this.cheats.invincible || this.shielded || this._state !== 'playing' ? 0 : crashDamage(hit.crash, hit.landing, d);
-        const damage = Math.max(0, total - hit.charged);
-        hit.charged = Math.max(hit.charged, total);
-        this.lastHit = { crash: hit.crash, landing: hit.landing, damage: hit.charged };
+        // Solid crashes (not landings) get the crunch sound, louder the harder they were.
+        if (news.crunch !== undefined && news.crunch > d.safeCrashSpeed) this.audio?.crash(Math.min(1, (news.crunch - d.safeCrashSpeed) / 15));
+        if (!news.charge) return;
+        const { crash, landing } = news.charge;
+        const total = this.cheats.invincible || this.shielded || this._state !== 'playing' ? 0 : crashDamage(crash, landing, d);
+        const damage = Math.max(0, total - this.charged);
+        this.charged = Math.max(this.charged, total);
+        this.lastHit = { crash, landing, damage: this.charged };
         if (damage > 0) {
             const lost = applyDamage(this.stats, damage * VehicleConfig.durability.damageTaken);
             if (lost > 0) this.events.emit('damage', { amount: lost, health: this.stats.health });
-            if (lost > 0) this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor, true);
+            // (Whether the car came through it, after this very hit.)
+            if (lost > 0) this.hurtPlayer(lost * OnFootConfig.vehicleInjuryFactor, true, this.stats.health > 0);
         }
     }
 
@@ -1794,7 +1744,7 @@ export class Game {
         this.attackers = r.attackers;
         if (walker) {
             // A person, not a truck: claws hurt far more.
-            const hurt = r.attackers * OnFootConfig.clawPerSecond * dt;
+            const hurt = r.attackers * OnFootConfig.clawPerSecond * (this.sliding ? OnFootConfig.slide.harm : 1) * dt;
             this.clawing = r.attackers;
             r.damage = r.slowdown = 0;
             r.contacts.length = 0;
@@ -2938,12 +2888,17 @@ export class Game {
             if (playing && !this.down) this.walker.steer(this.runSteer(), dt);
             this.scopeStepShown += (this.scopeStep - this.scopeStepShown) * Math.min(1, this.time.realDt * OnFootConfig.wheel.ease);
             this.walker.render(this.time.alpha, dt, this.camera, 1 + (this.scopeZoom() - 1) * this.scope);
+            // Shooting or raising the scope, you look where the gun points.
+            if (this.down) this.freeLook.reset();
+            else this.freeLook.update(this.time.realDt, playing && this.input.isDown('freeLook') && !this.scoping && !this.input.isDown('fire'));
+            this.freeLook.apply(this.camera);
             this.audio?.setBreathing(this.stamina.breathing);
             this.showSoldier(this.walker, dt);
             this.moveHead(this.walker, playing);
             this.followCam.applyShake(dt);
-            this.hands.update(dt, this.walker.stride, this.walker.grounded ? this.walker.speed / OnFootConfig.walkSpeed : 0, this.walker.yaw, this.time.elapsedReal, this.walker.sprint, this.scope);
+            this.hands.update(dt, this.walker.stride, this.walker.grounded && !this.sliding ? this.walker.speed / OnFootConfig.walkSpeed : 0, this.walker.yaw, this.time.elapsedReal, this.sliding ? 0 : this.walker.sprint, this.scope);
         } else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
+        if (!this.walker || ride) this.freeLook.reset();
         if (!this.walker) this.showDriver(dt);
         const carWX = this.world.origin.toWorldX(p.x), carWZ = this.world.origin.toWorldZ(p.z);
         this.treeField?.update(carWX, carWZ, this.world.chunks.density);
@@ -3033,8 +2988,15 @@ export class Game {
         const lights = this.settings.lightsEnabled ? this.dayNight.state.headlights : 0;
         this.vehicle.setHeadlights(onFoot ? 0 : lights, !onFoot);
         this.torch.visible = onFoot;
-        this.torch.intensity = this.torchOn ? 34 * lights : 0;
-        if (onFoot) this.aimTorch();
+        // On the belt by day (and switched off); in the hand once it's dark, lit when it's up.
+        this.torchDark = lights > (this.torchDark ? 0.08 : 0.2);
+        const out = onFoot && this.torchOut;
+        this.torchLevel = THREE.MathUtils.clamp(this.torchLevel + (out ? dt : -dt) / TorchConfig.drawSeconds, 0, 1);
+        this.hands.setFlashlight(out);
+        const lit = onFoot ? THREE.MathUtils.smoothstep(this.torchLevel, TorchConfig.on, TorchConfig.on + 0.12) * Math.min(1, 0.35 + lights) : 0;
+        this.torch.intensity = TorchConfig.intensity * lit;
+        if (onFoot) this.aimTorch(dt);
+        this.torchBeam.update(lit, this.torch.position, this.torchWay, this.camera, this.walker?.feet ?? 0, this.weather.rain, this.time.elapsedReal, this.soldier.root.visible);
         this.hands.setTorch(lights);
         this.sky.follow(this.me, this.fastAbout(ride));
         this.sky.centerOn(this.camera.position);
@@ -3059,6 +3021,7 @@ export class Game {
                 grounded: ride !== null || v.groundedWheels > 0,
                 skid: this.walker ? 0 : Math.min(1, Math.max(0, (slip - 1.5) / 6)),
                 engineOn: ride ? !!this.ridden?.carWorks : v.engineOn && !this.walker,
+                cranks: !ride,
                 engine: ride ? this.ridden!.car!.config.sound : VehicleConfig.sound,
             });
         }
@@ -3111,7 +3074,7 @@ export class Game {
                 fireKey: keyLabel(this.input.bindings.fire[0]),
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
                 reticle: playing ? this.reticle : null,
-                manualAim: guns ? !guns.holstered && this.scope < 0.6 : this.settings.aimMode === 'manual' && !this.touch,
+                manualAim: guns ? !guns.holstered && this.scope < 0.6 && !this.freeLook.away : this.settings.aimMode === 'manual' && !this.touch,
                 spread: guns && this.walker ? this.spreadPixels(guns.spread(this.footMotion(this.walker), this.scope)) : null,
                 prompts: this.refuel ? [] : this.lowPrompts(),
                 refuel: this.refuel ? 1 - this.refuel.left / GameplayConfig.pickups.refuelSeconds : null,
@@ -3329,12 +3292,12 @@ export class Game {
         this.shoulder.update(this.time.realDt, this.camera, third, this.scope, aiming, this.castOnFoot);
         const seen = this.soldier.ready && this.shoulder.seesBody;
         this.soldier.root.visible = seen;
-        this.hands.unseen = seen || dead;
-        if (dead) w.pitch += (-0.5 - w.pitch) * (1 - Math.exp(-3 * dt)); // look down at yourself
+        this.hands.unseen = seen || dead || Math.abs(this.freeLook.yaw) > 0.4 || Math.abs(this.freeLook.pitch) > 0.4; // the gun stays pointing ahead
+        if (dead) w.pitch += ((this.soldier.fellBack ? -1.25 : -0.5) - w.pitch) * (1 - Math.exp(-3 * dt)); // look down at yourself (further, when he falls towards the camera)
         w.going(_to);
         this.soldier.update(dt, {
             x: w.position.x, y: w.feet, z: w.position.z, yaw: w.yaw, pitch: w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded,
-            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOn, stance: w.stance,
+            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOut, stance: w.stance,
         });
     }
 
@@ -3351,7 +3314,7 @@ export class Game {
         if (playing) {
             w.going(_to);
             this.head.update(this.time.realDt, {
-                yaw: w.yaw, pitch: w.pitch, stride: w.stride, pace: w.grounded ? w.speed / OnFootConfig.walkSpeed : 0,
+                yaw: w.yaw, pitch: w.pitch, stride: w.stride, pace: w.grounded && !this.sliding ? w.speed / OnFootConfig.walkSpeed : 0, tilt: this.sliding ? OnFootConfig.slide.tilt : 0,
                 aside: _to.z * Math.sin(w.yaw) - _to.x * Math.cos(w.yaw), grounded: w.grounded, breath: this.stamina.breathing, amount,
             });
         }
@@ -3362,37 +3325,66 @@ export class Game {
      * The beam: from the flashlight's lens (in the soldier's hand in third person; low and to the left of
      * the view in first person) towards what the crosshair is on, so it lights what you're aiming at.
      */
-    private aimTorch(): void {
+    private aimTorch(dt: number): void {
         const cam = this.camera, fwd = cam.getWorldDirection(_torchDir);
+        // Looking round him, his flashlight still points where he faces.
+        const from = this.freeLook.away && this.walker && this.shoulder.seesBody ? (facing(this.walker, fwd), this.shoulder.eye) : cam.position;
         if (!(this.soldier.root.visible && this.soldier.torchLens(this.torch.position, _torchAim))) {
             this.torch.position.set(-0.16, -0.2, -0.35).applyMatrix4(cam.matrixWorld);
         }
-        this.torch.target.position.copy(cam.position).addScaledVector(fwd, 30);
+        // From the lens to what's looked at, a little behind the eyes, and never quite still.
+        _torchAim.copy(from).addScaledVector(fwd, 30).sub(this.torch.position).normalize();
+        const w = this.walker!, t = this.time.elapsedReal, sway = TorchConfig.sway * (1 + 1.6 * Math.min(1.8, w.speed / OnFootConfig.walkSpeed));
+        _torchAim.x += Math.sin(w.stride) * sway * Math.min(1, w.speed) + Math.sin(t * 1.1) * sway * 0.5;
+        _torchAim.y += Math.abs(Math.cos(w.stride)) * sway * Math.min(1, w.speed) + Math.sin(t * 1.7 + 1) * sway * 0.4;
+        const turned = this.torchWay.dot(_torchAim) < 0.3 ? 1 : 1 - Math.exp(-TorchConfig.follow * dt);
+        this.torchWay.lerp(_torchAim, turned).normalize();
+        this.torch.target.position.copy(this.torch.position).addScaledVector(this.torchWay, 30);
         this.torch.target.updateMatrixWorld();
     }
 
     /**
      * X crouch, V lie down (again: stand up); the touch button goes stand → crouch → lie down → stand.
-     * Jumping gets you up, and so does breaking into a run from a crouch.
+     * Jumping gets you up, and so does breaking into a run from a crouch. Running, X (or the button) is a slide.
      */
     private stanceKeys(w: Walker): void {
         if (this.down || this.riding !== null) return;
         const i = this.input, now = w.stance;
         let next: Stance | null = null;
-        if (i.consumePressed('crouch')) next = now === 'crouch' ? 'stand' : 'crouch';
+        const rush = now === 'stand' && this.wantsRun && w.speed > 1, stick = i.consumePressed('stance');
+        if (i.consumePressed('crouch') || (stick && (rush || now === 'slide'))) {
+            if (rush) this.slideAsked = 0.4;
+            else next = now === 'crouch' ? 'stand' : 'crouch';
+        } else if (stick) next = now === 'stand' ? 'crouch' : now === 'crouch' ? 'prone' : 'stand';
         if (i.consumePressed('prone')) next = now === 'prone' ? 'stand' : 'prone';
-        if (i.consumePressed('stance')) next = now === 'stand' ? 'crouch' : now === 'crouch' ? 'prone' : 'stand';
         const jump = i.consumePressed('handbrake'), run = i.consumePressed('boost');
         if (!next && now !== 'stand' && (jump || (run && now === 'crouch'))) next = 'stand';
         if (next && next !== now && !w.setStance(next)) this.hud.toast(next === 'stand' ? 'No room to stand up here' : 'No room to crouch here', 1.4, 'warning');
+        if (this.slideAsked > 0) {
+            this.slideAsked -= this.time.realDt;
+            if (this.wantsRun && w.slide()) this.startSlide(w);
+        }
     }
+
+    private startSlide(w: Walker): void {
+        this.slideAsked = this.slideDust = 0;
+        this.stamina.spend(OnFootConfig.slide.wind);
+        const ground = this.world.surfaceAt(w.position.x, w.position.z, w.position.y);
+        this.audio?.slide(ground === 'grass' || ground === 'mud', OnFootConfig.slide.seconds);
+        this.followCam.shake(0.06);
+    }
+
+    /** Sliding just now: nobody can hold on to you. */
+    private get sliding(): boolean { return this.walker?.stance === 'slide' && this.riding === null; }
+
+    /** The flashlight is in his hand and on: switched on, and dark enough to need it. */
+    private get torchOut(): boolean { return this.torchOn && this.torchDark && !this.down; }
 
     /** L on foot: the flashlight on or off, with a click. */
     private toggleTorch(): void {
         this.torchOn = !this.torchOn;
         this.audio?.click();
-        this.hands.setFlashlight(this.torchOn);
-        this.hud.toast(this.torchOn ? 'Flashlight on' : 'Flashlight off', 1.2, 'warning');
+        this.hud.toast(!this.torchOn ? 'Flashlight off' : this.torchDark ? 'Flashlight on' : 'Flashlight on: he takes it out when it gets dark', 1.2, 'warning');
     }
 
     /** In the car: the soldier at the wheel (from his own eyes you don't see him). */
@@ -3423,6 +3415,7 @@ export class Game {
     /** Where bullets and grenades start (the eyes), and the way to what the crosshair is on. */
     private footAim(eye: THREE.Vector3, dir: THREE.Vector3): void {
         eye.copy(this.shoulder.distance > 0.01 ? this.shoulder.eye : this.camera.position);
+        if (this.freeLook.away && this.walker) { facing(this.walker, dir); return; }
         this.shoulder.aimFrom(this.camera, OnFootConfig.aimReach, (from, d, reach) => {
             const wall = this.castOnFoot(from, d, reach) ?? reach;
             const near = this.zombies?.rayTarget(from, d, wall)?.distance ?? wall;
@@ -3589,9 +3582,7 @@ export class Game {
         this.world.prepare(p.x, p.z); // ground under the wheels again before it's let go
         this.followCam.snap();
         this.markPosition();
-        this.airTime = 0;
-        this.hit.open = false;
-        this.velFilled = 0;
+        this.crashes.reset();
     }
 
     // --- sharing cars (co-op) ----------------------------------------------------------------
@@ -3755,6 +3746,10 @@ export class Game {
     private lookBy(dx: number, dy: number): void {
         if (this.down) return;
         const k = 0.0022 * this.settings.mouseSensitivity * (this.touch ? 2 : 1);
+        if (this.walker && this.freeLook.held) {
+            this.freeLook.look(-dx * k, -dy * k * (this.settings.invertCameraY ? -1 : 1), this.settings.footView === 'third', this.walker.pitch);
+            return;
+        }
         if (dx) this.lookedAt = this.time.elapsedReal;
         // Finer aim through the scope, finer still the closer it's zoomed.
         const near = (1 + (OnFootConfig.scope.slow - 1) * this.scope) * (1 + (this.scopeZoom() / this.firearms.gun.optic.zoom - 1) * this.scope);
@@ -3762,12 +3757,12 @@ export class Game {
     }
 
     /** Run held, with the wind for it. */
-    private get wantsRun(): boolean { return !this.scoping && (this.walker?.stance ?? 'stand') === 'stand' && (this.input.isDown('boost') || this.input.stick.run) && this.stamina.canRun; }
+    private get wantsRun(): boolean { return !this.scoping && ['stand', 'slide'].includes(this.walker?.stance ?? 'stand') && (this.input.isDown('boost') || this.input.stick.run) && this.stamina.canRun; }
 
     /** How much the run itself turns the view (−1 left … 1 right): not while aiming, backing off, or looking around yourself. */
     private runSteer(): number {
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
-        if (this.settings.footView !== 'third' || this.footAiming || !this.wantsRun) return 0;
+        if (this.settings.footView !== 'third' || this.footAiming || this.sliding || !this.wantsRun) return 0;
         if (on('forward') - on('back') + i.stick.y < -0.2 || this.time.elapsedReal - this.lookedAt < OnFootConfig.turnRest) return 0;
         return on('right') - on('left') + i.stick.x;
     }
@@ -3784,7 +3779,15 @@ export class Game {
         const fast = w.speed > OnFootConfig.walkSpeed * 1.35 * this.nearDeath.quick;
         this.stamina.update(dt, fast, w.sprint, w.speed < 0.5);
         // The same steps walking and running, only closer together the faster you go (longer strides, too).
-        if (w.grounded && w.speed > 0.7) {
+        if (this.sliding) {
+            this.footstepClock = 0;
+            this.slideDust -= dt;
+            if (w.grounded && this.slideDust <= 0) {
+                this.slideDust = 0.07;
+                _impact.set(w.position.x, w.feet + 0.05, w.position.z);
+                this.dust.puff(_impact, UP_NORMAL, this.world.surfaceAt(w.position.x, w.position.z, w.position.y));
+            }
+        } else if (w.grounded && w.speed > 0.7) {
             this.footstepClock -= dt;
             if (this.footstepClock <= 0) {
                 const p = w.position, ground = this.world.surfaceAt(p.x, p.z, p.y);
@@ -3817,7 +3820,7 @@ export class Game {
             else {
                 // One of them has hold of you and pulls you back towards it.
                 const from = this.zombies?.nearestThreat(this.me.x, this.me.z, 2.5);
-                if (from && from.distance > 0.1) {
+                if (from && from.distance > 0.1 && !this.sliding) {
                     const tug = OnFootConfig.held.tug * (0.7 + 0.3 * Math.random()) / from.distance;
                     this.walker.shove((from.x - this.me.x) * tug, 0, (from.z - this.me.z) * tug);
                 }
@@ -3862,7 +3865,7 @@ export class Game {
         this.lowerScope();
         this.nearDeath.reset();
         this.audio?.setNearDeath(0, 1);
-        this.bite = this.clawing = this.attackers = this.tugTimer = this.heartTimer = this.hobble = 0;
+        this.bite = this.clawing = this.attackers = this.tugTimer = this.heartTimer = this.hobble = this.slideAsked = 0;
         this.hud.setMauled(0);
         this.followCam.steady();
     }
@@ -3880,11 +3883,12 @@ export class Game {
         return Math.max(h.least, 1 / (1 + h.perZombie * holding)) * (1 - OnFootConfig.bitten.slow * this.hobble);
     }
 
-    /** Hurt the player on foot (0..1), flashing the screen in visible steps. `crash`: by the car hitting something. */
-    private hurtPlayer(amount: number, crash = false): void {
+    /** Hurt the player on foot (0..1), flashing the screen in visible steps. `crash`: by what happened to the car. `survivable`: a crash the car came through, which can't kill you. */
+    private hurtPlayer(amount: number, crash = false, survivable = false): void {
         if (amount <= 0 || this.down || this.shielded || this.cheats.invincible || this._state !== 'playing') return;
         if (!this.walker && this.net) this.cabinHarm += amount; // our passenger feels it too
-        amount *= this.nearDeath.harm * OnFootConfig.damageTaken;
+        amount = crashInjury(amount * this.nearDeath.harm * OnFootConfig.damageTaken, this.footHealth, survivable, OnFootConfig.crashLeaves);
+        if (amount <= 0) return;
         this.footHealth = Math.max(0, this.footHealth - amount);
         this.unhurtTime = 0;
         this.bite += amount;
@@ -4115,9 +4119,7 @@ export class Game {
         this.vehicle.resetAt(x, y, z, yaw);
         this.followCam.snap();
         this.markPosition();
-        this.airTime = 0;
-        this.hit.open = false;
-        this.velFilled = 0; // a teleport isn't a crash
+        this.crashes.reset();
     }
 
     /** Ground under a render-space point, seen from the car's height (tunnel floor while the car is in one). */
@@ -4161,3 +4163,9 @@ function disposeObject(root: THREE.Object3D): void {
 
 /** A hit's damage comes as several bullets' worth: only the first shoves (see ZombieHit). */
 function unshoved(hit: ZombieHit = DEFAULT_HIT): ZombieHit { return { ...hit, push: 0 }; }
+
+/** The way someone on foot faces, up and down too. */
+function facing(w: Walker, out: THREE.Vector3): THREE.Vector3 {
+    const c = Math.cos(w.pitch);
+    return out.set(Math.sin(w.yaw) * c, Math.sin(w.pitch), Math.cos(w.yaw) * c);
+}

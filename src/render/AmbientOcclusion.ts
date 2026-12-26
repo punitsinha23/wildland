@@ -66,7 +66,8 @@ export class AmbientOcclusionPass extends Pass {
                 // The surface's direction from its neighbours, on each axis from the side that's nearer in depth.
                 vec3 l = p - viewPos(vUv - vec2(uTexel.x, 0.0)), r = viewPos(vUv + vec2(uTexel.x, 0.0)) - p;
                 vec3 b = p - viewPos(vUv - vec2(0.0, uTexel.y)), t = viewPos(vUv + vec2(0.0, uTexel.y)) - p;
-                vec3 n = normalize(cross(abs(l.z) < abs(r.z) ? l : r, abs(b.z) < abs(t.z) ? b : t));
+                vec3 n = cross(abs(l.z) < abs(r.z) ? l : r, abs(b.z) < abs(t.z) ? b : t);
+                n = dot(n, n) > 1e-20 ? normalize(n) : v; // (no direction at all: normalize would give NaNs, black blots)
                 p += n * 0.004 * z; // off the surface a little, or flat ground would shade itself
                 float reach = min(RADIUS * uScale / z, 0.16); // screen heights
                 vec2 aspect = vec2(uTexel.x / uTexel.y, 1.0);

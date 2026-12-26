@@ -198,7 +198,7 @@ export interface FootState {
     /** Not on foot but the passenger in this player's car. */
     ride?: number;
     /** Crouching or lying down (left out: standing). */
-    stance?: 'crouch' | 'prone';
+    stance?: 'crouch' | 'prone' | 'slide';
 }
 export const FOOT_COUNT = 1000;
 
@@ -215,7 +215,7 @@ export function packCar(c: CarState): number[] {
         // On foot: more numbers after the car's (an older page just ignores them).
         ...(f ? [
             round(f.x, 2), round(f.y, 2), round(f.z, 2), round(f.yaw, 3), round(f.pitch, 3), round(f.vx, 2), round(f.vz, 2),
-            (f.grounded ? 1 : 0) + (f.aiming ? 2 : 0) + (f.dead ? 4 : 0) + (f.safe ? 8 : 0) + (f.stance === 'crouch' ? 16 : f.stance === 'prone' ? 32 : 0) + (f.doorOpen ? 64 : 0), f.gun, round(f.reload, 2), f.shots, f.throws, f.ride ?? 0,
+            (f.grounded ? 1 : 0) + (f.aiming ? 2 : 0) + (f.dead ? 4 : 0) + (f.safe ? 8 : 0) + (f.stance === 'crouch' ? 16 : f.stance === 'prone' ? 32 : f.stance === 'slide' ? 48 : 0) + (f.doorOpen ? 64 : 0), f.gun, round(f.reload, 2), f.shots, f.throws, f.ride ?? 0,
         ] : []),
     ];
 }
@@ -227,7 +227,8 @@ export function unpackCar(s: unknown): CarState | null {
     const foot = f.length < 12 ? null : {
         x: f[0], y: f[1], z: f[2], yaw: f[3], pitch: f[4], vx: f[5], vz: f[6],
         grounded: (f[7] & 1) > 0, aiming: (f[7] & 2) > 0, dead: (f[7] & 4) > 0, ...((f[7] & 8) > 0 ? { safe: true } : {}), ...((f[7] & 64) > 0 ? { doorOpen: true } : {}), gun: f[8], reload: f[9], shots: f[10], throws: f[11], ...(f[12] > 0 ? { ride: f[12] } : {}),
-        ...((f[7] & 16) > 0 ? { stance: 'crouch' as const } : (f[7] & 32) > 0 ? { stance: 'prone' as const } : {}),
+        // Both: sliding (a page from before there was any sees a crouch).
+        ...((f[7] & 48) === 48 ? { stance: 'slide' as const } : (f[7] & 16) > 0 ? { stance: 'crouch' as const } : (f[7] & 32) > 0 ? { stance: 'prone' as const } : {}),
     };
     return { x, y, z, qx, qy, qz, qw, vx, vy, vz, steer, speed, health, foot };
 }

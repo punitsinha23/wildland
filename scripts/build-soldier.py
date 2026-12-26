@@ -6,7 +6,8 @@ Builds the player's soldier, public/models/soldier.glb, from the "Army Man" stat
 The model has no skeleton. It stands in a T-pose, so one is made here: joints placed by hand for THIS
 model (m, feet at 0, facing +Z, +X its left), and every vertex shared between the joints beside it by
 where it is. All joints rest unturned, which keeps the posing code (src/onfoot/Soldier.ts) simple.
-Its eight pieces become one, the textures are shrunk to 1024, and the roughness map is dropped.
+Its eight pieces become one; his kit and a sharper picture are made by soldier_gear.py. How open to the sky
+each vertex is (folds, under the arms, under the vest) is baked into its colour. (His falls: build-soldier-moves.mjs.)
 """
 import io
 import json
@@ -15,6 +16,8 @@ import sys
 
 import numpy as np
 from PIL import Image
+
+import soldier_gear as gear
 
 HEIGHT = 1.82  # m, helmet included
 
@@ -96,7 +99,7 @@ def pieces(g, blob):
 
 
 CROTCH = 0.76  # the trouser legs part here
-HANDS, JACKET, BOOTS, HELMET = 5, 4, 3, 7  # which piece is which
+HANDS, JACKET, BOOTS, HELMET, SKIN = 5, 4, 3, 7, 0  # which piece is which
 
 
 def legs(piece):
@@ -170,7 +173,12 @@ def weights(piece, names):
             w['thumb' + side], w['tips' + side] = h * thumb, h * tips
             w['fingers' + side], w['hand' + side] = h * (fingers - tips), h * (1 - fingers - thumb)
 
-    table = np.clip(np.stack([w[n] for n in names], 1), 0, None)
+    return packed(w, names, len(x))
+
+
+def packed(w, names, count):
+    """{joint: weights} → each vertex's four joints and their shares (bytes)."""
+    table = np.clip(np.stack([w.get(n, np.zeros(count)) for n in names], 1), 0, None)
     best = np.argsort(-table, axis=1)[:, :4]
     top = np.take_along_axis(table, best, 1)
     top /= top.sum(1, keepdims=True)
@@ -184,12 +192,26 @@ def main(path):
     bones = skeleton()
     names = [b[0] for b in bones]
     parts = pieces(g, blob)
-    skin = [weights(o, names) for o in parts]
-    index, at = [], 0
+    for o in parts:
+        o['skin'] = weights(o, names)
+        o['uv'] = gear.remap(o['uv'], o['index'].reshape(-1, 3))
+    # The clothes, to fit the kit to: the trousers share a piece with the skin (told by where their picture is).
+    jacket, legs_ = parts[JACKET], parts[SKIN]
+    tri = legs_['index'].reshape(-1, 3)
+    cloth = tri[(legs_['uv'][tri].mean(1) > [0.5, 0]).all(1) & (legs_['uv'][tri].mean(1)[:, 1] < 0.5)]
+    for name, o in zip(('worn', 'pack'), gear.kit(gear.samples(jacket['p'], jacket['index'].reshape(-1, 3)), gear.samples(legs_['p'], cloth))):
+        p, t = np.vstack(o.p), np.vstack(o.t)
+        w = {n: np.concatenate([part.get(n, np.zeros(len(q))) for part, q in zip(o.w, o.p)]) for n in names}
+        parts.append({'mesh': name, 'p': p, 'n': gear.normals(p, t), 'uv': np.vstack(o.uv), 'index': t.ravel(), 'skin': packed(w, names, len(p))})
+    index, at, own = [], 0, sum(len(o['p']) for o in parts[:-2])  # `own`: vertices that aren't kit
     for o in parts:
         index.append(o['index'] + at)
         at += len(o['p'])
+    assert at < 65536
+    skin = [o['skin'] for o in parts]
     data = {k: np.vstack([o[k] for o in parts]).astype('<f4') for k in ('p', 'n', 'uv')}
+    sky = gear.shade(data['p'], data['n'], np.concatenate(index).reshape(-1, 3))
+    shade = (np.clip(0.30 + 0.85 * sky, 0, 1) * 255).astype(np.uint8)
 
     out = {'asset': {'version': '2.0', 'generator': 'scripts/build-soldier.py', 'extras': g['asset'].get('extras', {})}, 'scene': 0, 'bufferViews': [], 'accessors': []}
     body = bytearray()
@@ -208,32 +230,38 @@ def main(path):
     attributes = {
         'POSITION': add(data['p'], 'VEC3', 5126, min=data['p'].min(0).tolist(), max=data['p'].max(0).tolist()),
         'NORMAL': add(data['n'], 'VEC3', 5126), 'TEXCOORD_0': add(data['uv'], 'VEC2', 5126),
+        'COLOR_0': add(np.c_[shade, shade, shade, np.full_like(shade, 255)], 'VEC4', 5121, normalized=True),
         'JOINTS_0': add(np.vstack([s[0] for s in skin]), 'VEC4', 5121), 'WEIGHTS_0': add(np.vstack([s[1] for s in skin]), 'VEC4', 5121, normalized=True),
     }
-    faces = add(np.concatenate(index).astype('<u2'), 'SCALAR', 5123, 34963)
+    faces = [add(np.concatenate(i).astype('<u2'), 'SCALAR', 5123, 34963) for i in (index[:-1], index[-1:])]  # all but the pack, the pack
     inverse = np.stack([np.array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -p[0], -p[1], -p[2], 1]) for _, _, p in bones]).astype('<f4')
 
-    def picture(i, size, quality):
-        v = g['bufferViews'][g['images'][i]['bufferView']]
-        img = Image.open(io.BytesIO(blob[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])).convert('RGB').resize((size, size), Image.LANCZOS)
-        buf = io.BytesIO()
-        img.save(buf, 'JPEG', quality=quality, optimize=True)
-        return {'bufferView': view(buf.getvalue()), 'mimeType': 'image/jpeg'}
-
     source = g['materials'][0]
-    out['images'] = [picture(g['textures'][source['pbrMetallicRoughness']['baseColorTexture']['index']]['source'], 1024, 88),
-                     picture(g['textures'][source['normalTexture']['index']]['source'], 1024, 85)]
+
+    def picture(texture):
+        v = g['bufferViews'][g['images'][g['textures'][texture['index']]['source']]['bufferView']]
+        return Image.open(io.BytesIO(blob[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])).convert('RGB')
+
+    def webp(img, quality):
+        buf = io.BytesIO()
+        img.save(buf, 'WEBP', quality=quality, method=6)
+        return {'bufferView': view(buf.getvalue()), 'mimeType': 'image/webp'}
+
+    pbr = source['pbrMetallicRoughness']
+    out['images'] = [webp(img, q) for img, q in zip(gear.pictures(picture(pbr['baseColorTexture']), picture(pbr['metallicRoughnessTexture']), picture(source['normalTexture'])), (86, 88, 75))]
+    out['extensionsUsed'] = out['extensionsRequired'] = ['EXT_texture_webp']
     out['samplers'] = [{'magFilter': 9729, 'minFilter': 9987}]
-    out['textures'] = [{'source': 0, 'sampler': 0}, {'source': 1, 'sampler': 0}]
+    out['textures'] = [{'sampler': 0, 'extensions': {'EXT_texture_webp': {'source': i}}} for i in range(3)]
     out['materials'] = [{'name': 'soldier', 'doubleSided': True, 'normalTexture': {'index': 1},
-                         'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}, 'metallicFactor': 0, 'roughnessFactor': 0.85}}]
-    out['meshes'] = [{'name': 'soldier', 'primitives': [{'attributes': attributes, 'indices': faces, 'material': 0}]}]
+                         'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}, 'metallicRoughnessTexture': {'index': 2}, 'metallicFactor': 0, 'roughnessFactor': 1}}]
+    out['meshes'] = [{'name': n, 'primitives': [{'attributes': attributes, 'indices': i, 'material': 0}]} for n, i in zip(('soldier', 'pack'), faces)]
+    out['meshes'][0]['extras'] = {'body': own}  # for build-soldier-moves.mjs
     place = {n: np.array(p) for n, _, p in bones}
     out['nodes'] = [{'name': n, 'translation': (place[n] - (place[parent] if parent else 0)).round(6).tolist(),
                      **({'children': kids} if (kids := [names.index(c) for c, p, _ in bones if p == n]) else {})} for n, parent, _ in bones]
     out['skins'] = [{'joints': list(range(len(bones))), 'skeleton': 0, 'inverseBindMatrices': add(inverse, 'MAT4', 5126, None)}]
-    out['nodes'].append({'name': 'body', 'mesh': 0, 'skin': 0})
-    out['scenes'] = [{'nodes': [0, len(bones)]}]
+    out['nodes'] += [{'name': 'body', 'mesh': 0, 'skin': 0}, {'name': 'pack', 'mesh': 1, 'skin': 0}]
+    out['scenes'] = [{'nodes': [0, len(bones), len(bones) + 1]}]
     while len(body) % 4:
         body.append(0)
     out['buffers'] = [{'byteLength': len(body)}]

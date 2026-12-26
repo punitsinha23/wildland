@@ -289,6 +289,13 @@ export const OnFootConfig = {
     crouch: { height: 1.15, eye: 1.02, speed: 1.9 },
     prone: { height: 0.66, eye: 0.36, speed: 0.75 },
     settle: 9,
+    /**
+     * Sliding, out of a run: feet first and low, the way you were going. Starts at `boost` × your speed
+     * (at least a run's, at most `fastest` m/s) and loses `slows` of it over `seconds`; then `rest` s
+     * before the next. It takes `wind` of your stamina. Zombies can't hang on to you, and only `harm` of
+     * their clawing gets through. You must be moving at `from` m/s to start one.
+     */
+    slide: { height: 0.95, eye: 0.72, boost: 1.25, fastest: 11, slows: 0.7, seconds: 0.95, rest: 0.6, wind: 0.04, harm: 0.3, from: 2, tilt: 0.07 },
     /** Deepest water you can wade into (m above the feet). */
     wadeDepth: 1.1,
     fov: 70,
@@ -301,8 +308,10 @@ export const OnFootConfig = {
     head: {
         lean: 0.008, maxLean: 0.032, trail: 0.0035, maxTrail: 0.012, strafe: 0.0022, landing: 0.45,
         stiffness: 130, damping: 8, breath: 0.0022, step: { nod: 0.0022, roll: 0.0055, side: 0.014 },
-        aimed: 0.15, blur: 0.02, sprintBlur: 0.35,
+        aimed: 0.15, blur: 0.008, sprintBlur: 0.2,
     },
+    /** Free look: comes back this fast when let go (per second); how far up or down (radians), and how far round in first person. */
+    freeLook: { back: 14, up: 1.3, neck: 2.6 },
     /** The hands are drawn with their own, narrower view so they don't look stretched. */
     handsFov: 55,
     /** Getting out: the car must be slower than this (m/s). Getting in: this close to its side (m). */
@@ -328,6 +337,8 @@ export const OnFootConfig = {
     bulletFactor: 2,
     /** A crash or zombie attack that damages the vehicle also injures its occupant. */
     vehicleInjuryFactor: 0.65,
+    /** A crash the car survives never kills you: it leaves at least this much health (0..1). */
+    crashLeaves: 0.1,
     /**
      * Get away from the zombies and health comes back at this rate (per second): nothing after you
      * within `healSafeDistance` (m), and not hurt for `healDelay` (s).

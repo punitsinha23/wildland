@@ -23,6 +23,14 @@ export function crashDamage(crashSpeed: number, landingSpeed: number, cfg: Vehic
     return Math.min(cfg.maxDamagePerHit, over * cfg.damagePerSpeed);
 }
 
+/**
+ * What a crash takes off the person inside, out of `harm`. While the car still goes it can't be what
+ * finishes you off: it leaves you `least` health (or what little you had).
+ */
+export function crashInjury(harm: number, health: number, carWorks: boolean, least: number): number {
+    return carWorks ? Math.min(harm, Math.max(0, health - least)) : harm;
+}
+
 /** Apply damage; returns the amount actually lost. */
 export function applyDamage(s: RunStats, amount: number): number {
     const before = s.health;

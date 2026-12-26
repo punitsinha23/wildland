@@ -47,8 +47,8 @@ function loadModel(): Promise<THREE.Group> {
             if (!mesh.isMesh) return;
             mesh.castShadow = true;
             const m = mesh.material as THREE.MeshStandardMaterial;
-            // All black as it comes, which reads as a hole: a dark gunmetal instead.
-            if (m.color && m.color.getHex() === 0x000000) m.color.setRGB(0.16, 0.165, 0.17);
+            // All black and shiny as it comes: dark, matt aluminium instead (it mirrored the sky, like a grey ball).
+            if (m.color && m.color.getHex() === 0x000000) { m.color.setRGB(0.045, 0.047, 0.05); m.roughness = 0.72; m.metalness = 0.15; }
         });
         return outer;
     });
@@ -71,8 +71,10 @@ export async function makeFlashlight(): Promise<Flashlight> {
         if (/^(light_blub|glass|Sphere|Disc_Mat5)/.test(mesh.name)) {
             m.emissive.setRGB(1, 0.93, 0.78);
             glowing.push(m);
-        } else m.emissive.setRGB(0, 0, 0); // the body came faintly glowing
-
+        } else {
+            m.emissive.setRGB(0, 0, 0); // the body came faintly glowing
+            if (m.color.r + m.color.g + m.color.b > 0.9) m.color.multiplyScalar(0.3); // and its head nearly white
+        }
     });
     // A bright disc over the lens, so it reads as lit even from the side.
     const disc = new THREE.Mesh(new THREE.CircleGeometry(0.058, 20), new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.45, 1.2), toneMapped: false }));

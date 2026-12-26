@@ -1,7 +1,7 @@
 /**
  * Engine + road sound with the Web Audio API.
  *
- * engine.mp3: 0–2.2 s is a starter crank (played once), 2.5–10 s is a steady engine note
+ * engine.mp3: 0–2.2 s is a starter crank (played when the engine comes on), 2.5–10 s is a steady engine note
  * that we loop and pitch-shift with RPM. road.mp3 is a cabin rumble that fades in with speed.
  *
  * Skids, wind and landing thuds are made from filtered noise, so they need no extra files.
@@ -10,7 +10,7 @@
  * night music (and the menu theme) → musicGain → master; days have no music, only the wind and surroundings. Pausing closes the gate (engine and effects go quiet) but the
  * music keeps playing, so menus aren't silent.
  * Browsers only allow audio after a user gesture; the menu's Play click unlocks it,
- * then `begin()` cranks the engine.
+ * then `begin()` starts the loops, silent; the engine is cranked once somebody's at the wheel.
  */
 import type { GunSound, ShotCut } from '@/config/OnFootConfig';
 
@@ -23,8 +23,10 @@ export interface AudioState {
     grounded: boolean;
     /** 0..1 how hard the tires are sliding. */
     skid: number;
-    /** False when out of fuel: the engine note winds down to silence. */
+    /** False when out of fuel or out of the car: the engine note winds down to silence. */
     engineOn: boolean;
+    /** We're the one starting it, so the starter is heard (not as a passenger: it's already running). */
+    cranks: boolean;
     /** This vehicle's engine voice (VehicleConfig.sound). */
     engine: EngineSound;
 }
@@ -208,6 +210,10 @@ export class AudioManager {
     private roadLoop?: AudioBuffer;
     private started = false;
     private wantStart = false;
+    /** The engine is on; it's heard from `engineFrom` (audio clock), once the starter has turned it over. */
+    private running = false;
+    private engineFrom = 0;
+    private crank?: AudioBufferSourceNode;
     private noiseStarted = false;
     private rainFilter: BiquadFilterNode;
     private rainGain: GainNode;
@@ -437,7 +443,7 @@ export class AudioManager {
         if (this.wantStart) this.start();
     }
 
-    /** Start the engine (crank + loops). Call from a user gesture or after one has happened. */
+    /** Start the sound loops (silent until update() brings them in). Call from a user gesture or after one has happened. */
     begin(): void {
         this.wantStart = true;
         this.start();
@@ -458,8 +464,15 @@ export class AudioManager {
         const e = s.engine;
         const key = engineKey(e);
         if (key !== this.engineKey && key !== this.pendingEngineKey) this.swapEngine(e, key);
+        if (s.engineOn && !this.running) {
+            this.running = true;
+            this.engineFrom = s.cranks ? this.playStarter(t) : t;
+        }
         if (!s.engineOn) {
-            // Out of fuel: the note sags and fades over about a second.
+            this.running = false;
+            this.crank?.stop();
+            this.crank = undefined;
+            // Out of fuel, or nobody at the wheel: the note sags and fades over about a second.
             this.engineSource.playbackRate.setTargetAtTime(e.idlePitch * 0.6, t, 0.5);
             this.engineGain.gain.setTargetAtTime(0, t, 0.35);
             this.roadGain.gain.setTargetAtTime(Math.min(1, s.speed / 30) * 0.7 * (s.grounded ? 1 : 0.15), t, 0.15);
@@ -471,13 +484,37 @@ export class AudioManager {
         // the stock loop was recorded near idle). Each vehicle shapes it (VehicleConfig.sound).
         this.engineSource.playbackRate.setTargetAtTime(e.idlePitch + rev * e.pitchRange, t, 0.04);
         // Louder and brighter under load.
-        this.engineGain.gain.setTargetAtTime((0.35 + 0.25 * rev + 0.3 * s.throttle) * e.volume, t, 0.06);
+        this.engineGain.gain.setTargetAtTime(t < this.engineFrom ? 0 : (0.35 + 0.25 * rev + 0.3 * s.throttle) * e.volume, t, 0.06);
         this.engineFilter.frequency.setTargetAtTime((900 + 2500 * s.throttle + 2500 * rev) * e.tone, t, 0.08);
 
         // Road rumble grows with speed; mostly gone when airborne.
         const speedFactor = Math.min(1, s.speed / 30);
         this.roadGain.gain.setTargetAtTime(speedFactor * 0.7 * (s.grounded ? 1 : 0.15), t, 0.15);
         this.roadSource?.playbackRate.setTargetAtTime(0.85 + speedFactor * 0.35, t, 0.2);
+    }
+
+    /** The starter motor turning the engine over. Returns when the engine catches (audio clock). */
+    private playStarter(t: number): number {
+        if (!this.starter) return t;
+        const src = this.ctx.createBufferSource(), gain = this.ctx.createGain();
+        src.buffer = this.starter;
+        gain.gain.value = 0.9;
+        src.connect(gain).connect(this.engineBus);
+        src.start(t);
+        this.crank = src;
+        return t + this.starter.duration - 0.25;
+    }
+
+    /** A new run: nothing of the last one's driving is still heard as the sound comes back. */
+    stopCar(): void {
+        this.running = false;
+        this.crank?.stop();
+        this.crank = undefined;
+        const t = this.ctx.currentTime;
+        for (const g of [this.engineGain, this.roadGain, this.skidGain, this.windGain]) {
+            g.gain.cancelScheduledValues(t);
+            g.gain.setValueAtTime(0, t);
+        }
     }
 
     /** A landing or crash: 0..1 strength. A low thump plus a short burst of filtered noise. */
@@ -773,6 +810,25 @@ export class AudioManager {
     /** Feet hitting the ground after a jump or a drop. */
     landing(): void {
         if (this.ctx.state === 'running') this.playCut('landing', 0.94, 1.06);
+    }
+
+    /** Sliding along the ground for `seconds`: a thump, then cloth and boots scraping (lower and softer over grass). */
+    slide(soft: boolean, seconds: number): void {
+        if (this.ctx.state !== 'running') return;
+        this.playCut(soft ? 'leaves' : 'landing', 0.8, 0.9);
+        const ctx = this.ctx, t = ctx.currentTime, src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), g = ctx.createGain();
+        src.buffer = this.noise;
+        src.loop = true;
+        bp.type = 'bandpass';
+        bp.Q.value = 0.8;
+        bp.frequency.setValueAtTime(soft ? 900 : 1700, t);
+        bp.frequency.exponentialRampToValueAtTime(soft ? 350 : 600, t + seconds);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(soft ? 0.16 : 0.22, t + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+        src.connect(bp).connect(g).connect(this.fxBus);
+        src.start(t);
+        src.stop(t + seconds + 0.05);
     }
 
     /** Somebody else's gunshot, at a position (same coordinates as setListener). */
@@ -1421,7 +1477,7 @@ export class AudioManager {
         tr.el.play().catch(() => { /* no user gesture yet: the unlock listener retries */ });
     }
 
-    /** Resume the context, start the noise loops, crank the starter, then bring in the engine and road loops. */
+    /** Resume the context, start the noise loops and the engine and road loops, all silent until update(). */
     private start(): void {
         void this.ctx.resume();
         if (!this.noiseStarted) {
@@ -1440,23 +1496,13 @@ export class AudioManager {
         this.started = true;
         const t = this.ctx.currentTime + 0.05;
 
-        const crank = this.ctx.createBufferSource();
-        crank.buffer = this.starter;
-        const crankGain = this.ctx.createGain();
-        crankGain.gain.value = 0.9;
-        crank.connect(crankGain).connect(this.engineBus);
-        crank.start(t);
-
-        const engineAt = t + this.starter.duration - 0.25;
         this.engineSourceGain = this.ctx.createGain();
         this.engineSourceGain.connect(this.engineFilter);
         this.engineSource = this.ctx.createBufferSource();
         this.engineSource.buffer = this.engineLoop;
         this.engineSource.loop = true;
         this.engineSource.connect(this.engineSourceGain);
-        this.engineSource.start(engineAt);
-        this.engineGain.gain.setValueAtTime(0, engineAt);
-        this.engineGain.gain.linearRampToValueAtTime(0.4, engineAt + 0.3);
+        this.engineSource.start(t);
 
         this.roadSource = this.ctx.createBufferSource();
         this.roadSource.buffer = this.roadLoop;

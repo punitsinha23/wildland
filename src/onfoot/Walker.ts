@@ -15,10 +15,10 @@ export interface WalkGround {
 
 const CENTRE = C.height / 2;
 
-/** Standing, crouching or lying down. */
-export type Stance = 'stand' | 'crouch' | 'prone';
-const TALL: Record<Stance, number> = { stand: C.height, crouch: C.crouch.height, prone: C.prone.height };
-const EYE: Record<Stance, number> = { stand: C.eyeHeight, crouch: C.crouch.eye, prone: C.prone.eye };
+/** Standing, crouching, lying down, or sliding along the ground out of a run. */
+export type Stance = 'stand' | 'crouch' | 'prone' | 'slide';
+const TALL: Record<Stance, number> = { stand: C.height, crouch: C.crouch.height, prone: C.prone.height, slide: C.slide.height };
+const EYE: Record<Stance, number> = { stand: C.eyeHeight, crouch: C.crouch.eye, prone: C.prone.eye, slide: C.slide.eye };
 
 /**
  * The player on foot: a capsule moved by Rapier's character controller, so it slides along walls,
@@ -55,6 +55,12 @@ export class Walker {
     private _stance: Stance = 'stand';
     private centre = CENTRE;
     private eye = C.eyeHeight;
+    /** A slide: seconds into it, its first speed (m/s), which way it goes, and how long until the next. */
+    private slid = 0;
+    private stuck = 0;
+    private slideSpeed = 0;
+    private slideWay = new THREE.Vector2();
+    private slideRest = 0;
 
     /** Standing at (x, z) with feet at height `feet`. */
     constructor(physics: PhysicsWorld, env: WalkGround, x: number, feet: number, z: number, yaw: number) {
@@ -100,8 +106,24 @@ export class Walker {
         // The feet stay where they are: the middle of the body moves.
         this.body.setTranslation({ x: t.x, y: t.y + dy, z: t.z }, true);
         for (const v of [this.prev, this.curr, this.position]) v.y += dy;
-        if (next !== 'stand') this._sprint = 0;
+        if (next === 'crouch' || next === 'prone') this._sprint = 0;
         return true;
+    }
+
+    /** Throw yourself down and slide the way you're running. False: not moving, off the ground, or too soon after the last. */
+    slide(): boolean {
+        if (this._stance !== 'stand' || !this.grounded || this.slideRest > 0 || this.moved < C.slide.from || this.speed < 0.5) return false;
+        this.slideWay.set(this.vel.x, this.vel.z).normalize();
+        this.slideSpeed = Math.min(C.slide.fastest, Math.max(C.runSpeed, this.speed) * C.slide.boost);
+        this.slid = this.stuck = 0;
+        this.push.set(0, 0, 0); // out of their hands
+        return this.setStance('slide');
+    }
+
+    /** The end of a slide: up and running if there's room and `run`, else crouching, else (under something) lying down. */
+    private endSlide(run: boolean): void {
+        this.slideRest = C.slide.rest;
+        if (!(run && this.setStance('stand')) && !this.setStance('crouch')) this.setStance('prone');
     }
 
     /** In somebody's car: goes where the car goes (RENDER space), and is in nobody's way. */
@@ -170,21 +192,34 @@ export class Walker {
 
     /** Before the physics step. */
     fixedUpdate(input: WalkInput, dt: number): void {
+        if (this._stance === 'slide') {
+            this.slid += dt;
+            // Done, or stopped by something (a seam in the ground can catch him for a step or two: that's not it).
+            this.stuck = this.moved < 1 ? this.stuck + dt : 0;
+            if (this.slid >= C.slide.seconds || this.stuck > 0.12) this.endSlide(input.run);
+        } else this.slideRest = Math.max(0, this.slideRest - dt);
+        const sliding = this._stance === 'slide';
         // Wanted velocity: forward is (sin, cos) of the yaw, right is (−cos, sin).
         const len = Math.max(1, Math.hypot(input.forward, input.right));
         // Empty-handed and running ahead: faster and faster. Anything that stops you (a wall too) ends it.
         const low = this._stance !== 'stand';
         const sprinting = !low && !!input.free && input.run && (input.forward > 0 || !!input.turns) && this.moved > C.walkSpeed;
-        this._sprint = THREE.MathUtils.clamp(this._sprint + (sprinting ? dt / C.sprintBuild : -dt / C.sprintFade), 0, 1);
+        if (!sliding) this._sprint = THREE.MathUtils.clamp(this._sprint + (sprinting ? dt / C.sprintBuild : -dt / C.sprintFade), 0, 1);
         // Crouching or lying down: slow, and no running.
-        const pace = low ? C[this._stance as 'crouch' | 'prone'].speed : input.run ? C.runSpeed + (C.sprintSpeed - C.runSpeed) * this._sprint : C.walkSpeed;
+        const pace = low ? C[this._stance === 'prone' ? 'prone' : 'crouch'].speed : input.run ? C.runSpeed + (C.sprintSpeed - C.runSpeed) * this._sprint : C.walkSpeed;
         const speed = pace / len * (input.quick ?? 1);
         const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
         const wantX = (s * input.forward - c * input.right) * speed, wantZ = (c * input.forward + s * input.right) * speed;
-        const still = input.forward === 0 && input.right === 0 && !input.jump;
+        const still = !sliding && input.forward === 0 && input.right === 0 && !input.jump;
         const k = 1 - Math.exp(-(this.grounded ? (still ? C.stopping : C.acceleration) : C.acceleration * 0.25) * dt);
-        this.vel.x += (wantX - this.vel.x) * k;
-        this.vel.z += (wantZ - this.vel.z) * k;
+        if (sliding) {
+            const v = this.slideSpeed * (1 - C.slide.slows * (this.slid / C.slide.seconds) ** 1.5);
+            this.vel.x = this.slideWay.x * v;
+            this.vel.z = this.slideWay.y * v;
+        } else {
+            this.vel.x += (wantX - this.vel.x) * k;
+            this.vel.z += (wantZ - this.vel.z) * k;
+        }
         this.push.multiplyScalar(Math.exp(-3 * dt));
         if (input.jump && this.grounded && !low) this.vel.y = C.jumpSpeed;
         else if (this.grounded && this.vel.y < 0) this.vel.y = -1; // pressed to the ground
@@ -233,9 +268,9 @@ export class Walker {
             this.climbDebt -= back;
             this.pitch = THREE.MathUtils.clamp(this.pitch - back, -1.45, 1.45);
         }
-        if (this.grounded) this.bob += this.speed * dt * (this._stance === 'prone' ? 2.5 : 1);
-        const pace = Math.min(1.35, this.speed / C.walkSpeed) * (this._stance === 'prone' ? 0.6 : 1);
-        this.eye += (EYE[this._stance] - this.eye) * (1 - Math.exp(-C.settle * dt));
+        if (this.grounded && this._stance !== 'slide') this.bob += this.speed * dt * (this._stance === 'prone' ? 2.5 : 1);
+        const pace = this._stance === 'slide' ? 0 : Math.min(1.35, this.speed / C.walkSpeed) * (this._stance === 'prone' ? 0.6 : 1);
+        this.eye += (EYE[this._stance] - this.eye) * (1 - Math.exp(-C.settle * (this._stance === 'slide' ? 1.7 : 1) * dt));
         camera.position.copy(this.position);
         // Keep a subtle walking gait without adding running shake to the view.
         camera.position.y += this.eye - this.centre + Math.sin(this.bob * 2.6) * 0.018 * pace;

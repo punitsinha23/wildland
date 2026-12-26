@@ -214,7 +214,7 @@ export class RemotePlayer {
         this.throws = f.throws;
         const doing = { yaw: f.yaw, pitch: f.pitch, gun, aiming: f.aiming, reload: f.reload < 0 ? null : f.reload };
         if (ride) body.drive(dt, ride.root, ride.seat, 0, ride.speed, 0.12 + 0.88 * daylight, doing);
-        else body.update(dt, { ...doing, x: this.place.x, y: f.y, z: this.place.z, vx: f.vx, vz: f.vz, grounded: f.grounded, dead: f.dead, stance: f.stance });
+        else body.update(dt, { ...doing, x: this.place.x, y: f.y, z: this.place.z, vx: f.vx, vz: f.vz, grounded: f.grounded, dead: f.dead, stance: f.stance, torch: false });
         if (shot && shot < 50 && gun && body.muzzle(_muzzle, f.yaw)) this.bodies.onShot(gun, _muzzle, f.yaw, f.pitch, ride?.body);
     }
 

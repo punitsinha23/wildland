@@ -10,6 +10,8 @@ export interface HeadInput {
     /** Speed to the right (m/s). */
     aside: number;
     grounded: boolean;
+    /** Leaning over to one side (radians): sliding. */
+    tilt?: number;
     /** Out of breath, 0…1. */
     breath: number;
     /** How much of it all there is (0 = a perfectly steady camera). */
@@ -64,7 +66,7 @@ export class HeadMotion {
         const lim = THREE.MathUtils.clamp;
         const wantX = lim(-this.swing.y * c.trail, -c.maxTrail, c.maxTrail);
         const wantY = lim(-this.swing.x * c.trail, -c.maxTrail, c.maxTrail);
-        const wantZ = lim(this.swing.x * c.lean, -c.maxLean, c.maxLean) - lim(i.aside * c.strafe, -c.maxLean, c.maxLean);
+        const wantZ = lim(this.swing.x * c.lean, -c.maxLean, c.maxLean) - lim(i.aside * c.strafe, -c.maxLean, c.maxLean) + (i.tilt ?? 0);
         // Coming down from a jump or a drop: the head nods.
         if (!i.grounded) this.airborne += step;
         else {

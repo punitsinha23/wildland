@@ -201,6 +201,55 @@ describe('walking', () => {
         expect(w.stance).toBe('prone');
     }, 20_000);
 
+    it('slides out of a run: low, quick at first, the way it was going; then up and running, or crouching', () => {
+        const { stand, run, x, z, camera } = setup();
+        const w = stand(x + 4, z), S = OnFootConfig.slide;
+        run(w, 0.5);
+        expect(w.slide()).toBe(false); // standing still: no
+        run(w, 1, { forward: 1, run: true });
+        const from = w.position.clone(), feet = w.feet;
+        expect(w.slide()).toBe(true);
+        expect(Math.abs(w.feet - feet)).toBeLessThan(0.05);
+        run(w, 0.1, { right: 1, run: true });
+        expect(w.speed).toBeGreaterThan(OnFootConfig.runSpeed * 1.1);
+        run(w, 0.3, { right: 1, run: true });
+        expect(camera.position.y - w.feet).toBeLessThan(0.95);
+        expect(w.stance).toBe('slide');
+        run(w, S.seconds - 0.35, { right: 1, run: true });
+        expect(w.stance).toBe('stand');
+        expect(w.position.z - from.z).toBeGreaterThan(4);
+        expect(w.position.z - from.z).toBeLessThan(8);
+        expect(w.slide()).toBe(false); // not again at once
+        run(w, S.rest + 0.5, { forward: 1, run: true });
+        expect(w.slide()).toBe(true);
+        run(w, S.seconds + 0.1); // let go of everything
+        expect(w.stance).toBe('crouch');
+    }, 20_000);
+
+    it('a wall ends the slide at once', () => {
+        const { physics, stand, run, x, z } = setup();
+        const w = stand(x + 4, z);
+        run(w, 1, { forward: 1, run: true });
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(3, 3, 0.2).setTranslation(w.position.x, w.feet + 1, w.position.z + 2));
+        physics.step();
+        expect(w.slide()).toBe(true);
+        run(w, 0.6);
+        expect(w.stance).toBe('crouch');
+    }, 20_000);
+
+    it('slides under something low, and stays down there if there is no room to get up', () => {
+        const { physics, stand, run, x, z } = setup();
+        const w = stand(x + 4, z);
+        run(w, 1, { forward: 1, run: true });
+        const ground = w.feet;
+        physics.world.createCollider(RAPIER.ColliderDesc.cuboid(3, 0.1, 6).setTranslation(w.position.x, ground + 1.2, w.position.z + 7.5));
+        physics.step();
+        expect(w.slide()).toBe(true);
+        run(w, OnFootConfig.slide.seconds + 0.1, { forward: 1, run: true });
+        expect(['crouch', 'prone']).toContain(w.stance);
+        expect(w.feet).toBeLessThan(ground + 0.4);
+    }, 20_000);
+
     it('empty-handed it gets faster and faster, and stopping ends the sprint', () => {
         const { x, z, stand, run } = setup();
         const w = stand(x + 4, z);

@@ -63,7 +63,10 @@ export class PostProcessing {
         bloom.setSize = (w: number, h: number) => setSize.call(bloom, w / 2, h / 2);
         // Only what's brighter than the threshold blooms, and only by how much brighter (with a cap).
         // The stock filter passes the whole pixel: the hazy sky round a low sun (≈ 10–24× white) then
-        // bloomed into a white-out over half the screen. A broken pixel (a NaN) never blooms.
+        // bloomed into a white-out over half the screen. A broken pixel never blooms: neither a NaN nor
+        // an infinite one (the sun glinting off glass can be brighter than the buffer can hold). The blur
+        // would spread it over the whole screen, a black or white flash. Told by its bits: some graphics
+        // drivers assume there are no NaNs and drop isnan().
         const hp = (this.bloom as unknown as { materialHighPassFilter: THREE.ShaderMaterial }).materialHighPassFilter;
         hp.fragmentShader = /* glsl */ `
             precision highp float;
@@ -72,7 +75,8 @@ export class PostProcessing {
             varying vec2 vUv;
             void main() {
                 vec3 c = texture2D(tDiffuse, vUv).rgb;
-                if (any(isnan(c))) c = vec3(0.0);
+                uvec3 bits = floatBitsToUint(c) & 0x7f800000u;
+                if (bits.r == 0x7f800000u || bits.g == 0x7f800000u || bits.b == 0x7f800000u) c = vec3(0.0);
                 float v = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
                 // Soft knee, then a cap: a glow, never a flood.
                 float excess = max(v - luminosityThreshold, 0.0);
@@ -98,6 +102,9 @@ export class PostProcessing {
             .replace('varying vec2 vUv;', `varying vec2 vUv;
                 uniform float uSaturation, uContrast, uVignette, uSpeed;
                 uniform vec2 uTurn;
+                // The picture, without broken (NaN) or infinitely bright pixels.
+                float whole(float v) { return v >= 0.0 ? (v <= 1000.0 ? v : 1000.0) : 0.0; }
+                vec4 seenAt(vec2 uv) { vec4 c = texture2D(tDiffuse, uv); return vec4(whole(c.r), whole(c.g), whole(c.b), whole(c.a)); }
                 uniform vec3 uTint;
                 uniform highp sampler2D tAo, tDepth;
                 uniform float uAo;
@@ -164,11 +171,11 @@ export class PostProcessing {
                     // Street water is murky: it mirrors a duller picture than the sky it shows.
                     const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
                     col = mix(col, mix(vec3(dot(col, LUMA)), col, 0.45) * 0.8, amount);
-                    vec3 seen = min(texture2D(tDiffuse, at).rgb, vec3(4.0));
+                    vec3 seen = min(seenAt(at).rgb, vec3(4.0));
                     seen = mix(vec3(dot(seen, LUMA)), seen, 0.6);
                     return mix(col, seen, found * rim.x * rim.y * amount * min(0.85, fresnel * 1.2 + 0.03));
                 }`)
-            .replace('gl_FragColor = texture2D( tDiffuse, vUv );', `gl_FragColor = texture2D( tDiffuse, vUv );
+            .replace('gl_FragColor = texture2D( tDiffuse, vUv );', `gl_FragColor = seenAt(vUv);
                 float puddle = gl_FragColor.a - 1.0; // (TerrainMaterial draws puddles with alpha above 1)
                 gl_FragColor.a = 1.0;
                 float turning = length(uTurn);
@@ -178,12 +185,12 @@ export class PostProcessing {
                     float edge = uSpeed * smoothstep(0.24, 0.62, length(out2 * vec2(1.15, 0.8)));
                     // Turning the head: the sides smear along the turn, what's looked at stays sharp.
                     float side = smoothstep(0.1, 0.48, length((vUv - 0.5) * vec2(1.0, 0.7)));
-                    vec2 run = out2 * (0.17 * edge) + uTurn * side;
+                    vec2 run = out2 * (0.07 * edge) + uTurn * side;
                     if (dot(run, run) > 1e-7) {
                         // Each pixel starts at its own offset, so the few samples read as a smear, not as copies.
                         float at = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
                         vec3 sum = vec3(0.0);
-                        for (int i = 0; i < 8; i++) sum += min(texture2D(tDiffuse, vUv + uTurn * side * 0.5 - run * ((float(i) + at) / 8.0)).rgb, vec3(8.0));
+                        for (int i = 0; i < 8; i++) sum += min(seenAt(vUv + uTurn * side * 0.5 - run * ((float(i) + at) / 8.0)).rgb, vec3(8.0));
                         gl_FragColor.rgb = sum / 8.0;
                         puddle *= 1.0 - min(1.0, edge + side * turning * 25.0);
                     }

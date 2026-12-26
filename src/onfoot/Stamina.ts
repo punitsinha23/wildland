@@ -27,6 +27,13 @@ export class Stamina {
         this.sinceRun = Infinity;
     }
 
+    /** One quick effort (a slide). */
+    spend(share: number): void {
+        this.level = Math.max(0, this.level - share);
+        this.sinceRun = 0;
+        if (this.level <= 0) this.winded = true;
+    }
+
     /** Close to death: up to at least `level` again, whatever was left. */
     secondWind(level: number): void {
         this.level = Math.max(this.level, level);

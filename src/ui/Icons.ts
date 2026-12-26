@@ -122,6 +122,8 @@ const PATHS = {
            <circle cx="14.300" cy="13.500" r="1.300" fill="${SHADE}"/>`,
     // Camera / view mode.
     scope: `<circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1.500v6M12 16.500v6M1.500 12h6M16.500 12h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="1.5"/>`,
+    /** An eye: look around. */
+    eye: `<path d="M2 12.500C4.600 8 8 5.700 12 5.700s7.400 2.300 10 6.800c-2.600 4.500-6 6.800-10 6.800S4.600 17 2 12.500z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12.500" r="3.200" fill="currentColor"/>`,
     camera: `<path d="M3.5 7.5h4l1.6-2.2h5.8L16.5 7.5h4A1.5 1.5 0 0 1 22 9v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 18V9a1.5 1.5 0 0 1 1.5-1.5z" fill="currentColor"/>
              <circle cx="12" cy="13.2" r="4" fill="${SHADE}"/><circle cx="12" cy="13.2" r="2.3" fill="currentColor"/>`,
     // Zombie silhouettes for the guide. Runner: mid-sprint, arms reaching forward.

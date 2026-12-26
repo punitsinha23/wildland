@@ -5,6 +5,7 @@ import { BareHands, FOUND_GUN_IDS, FOUND_GUNS_MODEL, FootGuns, OnFootConfig, typ
 
 type Clip = 'draw' | 'fire' | 'reload';
 import { makeFlashlight, type Flashlight } from '@/onfoot/Flashlight';
+import { TorchConfig } from '@/onfoot/TorchBeam';
 
 interface Rig { gun: FootGun; root: THREE.Group; mixer: THREE.AnimationMixer; actions: Record<Clip, THREE.AnimationAction>; current: THREE.AnimationAction | null }
 
@@ -59,7 +60,9 @@ export class Hands {
     private lag = 0;
     /** The flashlight in the left hand (see placeTorch), whether it's on, and each gun's left hand to put it in. */
     private torch: Flashlight | null = null;
-    private torchOn = true;
+    private torchOn = false;
+    /** Off (0: on the belt, out of sight) … in the hand (1). */
+    private torchUp = 0;
     private leftHands = new Map<FootGunId, THREE.Object3D | null>();
 
     constructor(camera: THREE.PerspectiveCamera) {
@@ -93,7 +96,6 @@ export class Hands {
         makeFlashlight().then((f) => {
             f.object.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.frustumCulled = false; m.castShadow = false; this.upFront(m.material as THREE.Material); } });
             f.object.visible = false;
-            f.setOn(this.torchOn);
             this.holder.add(f.object);
             this.torch = f;
         }).catch((err) => console.warn('Flashlight model failed to load, carrying on without it:', err));
@@ -248,13 +250,10 @@ export class Hands {
     private swingSide = -1;
 
     /** How bright the torch is (0 = off). */
-    setTorch(level: number): void { this.glow.value = 0.3 * level * (this.torchOn ? 1 : 0.15); }
+    setTorch(level: number): void { this.glow.value = 0.3 * level * (0.15 + 0.85 * this.torchUp); }
 
-    /** The flashlight switched on or off (its lens lights up). */
-    setFlashlight(on: boolean): void {
-        this.torchOn = on;
-        this.torch?.setOn(on);
-    }
+    /** The flashlight on, in the hand; or off, back on the belt. */
+    setFlashlight(on: boolean): void { this.torchOn = on; }
 
     /**
      * The flashlight in the left hand: with a rifle or pistol, under the hand on the foregrip and along
@@ -265,7 +264,8 @@ export class Hands {
         if (!t) return;
         const id = this.shown === 'bare' ? null : this.gun?.id ?? null;
         const gun = id ? FootGuns[id] : null;
-        t.object.visible = !through && this.shown !== null;
+        t.object.visible = !through && this.shown !== null && this.torchUp > 0.02;
+        t.setOn(this.torchUp >= TorchConfig.on);
         if (!t.object.visible) return;
         let hand: THREE.Object3D | null = null;
         if (id && gun && !gun.melee && gun.rig === 'm4') { // (the pistol is held in one hand: its left hangs out of sight)
@@ -289,6 +289,9 @@ export class Hands {
             else t.object.position.set(-0.23, -0.31, -0.5); // (low in the off hand, under a one-handed gun or a blade)
             t.object.rotation.set(0.1, Math.PI + 0.1, 0.2);
         }
+        const away = 1 - THREE.MathUtils.smootherstep(this.torchUp, 0, 1); // up from the belt
+        t.object.position.y -= 0.32 * away;
+        t.object.rotation.x -= 0.9 * away;
     }
 
     /** Only the gun in use is in the scene: every joint of the others would be worked out each frame, seen or not. */
@@ -352,6 +355,7 @@ export class Hands {
 
     /** Per frame. `stride` is the step cycle (radians), `pace` 0 standing … 1 walking, more when running; `sprint` 0 … 1; `aim`: how far the scope is up to the eye, 0 … 1. */
     update(dt: number, stride: number, pace: number, yaw: number, time: number, sprint = 0, aim = 0): void {
+        this.torchUp = THREE.MathUtils.clamp(this.torchUp + (this.torchOn ? dt : -dt) / TorchConfig.drawSeconds, 0, 1);
         if (!this.shown) return;
         this.holder.visible = !this.unseen;
         this.lens.aspect = this.camera.aspect;

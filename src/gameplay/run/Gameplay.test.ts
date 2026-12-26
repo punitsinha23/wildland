@@ -2,7 +2,7 @@ import { isFoundGun } from '@/config/OnFootConfig';
 import { describe, it, expect } from 'vitest';
 import { TerrainGenerator } from '@/world/TerrainGenerator';
 import { pickupsInCell } from '@/gameplay/pickups/PickupPlacement';
-import { applyDamage, burnFuel, crashDamage, refill } from '@/gameplay/run/Survival';
+import { applyDamage, burnFuel, crashDamage, crashInjury, refill } from '@/gameplay/run/Survival';
 import { newRunStats } from '@/gameplay/run/RunStats';
 import { VehicleConfig } from '@/config/VehicleConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
@@ -137,5 +137,14 @@ describe('difficulty and pickups', () => {
         const solo = ids(medium), match = ids(medium * GameplayConfig.multiplayer.items);
         expect(match.length).toBeGreaterThan(solo.length * 1.6);
         for (const id of solo) expect(match).toContain(id); // same world, just more in it
+    });
+});
+
+describe('the person in a crash', () => {
+    it('is hurt, but only killed if the car is finished too', () => {
+        expect(crashInjury(0.2, 1, true, 0.1)).toBeCloseTo(0.2);
+        expect(crashInjury(0.2, 0.15, true, 0.1)).toBeCloseTo(0.05); // left with 10%
+        expect(crashInjury(0.2, 0.06, true, 0.1)).toBe(0);           // never gives any back
+        expect(crashInjury(0.2, 0.15, false, 0.1)).toBeCloseTo(0.2); // the car died: so may you
     });
 });

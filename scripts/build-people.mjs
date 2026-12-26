@@ -45,7 +45,7 @@ function frame(along, front) {
 }
 const FRONT = V(0, 0, 1), UP = V(0, 1, 0);
 /** Frames for a skeleton standing straight, arms out (T) or down and out (A). `J`: joint positions. */
-function uprightFrames(J) {
+export function uprightFrames(J) {
     const F = {}, dir = (a, b) => J[b].clone().sub(J[a]);
     for (const [p, next] of [['pelvis', 'spine'], ['spine', 'spine1'], ['spine1', 'chest'], ['chest', 'neck'], ['neck', 'head']]) F[p] = frame(p === 'pelvis' ? UP : dir(p, next), FRONT);
     F.head = frame(UP, FRONT);

@@ -151,6 +151,12 @@ describe('sharing cars', () => {
         const foot: FootState = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, vx: 0, vz: 0, grounded: true, aiming: false, dead: false, doorOpen: true, gun: 0, reload: -1, shots: 0, throws: 0, stance: 'crouch' };
         expect(unpackCar(packCar({ ...emptyCar(), foot }))!.foot).toEqual(foot);
     });
+    it('how a player on foot is standing, sliding too, arrives as it was', () => {
+        for (const stance of ['crouch', 'prone', 'slide'] as const) {
+            const foot: FootState = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, vx: 0, vz: 0, grounded: true, aiming: false, dead: false, gun: 0, reload: -1, shots: 0, throws: 0, stance };
+            expect(unpackCar(packCar({ ...emptyCar(), foot }))!.foot).toEqual(foot);
+        }
+    });
     it('a traded car arrives whole, and a garbled one not at all', () => {
         const car = { v: 'drifter', p: [1, 2, 3], q: [0, 0, 0, 1], h: 0.5, f: 0.25 };
         expect(readTrade(JSON.parse(JSON.stringify(car)))).toEqual(car);

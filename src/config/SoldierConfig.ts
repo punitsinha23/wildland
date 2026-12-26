@@ -2,7 +2,9 @@
 export const SoldierConfig = {
     /** Built by scripts/build-soldier.py. */
     model: 'models/soldier.glb',
-    brightness: 1.7,
+    /** His falls: built by scripts/build-soldier-moves.mjs. */
+    moves: 'models/soldier-moves.json',
+    brightness: 1.25,
     /** How much he's lit up inside a car by day. */
     cabLight: 0.85,
     /** Shooting from the passenger's seat: how far out of the window he goes (m, m, radians). */
@@ -22,18 +24,24 @@ export const SoldierConfig = {
     turnToAim: 24,
     /** Hands this far from the middle of a steering wheel (m). */
     wheelRadius: 0.19,
+    /** Where the flashlight hangs on his belt, from the hips (m: left, up, ahead). */
+    beltTorch: [0.13, 0.03, 0.165] as const,
     /** Leaning into the run: radians per m/s. */
-    lean: 0.045,
+    lean: 0.052,
     /** How far the chest turns side-on behind a rifle. */
     rifleStance: 0.42,
     /** Bigger drops or steps than this under a foot are ignored (m). */
     maxStep: 0.4,
     throwSeconds: 0.75,
-    fallSeconds: 0.9,
+    /** Until he's down and still (as long as the longest recorded fall). */
+    fallSeconds: 1.4,
     /** Crouching: how far the hips come down (m) and the body leans forward (radians). Lying down: the hips' height off the ground (m). */
     squat: 0.36,
     squatLean: 0.36,
     proneHips: 0.17,
+    /** Sliding: the hips' height, and how far he leans back (radians). */
+    slideHips: 0.22,
+    slideLean: 0.75,
     /** The gun comes up to the shoulder when you shoot, and stays up this long (s). */
     aimAfterShot: 1.6,
     /**
