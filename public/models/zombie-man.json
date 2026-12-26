@@ -4,7 +4,7 @@
  "bones": 16,
  "animTexture": {
   "width": 48,
-  "height": 1044,
+  "height": 970,
   "format": "RGBA half float"
  },
  "height": 1.95,
@@ -13,146 +13,198 @@
   {
    "name": "idle",
    "start": 0,
-   "frames": 49,
+   "frames": 98,
    "fps": 30,
-   "duration": 1.625,
+   "duration": 3.25,
    "loop": true
   },
   {
    "name": "idle",
-   "start": 49,
-   "frames": 49,
+   "start": 98,
+   "frames": 98,
    "fps": 30,
-   "duration": 1.625,
+   "duration": 3.25,
    "loop": true
   },
   {
    "name": "walk",
-   "start": 98,
+   "start": 196,
    "frames": 53,
    "fps": 30,
    "duration": 1.75,
    "loop": true,
-   "pace": 0.48
+   "pace": 0.49,
+   "steps": [
+    0.038,
+    0.528
+   ]
   },
   {
    "name": "walk",
-   "start": 151,
+   "start": 249,
    "frames": 66,
    "fps": 30,
    "duration": 2.2,
    "loop": true,
-   "pace": 0.33
+   "pace": 0.34,
+   "steps": [
+    0.258,
+    0.758
+   ]
   },
   {
    "name": "walk",
-   "start": 217,
+   "start": 315,
    "frames": 48,
    "fps": 30,
    "duration": 1.6,
    "loop": true,
-   "pace": 0.52
+   "pace": 0.53,
+   "steps": [
+    0.042,
+    0.521
+   ]
   },
   {
    "name": "run",
-   "start": 265,
-   "frames": 57,
+   "start": 363,
+   "frames": 59,
    "fps": 30,
-   "duration": 1.9,
+   "duration": 1.95,
    "loop": true,
-   "pace": 0.73
+   "pace": 0.72,
+   "steps": [
+    0.508,
+    0.966
+   ]
   },
   {
    "name": "run",
-   "start": 322,
-   "frames": 47,
+   "start": 422,
+   "frames": 45,
    "fps": 30,
-   "duration": 1.55,
+   "duration": 1.5,
    "loop": true,
-   "pace": 0.54
+   "pace": 0.57,
+   "steps": [
+    0.022,
+    0.533
+   ]
   },
   {
    "name": "run",
-   "start": 369,
-   "frames": 57,
+   "start": 467,
+   "frames": 59,
    "fps": 30,
-   "duration": 1.9,
+   "duration": 1.95,
    "loop": true,
-   "pace": 0.38
+   "pace": 0.37,
+   "steps": [
+    0.254,
+    0.763
+   ]
   },
   {
    "name": "run",
-   "start": 426,
-   "frames": 60,
+   "start": 526,
+   "frames": 54,
    "fps": 30,
-   "duration": 2,
+   "duration": 1.8,
    "loop": true,
-   "pace": 0.7
+   "pace": 0.78,
+   "steps": [
+    0.519,
+    0.963
+   ]
   },
   {
    "name": "sprint",
-   "start": 486,
+   "start": 580,
    "frames": 46,
    "fps": 30,
    "duration": 1.5333333015441895,
    "loop": true,
-   "pace": 4.61
+   "pace": 4.41,
+   "steps": [
+    0.043,
+    0.304,
+    0.543,
+    0.804
+   ]
   },
   {
    "name": "sprint",
-   "start": 532,
+   "start": 626,
    "frames": 46,
    "fps": 30,
    "duration": 1.5333333015441895,
    "loop": true,
-   "pace": 4.6
+   "pace": 4.66,
+   "steps": [
+    0.043,
+    0.304,
+    0.543,
+    0.804
+   ]
   },
   {
    "name": "sprint",
-   "start": 578,
+   "start": 672,
    "frames": 46,
    "fps": 30,
    "duration": 1.5333333015441895,
    "loop": true,
-   "pace": 4.61
+   "pace": 4.41,
+   "steps": [
+    0.043,
+    0.304,
+    0.543,
+    0.804
+   ]
   },
   {
    "name": "attack",
-   "start": 624,
-   "frames": 90,
+   "start": 718,
+   "frames": 38,
    "fps": 30,
-   "duration": 3,
-   "loop": true,
-   "pace": 0.01
+   "duration": 1.25,
+   "loop": true
   },
   {
    "name": "attack",
-   "start": 714,
-   "frames": 90,
+   "start": 756,
+   "frames": 45,
    "fps": 30,
-   "duration": 3,
-   "loop": true,
-   "pace": 0.01
+   "duration": 1.5,
+   "loop": true
+  },
+  {
+   "name": "attack",
+   "start": 801,
+   "frames": 38,
+   "fps": 30,
+   "duration": 1.25,
+   "loop": true
   },
   {
    "name": "fallBack",
-   "start": 804,
-   "frames": 90,
+   "start": 839,
+   "frames": 34,
    "fps": 30,
-   "duration": 2.9583332538604736,
+   "duration": 1.1,
    "loop": false
   },
   {
    "name": "fallBack",
-   "start": 894,
-   "frames": 90,
+   "start": 873,
+   "frames": 37,
    "fps": 30,
-   "duration": 2.9583332538604736,
+   "duration": 1.2,
    "loop": false
   },
   {
    "name": "fallForward",
-   "start": 984,
+   "start": 910,
    "frames": 30,
    "fps": 30,
    "duration": 0.9583333134651184,
@@ -160,7 +212,7 @@
   },
   {
    "name": "fallForward",
-   "start": 1014,
+   "start": 940,
    "frames": 30,
    "fps": 30,
    "duration": 0.9583333134651184,
@@ -200,7 +252,7 @@
   },
   "anim": {
    "offset": 336096,
-   "length": 200448,
+   "length": 186240,
    "type": "Uint16Array"
   }
  }

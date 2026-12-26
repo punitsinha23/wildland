@@ -25,9 +25,15 @@ export interface ZombieAsset {
     /** One or more ways to do each move (see `variant`). */
     clips: Record<ClipName, ZombieClip[]>;
     map: THREE.Texture;
+    /** Bumps (red, green) and roughness (blue), laid out like `map`; fetched when first wanted. */
+    loadDetail?: () => Promise<THREE.Texture>;
     height: number;
     /** Where its head is, to hit it and to take it off. */
     head: HeadInfo;
+    /** Its mouth in the rest pose (m): blood gathers round it. */
+    mouth: THREE.Vector3;
+    /** How much fresh blood goes on top of what its picture has (0…1). */
+    gore: number;
 }
 
 /** Which of a zombie's clips for a move goes with its `gait` (any whole number). */
@@ -40,6 +46,7 @@ interface Entry { offset: number; length: number }
 interface Meta {
     animTexture: { width: number; height: number };
     height: number;
+    length?: number;
     clips: ZombieClip[];
     layout: Record<'position' | 'normal' | 'uv' | 'skinIndex' | 'skinWeight' | 'index' | 'anim', Entry & { type: string }>;
 }
@@ -47,13 +54,13 @@ interface Meta {
 /** Zombies that share a picture share one copy of it. */
 const textures = new Map<string, Promise<THREE.Texture>>();
 
-function loadTexture(url: string): Promise<THREE.Texture> {
+function loadTexture(url: string, colour = true): Promise<THREE.Texture> {
     let texture = textures.get(url);
     if (!texture) {
         texture = new THREE.TextureLoader().loadAsync(url).then((map) => {
-            map.colorSpace = THREE.SRGBColorSpace;
+            if (colour) map.colorSpace = THREE.SRGBColorSpace;
             map.flipY = false; // glTF UVs: the image's top row is v = 0
-            map.anisotropy = 4;
+            map.anisotropy = colour ? 4 : 1; // bumps seen edge-on don't need the extra reads
             return map;
         });
         texture.catch(() => textures.delete(url)); // a later try may do better
@@ -63,7 +70,7 @@ function loadTexture(url: string): Promise<THREE.Texture> {
 }
 
 /** Load public/<base>.json + .bin and the texture. */
-export async function loadZombieAsset(base: string, texture: string): Promise<ZombieAsset> {
+export async function loadZombieAsset(base: string, texture: string, detail?: string, gore = 1): Promise<ZombieAsset> {
     const root = import.meta.env.BASE_URL;
     const [meta, bin, map] = await Promise.all([
         fetch(root + base + '.json').then((r) => { if (!r.ok) throw new Error(`${base}.json: HTTP ${r.status}`); return r.json() as Promise<Meta>; }),
@@ -96,5 +103,7 @@ export async function loadZombieAsset(base: string, texture: string): Promise<Zo
 
     const clips = {} as Record<ClipName, ZombieClip[]>;
     for (const c of meta.clips) (clips[c.name] ??= []).push(c);
-    return { geometry, animTexture, clips, map, height: meta.height, head };
+    return { geometry, animTexture, clips, map, gore, loadDetail: detail ? () => loadTexture(root + detail, false) : undefined, height: meta.height, head,
+        // A person's is below and in front of the skull's middle; a dog's (longer than it's tall) is out along the snout.
+        mouth: meta.length && meta.length > meta.height ? head.centre.clone().add(new THREE.Vector3(0, -0.05, 0.1)) : head.neck.clone().add(new THREE.Vector3(0, 0.07, 0.11)) };
 }

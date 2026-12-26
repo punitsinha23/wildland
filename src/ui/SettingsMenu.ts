@@ -125,6 +125,7 @@ export class SettingsMenu extends Layer {
             this.check('Contact shadows (needs bloom & grading)', () => s.ambientOcclusion, (v) => { s.ambientOcclusion = v; this.changed(true); }),
             this.check('Reflections & sun rays (needs bloom & grading)', () => s.lightEffects, (v) => { s.lightEffects = v; this.changed(true); }),
             this.check('Detailed ground', () => s.groundDetail, (v) => { s.groundDetail = v; this.changed(true); }),
+            this.check('Detailed zombies', () => s.zombieDetail, (v) => { s.zombieDetail = v; this.changed(true); }),
             this.check('Wheel dust', () => s.dust, (v) => { s.dust = v; this.changed(true); }),
             this.check('Rain showers', () => s.weather, (v) => { s.weather = v; this.changed(); }),
         );
@@ -138,6 +139,8 @@ export class SettingsMenu extends Layer {
         const invert = this.check('Invert camera up/down', () => s.invertCameraY, (v) => { s.invertCameraY = v; this.changed(); });
         const footView = this.select_('View on foot', [['third', 'Third person (over the shoulder)'], ['first', 'First person']],
             () => s.footView, (v) => { s.footView = v as 'third' | 'first'; this.changed(); });
+        const headMotion = this.range('First-person head sway & blur', 0, 1.5, 0.1, () => s.headMotion, (v) => { s.headMotion = v; },
+            (v) => (v ? `${Math.round(v * 100)}%` : 'Off'), false);
         // Touch: no keys to rebind, and the gun always aims itself (both thumbs are driving).
         const tips = this.check('Tips for new players', () => s.tips, (v) => { s.tips = v; this.changed(); });
         const tipsAgain = h('div', { style: 'margin-top:10px;text-align:right' },
@@ -145,10 +148,11 @@ export class SettingsMenu extends Layer {
         if (isTouchDevice()) {
             const size = this.range('Button size', 0.8, 1.3, 0.05, () => s.touchSize, (v) => { s.touchSize = v; }, (v) => `${Math.round(v * 100)}%`, false);
             const arrange = this.row('On-screen buttons', h('button', { class: 'btn small', onclick: () => this.onArrange() }, 'Arrange buttons'));
-            return h('div', {}, footView, invert, lookSpeed, arrange, size, tips, tipsAgain);
+            return h('div', {}, footView, headMotion, invert, lookSpeed, arrange, size, tips, tipsAgain);
         }
         return h('div', {},
             footView,
+            headMotion,
             invert,
             this.select_('Gun aiming', [['auto', 'Automatic (nearest zombie ahead)'], ['manual', 'Manual (where the camera looks)']],
                 () => s.aimMode, (v) => { s.aimMode = v as 'auto' | 'manual'; this.changed(); }),

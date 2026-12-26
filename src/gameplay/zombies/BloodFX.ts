@@ -49,7 +49,7 @@ export class BloodFX {
         const dropGeo = new THREE.PlaneGeometry(1, 1);
         dropGeo.setAttribute('aLook', this.dropLook = look(MAX_DROPS));
         this.dropMesh = new THREE.InstancedMesh(dropGeo,
-            cells(new THREE.MeshLambertMaterial({ color: 0x650706, map: flyTexture(), transparent: true, depthWrite: false }), 4, 1, true), MAX_DROPS);
+            cells(new THREE.MeshLambertMaterial({ color: 0x7c0806, map: flyTexture(), transparent: true, depthWrite: false }), 4, 1, true), MAX_DROPS);
         this.dropMesh.renderOrder = 2;
 
         this.chunkMesh = new THREE.InstancedMesh(lump(), new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0 }), MAX_CHUNKS);
@@ -85,11 +85,20 @@ export class BloodFX {
         else this.mark('splat', x, z, 3, 3);
     }
 
-    /** A bullet that didn't kill: a short spurt out of the far side, a few drops on the ground. */
+    /**
+     * A bullet going into flesh at (x, y, z), flying along (dx, dz): it bursts back out of the hole, at whoever
+     * fired (the side they can see), and more sprays out of the far side and onto the ground behind.
+     */
     wound(x: number, y: number, z: number, dx: number, dz: number): void {
-        this.burst(x, y, z, dx, dz, { drops: 16, push: 3.2, wide: 0.8, up: 1.2, height: 0.05, size: 0.022 });
-        this.mist(x + dx * 0.15, y, z + dz * 0.15, dx * 1.2, dz * 1.2, 3, 0.28);
-        this.mark('splat', x + dx * 0.9, z + dz * 0.9, 0.5 + Math.random() * 0.4);
+        const k = this.drops.length > 450 ? 0.4 : 1; // buckshot, a long burst: each hit adds less
+        const nx = x - dx * 0.08, nz = z - dz * 0.08;
+        this.burst(nx, y, nz, -dx, -dz, { drops: 26 * k, push: 2.2, wide: 1.3, up: 1.9, height: 0.06, size: 0.034 });
+        this.mist(nx - dx * 0.1, y, nz - dz * 0.1, -dx * 0.9, -dz * 0.9, Math.ceil(6 * k), 0.36);
+        this.burst(x + dx * 0.35, y, z + dz * 0.35, dx, dz, { drops: 28 * k, push: 4.8, wide: 1.2, up: 1.7, height: 0.08, size: 0.034 });
+        this.mist(x + dx * 0.4, y, z + dz * 0.4, dx * 1.8, dz * 1.8, Math.ceil(4 * k), 0.4);
+        if (k === 1) this.bits(x + dx * 0.3, y, z + dz * 0.3, dx, dz, 2, 3, 0.03, 0.1);
+        this.mark('spray', x + dx * 1.5, z + dz * 1.5, 0.7 + Math.random() * 0.4, 1.3 + Math.random() * 0.7, Math.atan2(dx, dz));
+        if (k === 1) this.mark('splat', x + dx * 0.2, z + dz * 0.2, 0.45 + Math.random() * 0.4);
     }
 
     /** A head shot off at (x, y, z) by a bullet flying along (dx, dz): most of it goes out of the far side. */
@@ -187,7 +196,7 @@ export class BloodFX {
             if (d.mist) {
                 _right.crossVectors(UP, _toEye).normalize();
                 long = thick = d.size * (0.35 + 1.1 * Math.sqrt(t));
-                alpha = 0.5 * (1 - t) * Math.min(1, t * 12) * Math.min(1, away / 1.2);
+                alpha = 0.62 * (1 - t) * Math.min(1, t * 12) * Math.min(1, away / 1.2);
             } else {
                 // Along its flight, as it looks from here.
                 _right.copy(_vel).addScaledVector(_toEye, -_vel.dot(_toEye));

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { VegetationAsset, VegetationPart } from '@/world/VegetationAssets';
 import { VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
+import { logPieces } from '@/physics/LogShapes';
 import { Palette } from '@/world/TerrainPalette';
 import { CROWN_LIGHT, DYING_COLOR, LEAF_CUT, TIRED_LEAVES, TreeImposters } from '@/world/TreeImposters';
 
@@ -192,6 +193,11 @@ export class Vegetation {
         if (dying) mat.customProgramCacheKey = () => 'dying-leaves';
         this.treeMaterials.set(key, mat);
         return mat;
+    }
+
+    /** The solid pieces of each log model, in the order they're picked. */
+    logShapes(): Float32Array[][] {
+        return this.near[VegCategory.Log].map((a) => a.parts.flatMap((p) => logPieces(p.geometry.getAttribute('position').array)));
     }
 
     /** From ChunkManager: a chunk's vegetation arrived (or was unloaded when data is null). */

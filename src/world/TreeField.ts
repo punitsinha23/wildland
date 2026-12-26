@@ -1,5 +1,5 @@
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
-import { placeVegetation, VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
+import { placeVegetation, trunkRadius, VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
 import type { Obstacle } from '@/world/Houses';
 
 /** Trees live in a grid this big (m) for cheap nearest-tree queries. */
@@ -77,7 +77,7 @@ export class TreeField {
             if (data[i + 7] > treeDensity) continue; // hidden by the density setting
             const x = baseX + data[i + 2], z = baseZ + data[i + 4];
             // Matches the collider radius in addVegetationColliders (sz = tree height).
-            const r = Math.min(0.5, Math.max(0.2, data[i + 6] * 0.03));
+            const r = trunkRadius(data[i + 6]);
             const key = this.key(Math.floor(x / CELL), Math.floor(z / CELL));
             let cell = this.cells.get(key);
             if (!cell) this.cells.set(key, cell = []);

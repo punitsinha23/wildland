@@ -55,7 +55,7 @@ function boot() {
         // Each kind of zombie loads on its own: if one fails, the others still come.
         Promise.all(ZOMBIE_TYPES.map((t) => {
             const c = GameplayConfig.zombieTypes[t];
-            return loadZombieAsset(c.model, c.texture)
+            return loadZombieAsset(c.model, c.texture, 'detail' in c ? c.detail : undefined, 'gore' in c ? c.gore : 1)
                 .then((a) => [t, a] as const)
                 .catch((err) => { console.warn(`Zombie "${t}" failed to load, continuing without it:`, err); return [t, undefined] as const; });
         })).then((list) => Object.fromEntries(list.filter(([, a]) => a)) as Assets["zombieAssets"]),

@@ -88,6 +88,7 @@ import { LookControls } from '@/onfoot/LookControls';
 import { Stamina } from '@/onfoot/Stamina';
 import { NearDeath } from '@/onfoot/NearDeath';
 import { Walker, type Stance } from '@/onfoot/Walker';
+import { HeadMotion } from '@/onfoot/HeadMotion';
 import { ShoulderCam } from '@/onfoot/ShoulderCam';
 import { Soldier } from '@/onfoot/Soldier';
 import { SoldierConfig } from '@/config/SoldierConfig';
@@ -415,6 +416,7 @@ export class Game {
     /** Multiplayer guest: how many zombies the host last said are clawing at us. */
     private netAttackers = 0;
     private shoulder = new ShoulderCam();
+    private head = new HeadMotion();
     /** Seconds since the last shot on foot: the gun stays up for a moment. */
     private sinceFootShot = Infinity;
     /** Carried in the hand at night. On only while the car's headlights are off, so there's never more than one spotlight. */
@@ -469,6 +471,7 @@ export class Game {
             this.vegetation = new Vegetation(this.scene, this.renderer, o.vegetationAssets, this.world.origin, WorldConfig.chunkSize, {
                 treeRadius: s.treeRadius, detailRing: WorldConfig.vegetationDetailRing, fullTrees: WorldConfig.fullTreeDistance, treeDensity: s.treeDensity, castShadows: s.vegetationShadows,
             });
+            this.world.chunks.logShapes = this.vegetation.logShapes();
             this.world.chunks.onVegetation = (cx, cz, data) => this.vegetation!.setChunk(cx, cz, data);
         }
         this.treeField = new TreeField(this.world.generator, WorldConfig.chunkSize);
@@ -973,6 +976,7 @@ export class Game {
         this.weather.enabled = s.weather;
 
         // Graphics changes rebuild chunks, shadow maps and render targets: only do it when something changed.
+        this.zombies?.setDetail(s.zombieDetail);
         const key = JSON.stringify([s.resolutionScale, s.viewRadius, s.shadowMapSize, s.grassRadius, s.treeDensity,
             s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare, s.ambientOcclusion, s.antialiasing, s.groundDetail, s.lightEffects]);
         if (key === this.graphicsKey) return;
@@ -2936,6 +2940,7 @@ export class Game {
             this.walker.render(this.time.alpha, dt, this.camera, 1 + (this.scopeZoom() - 1) * this.scope);
             this.audio?.setBreathing(this.stamina.breathing);
             this.showSoldier(this.walker, dt);
+            this.moveHead(this.walker, playing);
             this.followCam.applyShake(dt);
             this.hands.update(dt, this.walker.stride, this.walker.grounded ? this.walker.speed / OnFootConfig.walkSpeed : 0, this.walker.yaw, this.time.elapsedReal, this.walker.sprint, this.scope);
         } else this.followCam.update(this.time.frameDt, this.vehicle.root.position, this.vehicle.root.quaternion, this.vehicle.physics.speed);
@@ -3156,6 +3161,14 @@ export class Game {
             );
         }
 
+        // Speed blur: nothing below 45 km/h, all of it from 130; boosting adds to it. (Less motion asked for in the system: none.)
+        const driving = playing && !this.walker && !this.followCam.reducedMotion, pace = Math.abs(this.vehicle.physics.speed);
+        const blur = driving ? Math.min(1, THREE.MathUtils.smoothstep(pace, 12.5, 36) * (this.vehicle.physics.boosting ? 1.25 : 1)) : 0;
+        // On foot, through your own eyes: a sprint streaks the edges a little, and a turn of the head smears the sides.
+        const head = playing ? this.headAmount : 0, sprint = this.walker ? this.walker.sprint * OnFootConfig.head.sprintBlur * Math.min(1, head) : 0;
+        this.post.speedBlur += (blur + sprint - this.post.speedBlur) * (driving || sprint > 0 ? 1 - Math.exp(-5 * this.time.realDt) : 1);
+        const tall = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)), smear = OnFootConfig.head.blur * head / tall;
+        this.post.turnBlur.set(this.head.swing.x * smear / this.camera.aspect, -this.head.swing.y * smear).clampLength(0, 0.07);
         this.post.fading = this._state === 'menu' ? 0 : this.nearDeath.level;
         this.post.setTimeOfDay(light, this.dayNight.state.golden, gloom);
         const day = this.dayNight.state;
@@ -3323,6 +3336,26 @@ export class Game {
             x: w.position.x, y: w.feet, z: w.position.z, yaw: w.yaw, pitch: w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded,
             gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOn, stance: w.stance,
         });
+    }
+
+    /** First person: how much the head moves now (none over the shoulder, little through the sights). */
+    private get headAmount(): number {
+        if (!this.walker || this.ridden || this.down || this.followCam.reducedMotion) return 0;
+        const eyes = 1 - Math.min(1, this.shoulder.distance / 0.5);
+        return this.settings.headMotion * eyes * (1 - (1 - OnFootConfig.head.aimed) * this.scope);
+    }
+
+    /** First person: the camera leans, steps and breathes with the body (see HeadMotion). */
+    private moveHead(w: Walker, playing: boolean): void {
+        const amount = this.headAmount;
+        if (playing) {
+            w.going(_to);
+            this.head.update(this.time.realDt, {
+                yaw: w.yaw, pitch: w.pitch, stride: w.stride, pace: w.grounded ? w.speed / OnFootConfig.walkSpeed : 0,
+                aside: _to.z * Math.sin(w.yaw) - _to.x * Math.cos(w.yaw), grounded: w.grounded, breath: this.stamina.breathing, amount,
+            });
+        }
+        if (amount > 0) this.head.apply(this.camera);
     }
 
     /**
@@ -3507,6 +3540,7 @@ export class Game {
         if (this._state === 'playing') this.speak('outside');
         this.followCam.enabled = false;
         this.shoulder.snap(this.settings.footView === 'third');
+        this.head.reset();
         this.soldier.reset(yaw);
         this.sinceFootShot = Infinity;
         if (this.firearms.holstered) this.hands.bare();
@@ -4047,7 +4081,7 @@ export class Game {
                 }
             } else {
                 const r = emptyReport();
-                for (const h of hits) for (let n = 0; n < gun.damage; n++) zs.shoot(h.handle, eye.x, eye.z, this.zctx!, r, h.head, n === 0 ? gun.hit : unshoved(gun.hit));
+                for (const h of hits) for (let n = 0; n < gun.damage; n++) zs.shoot(h.handle, eye.x, eye.z, this.zctx!, r, h.head, n === 0 ? gun.hit : unshoved(gun.hit), eye.clone().addScaledVector(dir, h.distance));
                 this.handleZombieReport(r);
             }
         } else if (wall) {

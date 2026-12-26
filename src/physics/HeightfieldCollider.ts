@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
-import { VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
+import { trunkRadius, VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
 
 /**
  * A fixed body with a heightfield collider for one terrain chunk.
@@ -23,7 +23,8 @@ export function createHeightfieldBody(physics: PhysicsWorld, heights: Float32Arr
 
 /**
  * Solid obstacles for one chunk's vegetation, attached to the chunk's terrain body:
- * tree trunks (cylinders), big rocks (balls — the wheels ride over them) and logs (boxes).
+ * tree trunks (cylinders), big rocks (balls — the wheels ride over them) and logs (`logs`: the pieces of each log model,
+ * see LogShapes; a plain box without them).
  * Small rocks and saplings are left out so the car isn't stopped by every pebble.
  *
  * `near` must say whether the chunk is drawn at full detail (Vegetation's detailRing).
@@ -31,7 +32,7 @@ export function createHeightfieldBody(physics: PhysicsWorld, heights: Float32Arr
  * must not be solid, or the car hits trees that are not on screen.
  */
 export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.RigidBody, vegetation: Float32Array, size: number,
-    treeDensity = 1, near = true): RAPIER.Collider[] {
+    treeDensity = 1, near = true, logs: Float32Array[][] = []): RAPIER.Collider[] {
     const added: RAPIER.Collider[] = [];
     const half = size / 2;
     for (let i = 0; i < vegetation.length; i += VEG_STRIDE) {
@@ -45,13 +46,22 @@ export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.Rigid
         const rot = vegetation[i + 5], sz = vegetation[i + 6];
         let desc: RAPIER.ColliderDesc | null = null;
         if (cat === VegCategory.Broadleaf || cat === VegCategory.Conifer || cat === VegCategory.Bare) {
-            const radius = Math.min(0.5, Math.max(0.2, sz * 0.03));
+            const radius = trunkRadius(sz);
             const halfHeight = Math.min(4, sz * 0.35);
             desc = RAPIER.ColliderDesc.cylinder(halfHeight, radius).setTranslation(x, y + halfHeight, z);
         } else if (cat === VegCategory.Rock && sz > 0.9) {
             desc = RAPIER.ColliderDesc.ball(sz * 0.38).setTranslation(x, y + sz * 0.12, z);
         } else if (cat === VegCategory.Log) {
             const q = { x: 0, y: Math.sin(rot / 2), z: 0, w: Math.cos(rot / 2) };
+            // The same model Vegetation picks for it.
+            const pieces = logs[Math.min(logs.length - 1, Math.floor(vegetation[i + 1] * logs.length))];
+            if (pieces) {
+                for (const p of pieces) {
+                    const piece = RAPIER.ColliderDesc.convexHull(p.map((v) => v * sz));
+                    if (piece) added.push(physics.world.createCollider(piece.setTranslation(x, y, z).setRotation(q).setFriction(0.8), body));
+                }
+                continue;
+            }
             desc = RAPIER.ColliderDesc.cuboid(sz * 0.5, 0.22, 0.25).setTranslation(x, y + 0.22, z).setRotation(q);
         }
         if (desc) added.push(physics.world.createCollider(desc.setFriction(0.8), body));

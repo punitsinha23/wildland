@@ -4,6 +4,29 @@ import { variant, type ClipName, type ZombieAsset } from '@/gameplay/zombies/Zom
 /** Parts of the texture less solid than this are holes. */
 const CUTOUT = 0.4;
 
+/** 32³ random values, smoothed by the GPU's own filtering and repeating: noise for one texture read. */
+let grain: THREE.Data3DTexture | undefined;
+function noise(): THREE.Data3DTexture {
+    if (!grain) {
+        const n = 32, data = new Uint8Array(n ** 3);
+        let s = 1;
+        for (let i = 0; i < data.length; i++) { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; data[i] = s >>> 24; }
+        grain = new THREE.Data3DTexture(data, n, n, n);
+        grain.format = THREE.RedFormat;
+        grain.minFilter = grain.magFilter = THREE.LinearFilter;
+        grain.wrapS = grain.wrapT = grain.wrapR = THREE.RepeatWrapping;
+        grain.needsUpdate = true;
+    }
+    return grain;
+}
+
+/** Stands in for a detail texture until it has loaded: smooth, and as rough as plain skin. */
+let flat: THREE.DataTexture | undefined;
+function flatDetail(): THREE.DataTexture {
+    if (!flat) { flat = new THREE.DataTexture(new Uint8Array([128, 128, 200, 255]), 1, 1); flat.needsUpdate = true; }
+    return flat;
+}
+
 /**
  * Draws every zombie in ONE instanced draw call (plus one for the shadow map).
  *
@@ -45,6 +68,17 @@ export class ZombieRenderer {
         this.mesh.count = 0;
         this.mesh.setColorAt(0, new THREE.Color()); // creates instanceColor
         scene.add(this.mesh);
+    }
+
+    /** Bumps, wetness and fresh blood (if this kind has a detail texture), or plain colour. */
+    setDetail(on: boolean): void {
+        const material = this.mesh.material as THREE.MeshStandardMaterial, load = this.asset.loadDetail;
+        if (!load || on === !!material.normalMap) return;
+        material.normalMap = on ? flatDetail() : null; // the shader is built now, not when the picture arrives
+        material.normalScale.set(1.3, -1.3); // glTF UVs run down the image
+        material.needsUpdate = true;
+        if (on) load().then((t) => { if (material.normalMap) material.normalMap = t; })
+            .catch((err) => console.warn('Zombie detail texture failed to load, continuing without it:', err));
     }
 
     /** Write one instance. `time` in seconds into `clip`, done the way that goes with its `gait`; optional cross-fade from another clip. */
@@ -116,6 +150,8 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
     material.onBeforeCompile = (shader) => {
         shader.uniforms.uAnim = { value: asset.animTexture };
         shader.uniforms.uNeck = { value: asset.head.neck };
+        shader.uniforms.uMouth = { value: new THREE.Vector4(asset.mouth.x, asset.mouth.y, asset.mouth.z, asset.gore) };
+        shader.uniforms.uNoise = { value: noise() };
         shader.vertexShader = shader.vertexShader
             .replace('#include <skinning_pars_vertex>', /* glsl */ `
                 #include <skinning_pars_vertex>
@@ -126,6 +162,7 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
                 attribute float aHead;
                 varying vec3 vRest;
                 varying vec2 vHead;
+                flat varying float vSeed;
                 mat4 zBone(float row, float bone) {
                     int x = int(bone) * 3, y = int(row);
                     vec4 r0 = texelFetch(uAnim, ivec2(x, y), 0);
@@ -149,6 +186,10 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
             .replace('#include <begin_vertex>', /* glsl */ `
                 #include <begin_vertex>
                 vRest = position;
+                vSeed = 0.0;
+                #ifdef USE_INSTANCING_COLOR
+                    vSeed = fract(dot(instanceColor.rgb, vec3(37.0, 71.0, 113.0))); // its tint never changes, so neither do its stains
+                #endif
                 vHead = vec2(aHead, aFrames.w);
                 transformed = (zSkin * vec4(transformed, 1.0)).xyz;
                 if (aHead < 0.0 && aFrames.w < 0.5) transformed = vec3(0.0); // the torn neck: nothing to see yet`);
@@ -156,8 +197,13 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
             .replace('#include <common>', /* glsl */ `
                 #include <common>
                 uniform vec3 uNeck;
+                #ifdef USE_NORMALMAP
+                    uniform mediump sampler3D uNoise;
+                    uniform vec4 uMouth;
+                #endif
                 varying vec3 vRest;
                 varying vec2 vHead;
+                flat varying float vSeed;
                 float zHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
                 float zNoise(vec3 p) {
                     vec3 i = floor(p), f = fract(p);
@@ -168,6 +214,26 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
             .replace('#include <map_fragment>', /* glsl */ `
                 #include <map_fragment>
                 float zBlood = 0.0;
+                #ifdef USE_NORMALMAP
+                    vec3 zDetail = texture2D(normalMap, vNormalMapUv).xyz; // read once, for the bumps and the roughness
+                    float zWet = 0.0;
+                    float zGrey = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+                    // (Not on the eyes: the smoothest thing there is in the detail texture.)
+                    if (zDetail.b > 0.18 && dot(vViewPosition, vViewPosition) < 1600.0) { // too small to see beyond 40 m
+                        vec3 q = vRest + vSeed * 19.0;
+                        float fine = texture(uNoise, q.yzx * 1.5 + q.zxy * 1.1).r; // (askew, so its grid doesn't show)
+                        float n = texture(uNoise, q * 0.3).r * 0.6 + texture(uNoise, q.zxy * 0.8 - q * 0.35).r * 0.25 + fine * 0.15;
+                        // It has been eating: round the mouth, and down the front in runs.
+                        vec3 m = vRest - uMouth.xyz;
+                        float mouth = 1.0 - smoothstep(0.02, 0.09, length(m));
+                        float runs = texture(uNoise, vec3(q.x * 1.4, q.y * 0.1, q.z * 1.4)).r;
+                        float bib = smoothstep(-0.5, 0.0, m.y) * step(m.y, 0.0) * smoothstep(0.16, 0.03, abs(m.x)) * smoothstep(-0.16, -0.04, m.z);
+                        zWet = smoothstep(0.59, 0.72, n + (mouth * 0.2 + bib * runs * 0.3) * uMouth.w - (1.0 - uMouth.w) * 0.05);
+                        // Thin at the edges and dark where it's thick, with the skin or cloth still showing through.
+                        vec3 blood = mix(vec3(0.13, 0.007, 0.005), vec3(0.03, 0.002, 0.002), fine) * (0.45 + 3.0 * zGrey);
+                        diffuseColor.rgb = mix(diffuseColor.rgb, blood, zWet * 0.85);
+                    }
+                #endif
                 if (vHead.y > 0.5) {
                     if (vHead.x > 0.5 + 0.35 * (zNoise(vRest * 90.0) - 0.5)) discard; // a ragged edge
                     if (vHead.x < 0.0) {
@@ -186,7 +252,16 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
                 }`)
             .replace('#include <roughnessmap_fragment>', /* glsl */ `
                 #include <roughnessmap_fragment>
-                roughnessFactor = mix(roughnessFactor, 0.5, zBlood);`);
+                #ifdef USE_NORMALMAP
+                    roughnessFactor = mix(0.35 + 0.65 * zDetail.b, 0.3, zWet);
+                #endif
+                roughnessFactor = mix(roughnessFactor, 0.5, zBlood);`)
+            .replace('#include <normal_fragment_maps>', /* glsl */ `
+                #ifdef USE_NORMALMAP
+                    vec2 zBump = zDetail.xy * 2.0 - 1.0;
+                    float zUp = sqrt(max(0.0, 1.0 - dot(zBump, zBump)));
+                    normal = normalize(tbn * vec3(zBump * normalScale * (1.0 - 0.6 * zWet), zUp)); // blood fills the pores
+                #endif`);
     };
     // Distinct program cache key from the unpatched built-in material.
     material.customProgramCacheKey = () => (normals ? 'zombie-skin' : 'zombie-skin-depth');

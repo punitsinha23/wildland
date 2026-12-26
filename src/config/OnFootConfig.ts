@@ -46,7 +46,7 @@ export type ShotCut = 'rifle' | 'pistol' | 'ak47' | 'scar' | 'g36' | 'semi' | 'g
  * how many more zombies behind the first the bullet goes on through. `behead`: whatever it kills loses its head.
  */
 export interface ZombieHit { push: number; stagger: number; throw: number; lift: number; pierce?: number; behead?: boolean }
-export const DEFAULT_HIT: ZombieHit = { push: 0.25, stagger: 0.35, throw: 3.2, lift: 1.2 };
+export const DEFAULT_HIT: ZombieHit = { push: 0.25, stagger: 0.35, throw: 6, lift: 2.8 };
 
 export interface GunRecoil {
     climb: number;
@@ -185,16 +185,16 @@ const melee = (name: string, damage: number, rate: number, range: number, hit: Z
 /** How the kinds of gun hit (see ZombieHit). */
 const HITS = {
     /** Heavier rounds: a harder shove. */
-    rifle: { push: 0.4, stagger: 0.45, throw: 4, lift: 1.4 },
+    rifle: { push: 0.4, stagger: 0.45, throw: 6.5, lift: 3 },
     /** A stream of them: what it hits can't come on. */
-    pinning: { push: 0.3, stagger: 0.7, throw: 4, lift: 1.3 },
+    pinning: { push: 0.3, stagger: 0.7, throw: 6, lift: 2.8 },
     /** A marksman's round goes through one zombie into the next. */
-    marksman: { push: 0.6, stagger: 0.6, throw: 5, lift: 1.5, pierce: 1 },
+    marksman: { push: 0.6, stagger: 0.6, throw: 7, lift: 3, pierce: 1 },
     /** A hand cannon: knocked off its feet. */
-    magnum: { push: 1.1, stagger: 1, throw: 6.5, lift: 2 },
+    magnum: { push: 1.1, stagger: 1, throw: 8, lift: 3.1 },
     /** Per pellet: together they stop it dead and throw it across the street. */
-    buckshot: { push: 0.3, stagger: 0.5, throw: 8, lift: 2.5 },
-    sniper: { push: 0.8, stagger: 0.8, throw: 6, lift: 1.6, pierce: 2 },
+    buckshot: { push: 0.3, stagger: 0.5, throw: 9, lift: 3.2 },
+    sniper: { push: 0.8, stagger: 0.8, throw: 8, lift: 3, pierce: 2 },
     /** Through a whole line of them, and what it kills comes apart. */
     antiMaterial: { push: 1.5, stagger: 1.2, throw: 9, lift: 2.6, pierce: 4, behead: true },
     blunt: { push: 1.2, stagger: 1, throw: 5, lift: 1.6 },
@@ -292,6 +292,17 @@ export const OnFootConfig = {
     /** Deepest water you can wade into (m above the feet). */
     wadeDepth: 1.1,
     fov: 70,
+    /**
+     * First person: how the head moves on top of where you look (radians; see HeadMotion). Turning, it
+     * leans `lean` and trails `trail` per rad/s, up to the max, on a spring that overshoots; `strafe`: lean
+     * per m/s sideways; `landing`: how hard it nods. `step`: per footstep, `side` in m. Looking through
+     * the sights leaves `aimed` of it. `blur`: seconds of the turn smeared at the sides; `sprintBlur`: 0…1 at full sprint.
+     */
+    head: {
+        lean: 0.008, maxLean: 0.032, trail: 0.0035, maxTrail: 0.012, strafe: 0.0022, landing: 0.45,
+        stiffness: 130, damping: 8, breath: 0.0022, step: { nod: 0.0022, roll: 0.0055, side: 0.014 },
+        aimed: 0.15, blur: 0.02, sprintBlur: 0.35,
+    },
     /** The hands are drawn with their own, narrower view so they don't look stretched. */
     handsFov: 55,
     /** Getting out: the car must be slower than this (m/s). Getting in: this close to its side (m). */

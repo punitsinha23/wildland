@@ -276,11 +276,12 @@ describe('turning at speed', () => {
     beforeAll(async () => { await RAPIER.init(); });
 
     for (const def of Vehicles) {
-        it(`${def.name} turns a quarter circle at 100 km/h in about 2–3 s, and stays upright`, () => {
+        it(`${def.name} turns a quarter circle at 100 km/h in about 3–4 s (not a crawl, not a snap), and stays upright`, () => {
             const on = quarterTurn(vehicleConfig(def), 100);
             const off = quarterTurn({ ...vehicleConfig(def), cornering: undefined as never }, 100);
             console.log(`${def.id}: quarter turn at 100 km/h ${on.t.toFixed(2)} s (without the assist ${off.t.toFixed(2)} s), min uprightness ${on.minUp.toFixed(2)}, ${on.kmh.toFixed(0)} km/h after`);
-            expect(on.t).toBeLessThan(3.2);
+            expect(on.t).toBeLessThan(3.8);
+            expect(on.t).toBeGreaterThan(2.8);
             expect(on.t).toBeLessThan(off.t * 0.75);
             expect(on.minUp).toBeGreaterThan(0.8);
         });

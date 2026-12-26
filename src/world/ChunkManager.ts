@@ -69,6 +69,8 @@ export class ChunkManager {
     viewRadius: number;
     /** Overrides `meshBudgetMs` (e.g. more time per frame while a loading screen hides the hitches). */
     loadBudgetMs: number | null = null;
+    /** Set with onVegetation: the solid pieces of each log model it draws. */
+    logShapes: Float32Array[][] = [];
     /** Called when a chunk's vegetation becomes known, and when the chunk is unloaded (data = null). */
     onVegetation?: (cx: number, cz: number, data: Float32Array | null) => void;
 
@@ -227,7 +229,7 @@ export class ChunkManager {
             const near = c.ring <= detail;
             if (c.vegNear === near) continue;
             for (const col of c.vegColliders ?? []) this.physics.world.removeCollider(col, false);
-            c.vegColliders = addVegetationColliders(this.physics, c.body, c.vegetation, this.config.chunkSize, this.treeDensity, near);
+            c.vegColliders = addVegetationColliders(this.physics, c.body, c.vegetation, this.config.chunkSize, this.treeDensity, near, this.logShapes);
             c.vegNear = near;
         }
         // Rebuild the job queue, nearest first.
@@ -325,7 +327,7 @@ export class ChunkManager {
             // tree solid if the renderer isn't attached (e.g. the model pack failed to load).
             if (c.vegetation && this.onVegetation) {
                 const near = c.ring <= this.config.vegetationDetailRing;
-                c.vegColliders = addVegetationColliders(this.physics, c.body, c.vegetation, s, this.treeDensity, near);
+                c.vegColliders = addVegetationColliders(this.physics, c.body, c.vegetation, s, this.treeDensity, near, this.logShapes);
                 c.vegNear = near;
             }
             budget--;

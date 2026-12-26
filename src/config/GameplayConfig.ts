@@ -196,7 +196,7 @@ export const GameplayConfig = {
      */
     zombieTypes: {
         woman: {
-            model: 'models/zombie-woman', texture: 'textures/zombie-woman.webp',
+            model: 'models/zombie-woman', texture: 'textures/zombie-woman.webp', detail: 'textures/zombie-woman-detail.webp', gore: 0.2 /* she's painted bloody already */,
             // By day: slow and never runs, but notices you within 35 m and keeps coming for two minutes, until
             // you're ~63 m away (1.8 × notice): stand still among them and they'll kill you. At night: relentless herd.
             walkSpeed: 0.6, chaseSpeedDay: 0.95, chaseSpeedNight: 1.3, runSpeed: 4.3,
@@ -205,7 +205,7 @@ export const GameplayConfig = {
         },
         man: {
             // Heavier and a little slower, but he hits as hard.
-            model: 'models/zombie-man', texture: 'textures/zombie-man.webp',
+            model: 'models/zombie-man', texture: 'textures/zombie-man.webp', detail: 'textures/zombie-man-detail.webp',
             walkSpeed: 0.5, chaseSpeedDay: 0.85, chaseSpeedNight: 1.15, runSpeed: 4.1,
             noticeDay: 35, noticeNight: 85, dayPatience: 120, herds: true, grabs: true, explodes: false,
             radius: 0.35, clawMultiplier: 1,
@@ -219,7 +219,7 @@ export const GameplayConfig = {
         },
         dog: {
             // Fast and fragile, in packs at night (see zombies.dogs): trots up, gallops in. Faster than you can run.
-            model: 'models/zombie-dog', texture: 'textures/zombie-dog.webp',
+            model: 'models/zombie-dog', texture: 'textures/zombie-dog.webp', detail: 'textures/zombie-dog-detail.webp', gore: 0.5,
             walkSpeed: 1.2, chaseSpeedDay: 3, chaseSpeedNight: 4.5, runSpeed: 8,
             noticeDay: 25, noticeNight: 90, dayPatience: 30, herds: false, grabs: false, explodes: false,
             radius: 0.4, clawMultiplier: 0.5,

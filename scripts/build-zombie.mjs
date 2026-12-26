@@ -92,7 +92,7 @@ PRESETS.dog = {
                 { name: 'idle', clip: by.idle, loop: true },
                 moving('walk', by.walk), moving('run', by.run), moving('sprint', sped(by.run, 1.2)),
                 { name: 'attack', clip: sped(THREE.AnimationUtils.subclip(by.attack, 'bite', 14, 44, 30), 1.4), loop: true },
-                { name: 'fallBack', clip: rollOver(root, by.hit, 1), loop: false },
+                { name: 'fallBack', clip: rollOver(root, by.hit, 1, 75), loop: false },
                 { name: 'fallForward', clip: rollOver(root, by.hit, -1), loop: false },
             ],
         };
@@ -143,9 +143,9 @@ function paceOf(root, clip, feet) {
 
 /**
  * A fall made from `clip` (a flinch): it plays, and the root bone rolls the body onto one side (`side` ±1)
- * about the way it faces and drops it to the ground. Every other bone keeps the flinch's own moves.
+ * about the way it faces and drops it to the ground. `rear`: first its front end is thrown up this far (degrees), over backwards. Every other bone keeps the flinch's own moves.
  */
-function rollOver(root, clip, side) {
+function rollOver(root, clip, side, rear = 0) {
     root.updateMatrixWorld(true);
     const hips = boneLike(root, /^Bip01_\d+$/); // the rig's root bone: everything hangs from it
     const duration = 0.9, n = 28;
@@ -155,12 +155,14 @@ function rollOver(root, clip, side) {
     const parentInv = hips.parent.matrixWorld.clone().invert();
     const hipsAt = hips.getWorldPosition(new THREE.Vector3()), drop = hipsAt.y * 0.68;
     const times = [], quats = [], positions = [];
-    const R = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1), q = new THREE.Quaternion(), local = new THREE.Vector3();
+    const R = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(1, 0, 0), tip = new THREE.Quaternion(), q = new THREE.Quaternion(), local = new THREE.Vector3();
     for (let i = 0; i <= n; i++) {
         const t = (i / n) * duration, k = Math.min(1, Math.max(0, (t - 0.12) / 0.55)), e = k * k * (3 - 2 * k);
         const c = Math.min(t, clip.duration - 1e-4);
         q.fromArray(qAt ? qAt.evaluate(c) : hips.quaternion.toArray());
         R.setFromAxisAngle(Z, side * (Math.PI / 2) * e);
+        const up = Math.min(1, t / 0.16), down = Math.min(1, Math.max(0, (t - 0.24) / 0.4)), r = (up * (2 - up)) * (1 - down * down * (3 - 2 * down));
+        if (rear) R.multiply(tip.setFromAxisAngle(X, -rear * r * Math.PI / 180));
         q.premultiply(P).premultiply(R).premultiply(Pinv); // local = P⁻¹ · R · P · local
         const base = pAt ? new THREE.Vector3().fromArray(pAt.evaluate(c)) : hips.position.clone();
         // The clip's own hip position, as a world point, then dropped and slid out to the side it falls to.

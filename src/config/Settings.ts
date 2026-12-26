@@ -33,12 +33,14 @@ export interface QualitySettings {
     antialiasing: boolean;
     /** Scanned ground textures with bumps, instead of plain painted ground. */
     groundDetail: boolean;
+    /** Bumps, wetness and fresh blood on the zombies that have them, instead of plain colour. */
+    zombieDetail: boolean;
 }
 
 export const QualityPresets: Record<QualityLevel, QualitySettings> = {
-    low:    { resolutionScale: 0.75, viewRadius: 4, shadowMapSize: 512,  grassRadius: 0,  treeDensity: 0.5, vegetationShadows: false, treeRadius: 3, dust: true, postEffects: false, ambientOcclusion: false, lightEffects: false, antialiasing: false, groundDetail: false },
-    medium: { resolutionScale: 1.0,  viewRadius: 6, shadowMapSize: 1024, grassRadius: 35, treeDensity: 1.0, vegetationShadows: false, treeRadius: 4, dust: true, postEffects: true, ambientOcclusion: false, lightEffects: false, antialiasing: true, groundDetail: true },
-    high:   { resolutionScale: 1.0,  viewRadius: 9, shadowMapSize: 2048, grassRadius: 80, treeDensity: 1.0, vegetationShadows: true,  treeRadius: 5, dust: true, postEffects: true, ambientOcclusion: true, lightEffects: true, antialiasing: true, groundDetail: true },
+    low:    { resolutionScale: 0.75, viewRadius: 4, shadowMapSize: 512,  grassRadius: 0,  treeDensity: 0.5, vegetationShadows: false, treeRadius: 3, dust: true, postEffects: false, ambientOcclusion: false, lightEffects: false, antialiasing: false, groundDetail: false, zombieDetail: false },
+    medium: { resolutionScale: 1.0,  viewRadius: 6, shadowMapSize: 1024, grassRadius: 35, treeDensity: 1.0, vegetationShadows: false, treeRadius: 4, dust: true, postEffects: true, ambientOcclusion: false, lightEffects: false, antialiasing: true, groundDetail: true, zombieDetail: true },
+    high:   { resolutionScale: 1.0,  viewRadius: 9, shadowMapSize: 2048, grassRadius: 80, treeDensity: 1.0, vegetationShadows: true,  treeRadius: 5, dust: true, postEffects: true, ambientOcclusion: true, lightEffects: true, antialiasing: true, groundDetail: true, zombieDetail: true },
 };
 
 export type CameraMode = 'chase' | 'far' | 'hood' | 'cockpit';
@@ -84,6 +86,8 @@ export interface PlayerSettings extends QualitySettings {
     footView: 'third' | 'first';
     /** The player's camera framing per mode (height, zoom, tilt), kept until they change it. */
     cameraViews?: Partial<Record<'chase' | 'far', { distance: number; height: number; pitch: number }>>;
+    /** First person on foot: how much the head sways and the sides blur (1 = default, 0 = a steady camera). */
+    headMotion: number;
     invertCameraY: boolean;
     /** Gun aiming: 'auto' picks the nearest zombie ahead; 'manual' shoots where the camera looks. */
     aimMode: 'auto' | 'manual';
@@ -113,7 +117,7 @@ const KEY = 'settings.v1';
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
         quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 7, timeScale: 1, brightness: 1, glare: 1, lightsEnabled: true, weather: true, tips: true, seenTips: [], playerName: '',
-        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'first', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
+        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'first', headMotion: 1, invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false,
     };

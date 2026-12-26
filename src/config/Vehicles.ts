@@ -81,7 +81,7 @@ export const Vehicles: VehicleDef[] = [
             sound: { idlePitch: 0.82, pitchRange: 1.4, volume: 1.0, tone: 0.95 },   // tired old four
             steering: { maxAngle: 36, speedFalloff: 0.05 },
             tire: { friction: 0.97, grip: 0.71, maxLateralAccel: 9.2 },
-            controls: { steerSpeed: 4.3 },
+            controls: { steerSpeed: 3.4 },
             fuel: { capacity: 55 },
         },
     },

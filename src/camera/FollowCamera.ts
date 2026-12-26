@@ -197,6 +197,9 @@ export class FollowCamera {
         }
     }
 
+    /** The player's system asks for less motion. */
+    get reducedMotion(): boolean { return this.calm.matches; }
+
     /** A blow (a bite, a claw): the head snaps away from `side` (−1 left … 1 right), `strength` 0…1. */
     jolt(side: number, strength: number): void {
         const s = strength * (this.calm.matches ? 0.25 : 1);

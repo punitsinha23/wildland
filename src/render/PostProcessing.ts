@@ -37,7 +37,7 @@ export class PostProcessing {
         tShafts: { value: null as THREE.Texture | null }, uLight: { value: 0 }, uShafts: { value: 0 },
         uProj: { value: new THREE.Matrix4() }, uInverse: { value: new THREE.Matrix4() }, uUp: { value: new THREE.Vector3(0, 1, 0) },
         uSunView: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color() }, uHaze: { value: new THREE.Color() },
-        uAo: { value: 0 }, uAoSize: { value: new THREE.Vector2(1, 1) }, uNearFar: { value: new THREE.Vector2() },
+        uSpeed: { value: 0 }, uTurn: { value: new THREE.Vector2() }, uAo: { value: 0 }, uAoSize: { value: new THREE.Vector2(1, 1) }, uNearFar: { value: new THREE.Vector2() },
     };
     private renderer: THREE.WebGLRenderer;
     private scene: THREE.Scene;
@@ -96,7 +96,8 @@ export class PostProcessing {
         const { material } = output;
         material.fragmentShader = material.fragmentShader
             .replace('varying vec2 vUv;', `varying vec2 vUv;
-                uniform float uSaturation, uContrast, uVignette;
+                uniform float uSaturation, uContrast, uVignette, uSpeed;
+                uniform vec2 uTurn;
                 uniform vec3 uTint;
                 uniform highp sampler2D tAo, tDepth;
                 uniform float uAo;
@@ -170,6 +171,23 @@ export class PostProcessing {
             .replace('gl_FragColor = texture2D( tDiffuse, vUv );', `gl_FragColor = texture2D( tDiffuse, vUv );
                 float puddle = gl_FragColor.a - 1.0; // (TerrainMaterial draws puddles with alpha above 1)
                 gl_FragColor.a = 1.0;
+                float turning = length(uTurn);
+                if (uSpeed > 0.001 || turning > 0.0015) {
+                    // Speed: the edges streak outwards from where we're heading; the middle (the road, the car) stays sharp.
+                    vec2 out2 = vUv - vec2(0.5, 0.52);
+                    float edge = uSpeed * smoothstep(0.24, 0.62, length(out2 * vec2(1.15, 0.8)));
+                    // Turning the head: the sides smear along the turn, what's looked at stays sharp.
+                    float side = smoothstep(0.1, 0.48, length((vUv - 0.5) * vec2(1.0, 0.7)));
+                    vec2 run = out2 * (0.17 * edge) + uTurn * side;
+                    if (dot(run, run) > 1e-7) {
+                        // Each pixel starts at its own offset, so the few samples read as a smear, not as copies.
+                        float at = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                        vec3 sum = vec3(0.0);
+                        for (int i = 0; i < 8; i++) sum += min(texture2D(tDiffuse, vUv + uTurn * side * 0.5 - run * ((float(i) + at) / 8.0)).rgb, vec3(8.0));
+                        gl_FragColor.rgb = sum / 8.0;
+                        puddle *= 1.0 - min(1.0, edge + side * turning * 25.0);
+                    }
+                }
                 if (uAo > 0.0) {
                     // Only the sky's light is blocked: what the sun (or a lamp) lights brightly keeps most of it.
                     float bright = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * toneMappingExposure;
@@ -196,6 +214,12 @@ export class PostProcessing {
         this.smaa = new SMAAPass();
         this.composer.addPass(this.smaa);
     }
+
+    /** Blur towards the edges of the screen, 0…1: how fast we're driving. */
+    speedBlur = 0;
+
+    /** How far the picture moves while the "shutter" is open (fractions of the screen): smears the sides as the head turns. */
+    readonly turnBlur = new THREE.Vector2();
 
     /** Close to death, 0…1: the colour drains away and the dark closes in. Set before setTimeOfDay. */
     fading = 0;
@@ -282,6 +306,8 @@ export class PostProcessing {
         if (this.enabled || this.composed) {
             const g = this.grade, ao = this.occlusion;
             g.uAo.value = ao.enabled ? 1 : 0;
+            g.uSpeed.value = this.enabled ? this.speedBlur : 0;
+            if (this.enabled) g.uTurn.value.copy(this.turnBlur); else g.uTurn.value.set(0, 0);
             // (Off: no depth texture, or the output pass could read the one of the buffer it draws into.)
             // Buffers swap an odd or even number of times a frame, so which one holds the scene changes.
             g.tAo.value = ao.enabled ? ao.texture : null;

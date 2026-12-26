@@ -13,6 +13,9 @@ export type VegCategory = (typeof VegCategory)[keyof typeof VegCategory];
  */
 export const VEG_STRIDE = 8;
 
+/** How thick the solid part of a tree's trunk is (radius, m), for a tree this tall: as thick as its bark looks. */
+export const trunkRadius = (height: number) => Math.min(0.45, Math.max(0.15, height * 0.021));
+
 /** Integer hash → 0..1. Deterministic per world cell, so the same tree is always in the same place. */
 function hash01(ix: number, iz: number, salt: number, seed: number): number {
     let h = seed ^ Math.imul(ix, 0x27d4eb2d) ^ Math.imul(iz, 0x165667b1) ^ Math.imul(salt, 0x9e3779b1);

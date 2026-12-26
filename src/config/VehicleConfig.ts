@@ -137,10 +137,10 @@ export const VehicleConfig = {
     cornering: {
         minSpeed: 9,             // m/s (~32 km/h)
         fullSpeed: 18,           // m/s (~65 km/h)
-        lateralAccel: 19,        // m/s² of turning it allows at full lock
-        maxRate: 1.1,            // rad/s
-        spin: 7,                 // rad/s² it may add to the turn rate
-        follow: 5,               // per second: how fast the motion swings round to where the nose points
+        lateralAccel: 13.5,       // m/s² of turning it allows at full lock
+        maxRate: 0.8,            // rad/s
+        spin: 3.5,               // rad/s² it may add to the turn rate
+        follow: 4,               // per second: how fast the motion swings round to where the nose points
     },
 
     air: {
@@ -152,7 +152,7 @@ export const VehicleConfig = {
     },
 
     controls: {
-        steerSpeed: 3.5,         // input units per second
+        steerSpeed: 2.8,         // input units per second
         steerReturnSpeed: 6,
         throttleSpeed: 6,
     },

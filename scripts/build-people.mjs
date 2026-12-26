@@ -307,6 +307,110 @@ export function leaning(move, deg) {
     })) })) };
 }
 
+// --- 2b. Moves made here ---------------------------------------------------------------------------
+
+const RAD = Math.PI / 180, STRAIGHT = frame(UP, FRONT), DOWN = V(0, -1, 0);
+/** A wave that fits `k` (whole) times into a loop. */
+const wave = (u, k, at = 0) => Math.sin(2 * Math.PI * (k * u + at));
+/** An arm part pointing along `d` ([out to its side, up, ahead]); `roll`: 0 = thumb up, 90 = palm down. */
+function pointing(s, d, roll) {
+    const sg = s === 'L' ? 1 : -1, to = V(d[0] * sg, d[1], d[2]).normalize();
+    return new THREE.Quaternion().setFromAxisAngle(to, sg * roll * RAD)
+        .multiply(new THREE.Quaternion().setFromUnitVectors(DOWN, to)).multiply(frame(DOWN, FRONT));
+}
+/** Between keys [when, upper arm, forearm], easing in and out of each. */
+function armAt(keys, u) {
+    u -= Math.floor(u);
+    const i = keys.findLastIndex((k) => k[0] <= u), a = keys[i], b = keys[i + 1] ?? [1 + keys[0][0], keys[0][1], keys[0][2]];
+    const t = smooth(a[0], b[0], u), m = (p, q) => p.map((x, k) => x + (q[k] - x) * t);
+    return [m(a[1], b[1]), m(a[2], b[2])];
+}
+/** Put an arm (and its drooping, clawed hand) somewhere, `k` of the way from where it is. */
+function setArm(turn, s, [upper, fore], roll = 60, k = 1) {
+    turn['arm' + s] = turn['arm' + s].clone().slerp(pointing(s, upper, roll * 0.6), k);
+    turn['fore' + s] = turn['fore' + s].clone().slerp(pointing(s, fore, roll), k);
+    turn['hand' + s] = turn['hand' + s].clone().slerp(pointing(s, [fore[0], fore[1] - 0.45, fore[2]], roll), k);
+}
+/** Bend the upper body: `pitch` forward, `yaw` to its left, `roll` to its right (degrees), more of it the higher up; the arms go along. */
+function bend(turn, pitch, yaw, roll, head = [0, 0, 0]) {
+    const by = (k) => new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch * k * RAD, yaw * k * RAD, -roll * k * RAD, 'YXZ'));
+    const share = { pelvis: 0.35, spine: 0.8, spine1: 1, chest: 1.1, neck: 0.8 };
+    for (const [p, k] of Object.entries(share)) turn[p] = by(k).multiply(turn[p]);
+    for (const s of ['L', 'R']) for (const [p, k] of [['clav', 1], ['arm', 0.6], ['fore', 0.5], ['hand', 0.5]]) turn[p + s] = by(k).multiply(turn[p + s]);
+    turn.head = new THREE.Quaternion().setFromEuler(new THREE.Euler(head[0] * RAD, head[1] * RAD, -head[2] * RAD, 'YXZ')).multiply(turn.head);
+}
+/** A new move from `move`: `change(turn, u)` alters each pose (u 0…1 through it). `times`: go round it more than once. */
+function altered(move, change, { loop = true, times = 1 } = {}) {
+    const n = move.frames.length * times;
+    return { ...move, duration: move.duration * times, ...(move.travel ? { travel: move.travel * times } : {}), frames: Array.from({ length: n }, (_, i) => {
+        const f = move.frames[i % move.frames.length], turn = Object.fromEntries(PARTS.map((p) => [p, f.turn[p].clone()]));
+        change(turn, i / (loop ? n : n - 1));
+        return { ...f, turn };
+    }) };
+}
+
+/** Standing there: hunched, swaying, the head lolling and now and then jerking. */
+const loitering = (move, times) => altered(upright(move, 0.4), (turn, u) => {
+    const jerk = Math.exp(-(((u - 0.62) / 0.025) ** 2)) - 0.6 * Math.exp(-(((u - 0.68) / 0.03) ** 2));
+    bend(turn, 15 + 2.5 * wave(u, 2), 5 * wave(u, 1, 0.2), 4 * wave(u, 1), [12 + 4 * wave(u, 2, 0.3) - 10 * jerk, 9 * wave(u, 1, 0.5) + 22 * jerk, 15 + 5 * wave(u, 1, 0.1) + 10 * jerk]);
+}, { times });
+/** Wandering: bent over, heavy on each step, the head hanging to one side. */
+const trudging = (move, lean, tilt) => altered(swaying(upright(move, 0.35), 8, 9), (turn, u) =>
+    bend(turn, lean + 3 * wave(u, 2), 0, 0, [8 + 5 * wave(u, 2, 0.3), 6 * wave(u, 1, 0.4), tilt + 5 * wave(u, 1)]));
+/** Hunting: thrown forward at you, eyes on you. `arms`: how far each one reaches out (the rest of it hangs). */
+const hunting = (move, lean, arms, tilt) => altered(swaying(upright(move, 0.6), 7, 10), (turn, u) => {
+    // Never still, never together: each hand opens and grasps in its own time.
+    for (const [s, at] of [['L', 0], ['R', 0.37]]) {
+        const a = wave(u, 2, at), b = wave(u, 3, at + 0.2);
+        setArm(turn, s, [[0.2 + 0.08 * b, -0.12 + 0.16 * a, 1], [-0.08 + 0.1 * a, 0.2 + 0.2 * b, 1]], 62, arms[s]);
+    }
+    bend(turn, lean + 3 * wave(u, 2, 0.1), 4 * wave(u, 1), 0, [3 + 5 * wave(u, 2, 0.4), 4 * wave(u, 3), tilt + 7 * wave(u, 1, 0.3)]);
+});
+/** Running at you, clawing the air in step. */
+const charging = (move, lean, arms, tilt) => altered(swaying(upright(move, 0.5), 6, 12), (turn, u) => {
+    for (const [s, at] of [['L', 0], ['R', 0.5]]) setArm(turn, s, [[0.25, 0.05 + 0.4 * wave(u, 1, at), 1], [-0.05, 0.35 + 0.35 * wave(u, 1, at + 0.1), 1]], 65, arms[s]);
+    bend(turn, lean, 0, 0, [2 + 5 * wave(u, 2), 0, tilt + 5 * wave(u, 1)]);
+});
+
+/** Attacking: the legs braced as in `stance`, the body made new. `change(turn, u)`. */
+function braced(stance, from, to, duration, change) {
+    const n = Math.round(duration * FPS), a = sample(stance, from, false), b = sample(stance, to, false);
+    return { duration, frames: Array.from({ length: n }, (_, i) => {
+        const u = i / n, f = mix(a, b, 0.5 - 0.5 * Math.cos(2 * Math.PI * u)), turn = { ...f.turn };
+        for (const p of ['spine', 'spine1', 'chest', 'neck', 'head', 'clavL', 'clavR']) turn[p] = STRAIGHT.clone();
+        change(turn, u);
+        return { ...f, turn };
+    }) };
+}
+/** One arm's swipe: out at you, hauled back over the shoulder, down across your face, dragged in. */
+const SWIPE = [[0, [0.25, -0.1, 1], [0, 0.25, 1]], [0.28, [0.6, 0.6, 0.35], [0.15, 1, 0.35]], [0.44, [0.05, 0.12, 1], [-0.2, -0.1, 1]], [0.6, [0, -0.55, 0.8], [-0.45, -0.45, 0.8]], [0.8, [0.25, -0.45, 0.75], [0, 0.1, 1]]];
+const raking = (stance) => braced(stance, 0.85, 1.35, 1.25, (turn, u) => {
+    setArm(turn, 'L', armAt(SWIPE, u), 65); setArm(turn, 'R', armAt(SWIPE, u + 0.5), 65);
+    const strike = Math.max(0, wave(u, 2, -0.15));
+    bend(turn, 22 + 13 * strike, -20 * wave(u, 1, -0.12), 6 * wave(u, 1), [-8 - 4 * strike, 14 * wave(u, 1, -0.12), 10 * wave(u, 1, 0.25)]);
+});
+/** Both hands out to get hold of you, hauling you in, the teeth going for you as they do. */
+const GRAB = [[0, [0.22, 0, 1], [-0.05, 0.1, 1]], [0.4, [0.22, 0.08, 1], [-0.15, 0.12, 1]], [0.62, [0.5, -0.5, 0.65], [-0.25, 0.3, 1]], [0.8, [0.45, -0.4, 0.7], [-0.2, 0.35, 1]]];
+const grabbing = (stance) => braced(stance, 0.9, 1.2, 1.5, (turn, u) => {
+    setArm(turn, 'L', armAt(GRAB, u), 55); setArm(turn, 'R', armAt(GRAB, u + 0.07), 70);
+    const bite = smooth(0.42, 0.62, u) * (1 - smooth(0.78, 0.98, u));
+    bend(turn, 20 + 20 * bite + 2 * wave(u, 5), 5 * wave(u, 3), 4 * wave(u, 2), [-10 + 14 * bite, 5 * wave(u, 4) * bite, 12 + 8 * wave(u, 1)]);
+});
+/** Shot: the chest is punched back, the arms and head are left behind, then thrown out as it hits the ground. */
+const blownBack = (move, duration, wide) => altered(lasting(move, duration), (turn, u) => {
+    const t = u * duration, left = smooth(0, 0.1, t) * (1 - smooth(0.22, 0.5, t)), out = smooth(0.25, 0.5, t) * (1 - 0.35 * smooth(0.6, 0.9, t));
+    // Pointing here is as if it still stood; the fall has laid the chest back, so the arms go with it.
+    const laid = turn.chest.clone().multiply(STRAIGHT.clone().invert());
+    for (const s of ['L', 'R']) {
+        const arm = { ...turn };
+        setArm(arm, s, left > 0 ? [[0.35, 0.15, 1], [0.1, 0.1, 1]] : [[1, 0, 0], [1, 0, 0]], 40);
+        const flung = { ...turn };
+        setArm(flung, s, [[1, wide[s], 0.12], [0.8, wide[s] + 0.45, 0.1]], 20);
+        for (const p of ['arm', 'fore', 'hand']) turn[p + s].slerp(laid.clone().multiply(arm[p + s]), left * 0.85).slerp(laid.clone().multiply(flung[p + s]), out * 0.8);
+    }
+    turn.head.premultiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), 28 * left * RAD));
+}, { loop: false });
+
 // --- 3. The bodies ---------------------------------------------------------------------------------
 
 /** Where each material's texture sits in the packed one: x, y, width, height (0…1). Must match zombie-textures.py. */
@@ -320,18 +424,18 @@ const ATLAS = {
 const intoCell = ([x, y, w, h], u, v) => [x + (u - Math.floor(u - 1e-9)) * w, y + (v - Math.floor(v - 1e-9)) * h];
 
 /** Fewer triangles; keeps texture seams and creases in place as well as it can. Returns the kept indices. */
-function simplify(part, target) {
+function simplify(part, target, flags = []) {
     if (part.index.length / 3 <= target) return part.index;
     const attrs = new Float32Array(part.p.length / 3 * 5);
     for (let i = 0; i < part.p.length / 3; i++) { attrs.set(part.n.slice(i * 3, i * 3 + 3), i * 5); attrs.set(part.uv.slice(i * 2, i * 2 + 2), i * 5 + 3); }
-    return MeshoptSimplifier.simplifyWithAttributes(Uint32Array.from(part.index), Float32Array.from(part.p), 3, attrs, 5, [0.3, 0.3, 0.3, 1, 1], null, target * 3, 0.05)[0];
+    return MeshoptSimplifier.simplifyWithAttributes(Uint32Array.from(part.index), Float32Array.from(part.p), 3, attrs, 5, [0.3, 0.3, 0.3, 1, 1], null, target * 3, 0.05, flags)[0];
 }
 
 function mergeParts(parts) {
     const out = { p: [], n: [], uv: [], si: [], sw: [], index: [] };
     for (const part of parts) {
         const map = new Map();
-        for (const i of simplify(part, part.triangles)) {
+        for (const i of simplify(part, part.triangles, part.flags)) {
             if (!map.has(i)) {
                 map.set(i, out.p.length / 3);
                 for (const [k, size] of [['p', 3], ['n', 3], ['uv', 2], ['si', 4], ['sw', 4]]) for (let c = 0; c < size; c++) out[k].push(part[k][i * size + c]);
@@ -344,6 +448,13 @@ function mergeParts(parts) {
 
 /** A body with its own rig (the woman, the boss), so only the bones that move skin matter. `atlas`: where each material's texture went. */
 export function womanBody(rig, triangles, atlas = ATLAS.woman) {
+    // A budget of { head, body }: the head is thinned out on its own, so the face keeps its shape (their shared edge stays put).
+    const split = (part) => {
+        if (typeof part.triangles !== 'object') return [part];
+        const { index, triangles: t } = part, head = [], body = [];
+        for (let i = 0; i < index.length; i += 3) (index.slice(i, i + 3).every((v) => part.p[v * 3 + 1] > rig.J.neck.y) ? head : body).push(...index.slice(i, i + 3));
+        return [{ ...part, index: head, triangles: t.head, flags: ['LockBorder'] }, { ...part, index: body, triangles: t.body, flags: ['LockBorder'] }];
+    };
     const M0 = rig.at(0);
     const parts = rig.meshes.map((m) => {
         const g = m.geometry, a = g.attributes, name = m.material.name, part = { p: [], n: [], uv: [], si: [], sw: [], index: [...g.index.array], triangles: triangles[name] };
@@ -364,7 +475,7 @@ export function womanBody(rig, triangles, atlas = ATLAS.woman) {
         const bend = parent < 0 ? new THREE.Quaternion() : turnOf(M0.get(b.parent)).invert().multiply(turnOf(M0.get(b)));
         return { part: partOf.get(b) ?? null, parent, rest: rig.bones.get(b).rest, bend };
     });
-    return { mesh: mergeParts(parts), bones, J: rig.J, F: uprightFrames(rig.J) };
+    return { mesh: mergeParts(parts.flatMap(split)), bones, J: rig.J, F: uprightFrames(rig.J) };
 }
 
 /** The man: a statue, given a skeleton. All in his own units (cm), as he was modelled: twisted, left arm out. */
@@ -589,28 +700,34 @@ const shamble = onTheSpot(ownMove(womanRig)); shamble.frames.pop(); // the last 
 const lunge = ownMove(attackRig);
 const attack = onTheSpot(cut(lunge, 0, 3, 0.35), true); // grab, then a wide swipe; the rest is just standing up again
 
-const woman = womanBody(womanRig, { Body: 4300, Hair: 1500, Bottom: 420, material: 700 });
+const woman = womanBody(womanRig, { Body: { head: 3000, body: 3600 }, Hair: 1500, Bottom: 420, material: 700 });
 const man = manBody(manDir, { ZombieMan_Body_MAT: 3000, ZombieMale_Head_V2_MAT: 1900, Zombie_Eyes_MAT: 120, ZombieMan_LowerBody_MAT: 1300, ZombieMan_ShortClothes_MAT: 700, Hair_MAT: 1300 });
 
 // Several ways to do each move: the game gives every zombie its own, so a crowd doesn't march in step.
-// Wandering: arms hanging. Hunting: arms out (`run` is only its name in the game; it's a shamble).
+// Hunting is `run` in the game (only its name: it's a lurching walk); `sprint` is a real run.
 const lurch = upright(shamble, 0.45);
-const oneArm = withArms(lurch, walker.walk, { L: 0, R: 0.85 }); // one arm reaching, one dead
-const plod = withArms(walker.walk, lurch, 0.9);
-const drag = lasting(withArms(walker.run, lurch, { L: 0.95, R: 0.35 }), 1.9);
-const wander = [lasting(walker.walk, 1.75), lasting(mirrored(walker.run), 2.2), lasting(mirrored(walker.walk), 1.6)];
-// Really running (only some do, once they're close): both arms reaching, arms trailing, or one of each.
-const sprint = striding(runner.run, 1.2);
-const sprints = [leaning(sprint, 16), mirrored(leaning(withArms(sprint, lurch, 0.85), 24)), leaning(withArms(sprint, lurch, { L: 0.9, R: 0.15 }), 19)];
-const clips = (idle, hunt, falls) => [
-    ['idle', idle, true], ['idle', mirrored(idle), true],
-    ...wander.map((m) => ['walk', m, true]), ...hunt.map((m) => ['run', m, true]), ...sprints.map((m) => ['sprint', m, true]),
-    ['attack', attack, true], ['attack', mirrored(attack), true],
-    ['fallBack', falls.fallBack, false], ['fallBack', mirrored(falls.fallBack), false],
-    ['fallForward', falls.fallForward, false], ['fallForward', mirrored(falls.fallForward), false],
+const wander = [trudging(lasting(walker.walk, 1.75), 14, 14), trudging(lasting(mirrored(walker.run), 2.2), 17, -12), trudging(lasting(mirrored(walker.walk), 1.6), 11, -18)];
+const hunts = [
+    hunting(lasting(lurch, 1.8), 22, { L: 1, R: 0.95 }, 10),
+    hunting(lasting(mirrored(lurch), 1.95), 26, { L: 0.95, R: 0.12 }, -14), // one arm reaching, one dead
+    hunting(lasting(walker.walk, 1.5), 28, { L: 0.95, R: 1 }, 16),
+    hunting(lasting(walker.run, 1.95), 24, { L: 0.2, R: 1 }, -9),
 ];
-write('zombie-woman', woman, 1.84, clips(runner.idle, [lasting(lurch, 1.8), mirrored(lasting(oneArm, 1.95)), lasting(plod, 1.45), mirrored(drag)], runner));
-write('zombie-man', man, 1.95, clips(walker.idle, [lasting(oneArm, 1.9), lasting(plod, 1.55), drag, mirrored(lasting(lurch, 2))], walker));
+// Really running (only some do, once they're close).
+const sprint = striding(runner.run, 1.2);
+const sprints = [charging(sprint, 24, { L: 1, R: 1 }, 8), charging(mirrored(sprint), 28, { L: 0.9, R: 0.25 }, -12), charging(sprint, 20, { L: 0.35, R: 1 }, 14)];
+const rake = raking(attack), grab = grabbing(attack);
+// Only the runner has a real fall onto its back (the walker's starts lying down).
+const thrown = blownBack(runner.fallBack, 1.1, { L: 0.35, R: -0.1 }), thrown2 = mirrored(blownBack(runner.fallBack, 1.2, { L: -0.25, R: 0.6 }));
+const clips = (idle, order, fallForward) => [
+    ['idle', idle, true], ['idle', mirrored(idle), true],
+    ...wander.map((m) => ['walk', m, true]), ...order.map((i) => ['run', hunts[i], true]), ...sprints.map((m) => ['sprint', m, true]),
+    ['attack', rake, true], ['attack', grab, true], ['attack', mirrored(rake), true],
+    ['fallBack', thrown, false], ['fallBack', thrown2, false],
+    ['fallForward', fallForward, false], ['fallForward', mirrored(fallForward), false],
+];
+write('zombie-woman', woman, 1.84, clips(loitering(runner.idle, 1), [0, 1, 2, 3], runner.fallForward));
+write('zombie-man', man, 1.95, clips(loitering(walker.idle, 2), [1, 2, 3, 0], walker.fallForward));
 const crawl = crawler.walk, crawl2 = mirrored(crawl);
 write('zombie-crawler', man, 1.95, [...['idle', 'walk', 'run', 'attack'].flatMap((n) => [[n, crawl, true], [n, crawl2, true]]), ['fallBack', crawler.fallBack, false], ['fallForward', crawler.fallBack, false]], { walk: 0.5, run: 0.5 });
 }
