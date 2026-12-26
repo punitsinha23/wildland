@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
 /**
- * The flashlight's light. A plain spotlight is an even disc, like a hole cut in a sheet; a real one has a
- * hot spot in the middle, a faint ring round it and a wide, soft spill. That goes for spotlights whose
- * penumbra is 1 (only the flashlight's: the car's headlights keep their own look), and is part of every
- * lit material's shader, so nothing has to be rebuilt when it's switched on.
+ * The flashlight's light: a wide warm pool on the ground from just in front of your feet, brightest where you
+ * aim and melting into the dark with no edge. (A plain spotlight is an even disc, like a hole cut in a sheet.)
+ * That goes for spotlights whose penumbra is 1 (only the flashlight's: the car's headlights keep their own look),
+ * and is part of every lit material's shader, so nothing has to be rebuilt when it's switched on.
  */
 const PLAIN = 'return smoothstep( coneCosine, penumbraCosine, angleCosine );';
 if (!THREE.ShaderChunk.lights_pars_begin.includes(PLAIN)) throw new Error('three.js changed its spotlights: see TorchBeam');
@@ -12,22 +12,44 @@ THREE.ShaderChunk.lights_pars_begin = THREE.ShaderChunk.lights_pars_begin.replac
 	if ( penumbraCosine > 0.999999 ) {
 		float rr = ( 1.0 - angleCosine ) / ( 1.0 - coneCosine ); // (0 in the middle … 1 at the edge) squared
 		if ( rr >= 1.0 ) return 0.0;
-		float ring = ( sqrt( rr ) - 0.44 ) * 15.0;
-		return 0.66 * exp( - rr * 38.0 ) + 0.2 * exp( - rr * 7.0 ) + 0.03 * exp( - ring * ring ) + 0.13 * ( 1.0 - smoothstep( 0.0, 1.0, rr ) );
+		return ( 0.28 * exp( - rr * 16.0 ) + 0.54 * exp( - rr * 4.0 ) + 0.18 ) * ( 1.0 - smoothstep( 0.45, 1.0, rr ) );
 	}
 	${PLAIN}`);
 
 export const TorchConfig = {
-    colour: 0xffdfae,
+    colour: 0xffcb7d,
     /** How bright, how far (m), how wide (radians, half) and how fast it fades with distance. */
-    intensity: 720, reach: 95, angle: 0.56, decay: 1.25,
+    intensity: 330, reach: 95, angle: 0.66, decay: 1.05,
+    /** Held a little low (radians below where you look), so the ground on the way is lit too. */
+    dip: 0.07,
+    /** Things in the light throw shadows, up to this far (m); `pixels`: how sharp. */
+    shadow: { far: 34, pixels: 1024 },
     /** Taking it off the belt, or putting it back (s). The light comes on at `on` of the way. */
     drawSeconds: 0.45, on: 0.7,
     /** The hand follows where you look this fast (per second), and sways this much (radians). */
     follow: 15, sway: 0.007,
     /** The beam you see in the air: length (m), half its width (radians), strength; and how much rain adds. */
-    beam: { length: 13, angle: 0.2, strength: 0.3, rain: 1.6 },
+    beam: { length: 13, angle: 0.2, strength: 0.16, rain: 3 },
 };
+
+/** The flashlight as a light: it throws shadows (see `shadow`), of near things only, so few have to be drawn for it. */
+export function torchLight(): THREE.SpotLight {
+    const c = TorchConfig, light = new THREE.SpotLight(c.colour, 0, c.reach, c.angle, 1, c.decay), s = light.shadow;
+    s.mapSize.set(c.shadow.pixels, c.shadow.pixels);
+    s.bias = -0.0006;
+    s.normalBias = 0.03;
+    s.radius = 2.5;
+    s.needsUpdate = true; // drawn once at the start even if it's dark, so there is one
+    s.camera.near = 0.45; // past the hand and the flashlight itself
+    const update = s.updateMatrices.bind(s);
+    s.updateMatrices = (l) => { // (it would reach as far as the light does)
+        const reach = light.distance;
+        light.distance = c.shadow.far;
+        update(l);
+        light.distance = reach;
+    };
+    return light;
+}
 
 /** The beam as you see it in the air (dust, damp), and the glare when it points at you. */
 export class TorchBeam {
@@ -100,7 +122,7 @@ export class TorchBeam {
         _v.copy(UP).applyQuaternion(_q.copy(this.cone.quaternion).invert());
         u.uUp.value.set(_v.x, _v.y, _v.z, lens.y - ground);
         u.uTime.value = time;
-        u.uStrength.value = c.strength * level * (1 + c.rain * rain) * (inHand ? 1 : 0.6);
+        u.uStrength.value = c.strength * level * (1 + c.rain * rain) * (inHand ? 1 : 0.35);
         // Looking into the lens: it dazzles, more the straighter it points at you.
         const facing = Math.max(0, _v.copy(_eye).sub(lens).normalize().dot(dir));
         this.glare.visible = inHand;

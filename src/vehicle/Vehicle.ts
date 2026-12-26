@@ -71,6 +71,11 @@ export class Vehicle {
 
         // Headlights: one spot light (cheaper than two) from the front bumper, aimed ahead and slightly down.
         this.headlight = new THREE.SpotLight(0xfff1d6, 0, 90, THREE.MathUtils.degToRad(32), 0.45, 1.6);
+        const shade = this.headlight.shadow;
+        shade.mapSize.set(8, 8);
+        shade.intensity = 0;
+        shade.autoUpdate = false;
+        shade.needsUpdate = true;
         const lamp = config.layout.headlight;
         this.headlight.position.set(0, lamp.y, lamp.z);
         this.headlight.target.position.set(0, -1.6, lamp.z + 18);
@@ -172,6 +177,12 @@ export class Vehicle {
         this.headlight.visible = keepLight || level > 0.01; // kept: dark, but still counted (see Game's frame)
         for (const m of this.lampMaterials) m.emissiveIntensity = 0.8 + 2.5 * level;
     }
+
+    /**
+     * The headlight counts as one that throws shadows, but throws none (`intensity` 0, drawn once, tiny):
+     * the torch does, and going from one to the other mustn't change the lights' set-up (a stutter).
+     */
+    setHeadlightShadow(on: boolean): void { this.headlight.castShadow = on; }
 
     /** Our headlight on the car we're a passenger in (`root`), so it lights the road too; null: back on this one. */
     lendHeadlight(root: THREE.Object3D | null): void {

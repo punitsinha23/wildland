@@ -89,7 +89,7 @@ import { LookControls } from '@/onfoot/LookControls';
 import { Stamina } from '@/onfoot/Stamina';
 import { NearDeath } from '@/onfoot/NearDeath';
 import { FreeLook } from '@/onfoot/FreeLook';
-import { TorchBeam, TorchConfig } from '@/onfoot/TorchBeam';
+import { TorchBeam, TorchConfig, torchLight } from '@/onfoot/TorchBeam';
 import { Walker, type Stance } from '@/onfoot/Walker';
 import { HeadMotion } from '@/onfoot/HeadMotion';
 import { ShoulderCam } from '@/onfoot/ShoulderCam';
@@ -414,7 +414,7 @@ export class Game {
     private sinceFootShot = Infinity;
     /** Carried in the hand at night. On only while the car's headlights are off, so there's never more than one spotlight. */
     /** The flashlight's beam: from the lens in the soldier's hand (or by the camera in first person) to what you aim at. */
-    private torch = new THREE.SpotLight(TorchConfig.colour, 0, TorchConfig.reach, TorchConfig.angle, 1, TorchConfig.decay);
+    private torch = torchLight();
     private torchBeam = new TorchBeam();
     /** Which way the hand really points it (it follows your eyes), and how far it is out: 0 on the belt … 1 in the hand. */
     private torchWay = new THREE.Vector3();
@@ -991,6 +991,9 @@ export class Game {
         this.sky.setViewDistance(s.viewRadius * WorldConfig.chunkSize);
         this.houses?.setRange(s.viewRadius * WorldConfig.chunkSize);
         this.sky.setShadowMapSize(s.shadowMapSize);
+        // Both spotlights, or neither: a different number of shadows rebuilds every shader too (see the frame's lights).
+        this.torch.castShadow = s.shadowMapSize > 0;
+        this.vehicle.setHeadlightShadow(this.torch.castShadow);
         this.vegetation?.setOptions({ treeRadius: s.treeRadius, treeDensity: s.treeDensity, castShadows: s.vegetationShadows });
         // Only trees that are drawn are solid.
         this.world.chunks.setTreeDensity(s.treeDensity);
@@ -2987,6 +2990,7 @@ export class Game {
         const onFoot = this.walker !== null && !ride; // (a passenger's headlight is on the car they're in)
         const lights = this.settings.lightsEnabled ? this.dayNight.state.headlights : 0;
         this.vehicle.setHeadlights(onFoot ? 0 : lights, !onFoot);
+        this.vehicle.setHeadlightShadow(this.torch.castShadow);
         this.torch.visible = onFoot;
         // On the belt by day (and switched off); in the hand once it's dark, lit when it's up.
         this.torchDark = lights > (this.torchDark ? 0.08 : 0.2);
@@ -2995,6 +2999,7 @@ export class Game {
         this.hands.setFlashlight(out);
         const lit = onFoot ? THREE.MathUtils.smoothstep(this.torchLevel, TorchConfig.on, TorchConfig.on + 0.12) * Math.min(1, 0.35 + lights) : 0;
         this.torch.intensity = TorchConfig.intensity * lit;
+        this.torch.shadow.autoUpdate = lit > 0; // dark: no shadows to draw
         if (onFoot) this.aimTorch(dt);
         this.torchBeam.update(lit, this.torch.position, this.torchWay, this.camera, this.walker?.feet ?? 0, this.weather.rain, this.time.elapsedReal, this.soldier.root.visible);
         this.hands.setTorch(lights);
@@ -3330,13 +3335,16 @@ export class Game {
         // Looking round him, his flashlight still points where he faces.
         const from = this.freeLook.away && this.walker && this.shoulder.seesBody ? (facing(this.walker, fwd), this.shoulder.eye) : cam.position;
         if (!(this.soldier.root.visible && this.soldier.torchLens(this.torch.position, _torchAim))) {
-            this.torch.position.set(-0.16, -0.2, -0.35).applyMatrix4(cam.matrixWorld);
+            // (Third person, before it's up in his hand: in front of his chest. At the camera it would light his back.)
+            if (this.soldier.root.visible) this.torch.position.copy(this.soldier.root.position).addScaledVector(fwd, 0.5).setY(this.soldier.root.position.y + 1.25);
+            else this.torch.position.set(-0.26, -0.24, -0.35).applyMatrix4(cam.matrixWorld);
         }
         // From the lens to what's looked at, a little behind the eyes, and never quite still.
         _torchAim.copy(from).addScaledVector(fwd, 30).sub(this.torch.position).normalize();
         const w = this.walker!, t = this.time.elapsedReal, sway = TorchConfig.sway * (1 + 1.6 * Math.min(1.8, w.speed / OnFootConfig.walkSpeed));
         _torchAim.x += Math.sin(w.stride) * sway * Math.min(1, w.speed) + Math.sin(t * 1.1) * sway * 0.5;
         _torchAim.y += Math.abs(Math.cos(w.stride)) * sway * Math.min(1, w.speed) + Math.sin(t * 1.7 + 1) * sway * 0.4;
+        _torchAim.y -= TorchConfig.dip;
         const turned = this.torchWay.dot(_torchAim) < 0.3 ? 1 : 1 - Math.exp(-TorchConfig.follow * dt);
         this.torchWay.lerp(_torchAim, turned).normalize();
         this.torch.target.position.copy(this.torch.position).addScaledVector(this.torchWay, 30);
