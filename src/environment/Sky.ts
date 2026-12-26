@@ -16,7 +16,11 @@ export class Sky {
     private shadow = new SunShadow();
     readonly hemi: THREE.HemisphereLight;
     readonly sky = new ThreeSky();
-    /** Dark-blue gradient with stars, the moon and thin clouds, faded in as daylight goes (the sky shader turns black at night). */
+    /**
+     * Dusk and night: a twilight that glows where the sun went down, deepening into a dark-blue gradient
+     * with stars, the moon and thin clouds. It takes over before the sun is down: the sky shader turns
+     * black as soon as the sun is about 2° under the horizon.
+     */
     private night: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
     /** Rain cloud cover: a grey dome over the sky (and stars) that fades in with the rain. */
     private overcast: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
@@ -67,7 +71,11 @@ export class Sky {
         this.scene.add(this.sky);
 
         this.night = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 16), new THREE.ShaderMaterial({
-            uniforms: { uOpacity: { value: 0 }, uTime: { value: 0 }, uMoonDir: { value: new THREE.Vector3(0, 1, 0) } },
+            uniforms: {
+                uOpacity: { value: 0 }, uTime: { value: 0 }, uDusk: { value: 0 }, uStars: { value: 0 }, uMoon: { value: 0 },
+                // (Never straight up: the shader builds the disc's sides from it and the vertical.)
+                uMoonDir: { value: new THREE.Vector3(0, 0.33, 1).normalize() }, uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+            },
             vertexShader: /* glsl */ `
                 varying vec3 vDir;
                 void main() {
@@ -79,7 +87,8 @@ export class Sky {
                 precision highp float;
                 uniform float uOpacity;
                 uniform float uTime;
-                uniform vec3 uMoonDir;
+                uniform float uDusk, uStars, uMoon; // how much of the twilight, the stars and the moon there is
+                uniform vec3 uMoonDir, uSunDir;
                 varying vec3 vDir;
                 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 45.164))) * 43758.5453); }
                 float n(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -93,15 +102,20 @@ export class Sky {
                     vec3 horizon = vec3(0.045, 0.065, 0.11);
                     vec3 zenith = vec3(0.006, 0.01, 0.03);
                     vec3 col = mix(horizon, zenith, pow(up, 0.6));
+                    // Twilight: blue overhead, paler low down, and an orange band where the sun is.
+                    float toSun = 0.5 + 0.5 * dot(dir.xz, uSunDir.xz); // (evens out overhead, where there's no "towards")
+                    vec3 band = vec3(0.5, 0.2, 0.07) * pow(toSun, 3.0) * exp(-up * 7.0);
+                    vec3 dusk = mix(vec3(0.07, 0.1, 0.17), vec3(0.012, 0.035, 0.095), pow(up, 0.5)) * (0.6 + 0.5 * toSun * toSun) + band;
+                    col = mix(col, dusk, uDusk);
                     // Stars: a few random cells on a direction grid light up, twinkling slightly.
                     vec3 cell = floor(vDir * 260.0);
                     float h = hash(cell);
-                    float star = step(0.9965, h) * smoothstep(0.0, 0.15, vDir.y);
+                    float star = uStars * step(0.9965, h) * smoothstep(0.0, 0.15, vDir.y);
                     star *= 0.6 + 0.4 * sin(uTime * (1.0 + h * 3.0) + h * 40.0);
                     // The moon: a disc about four times its real size, with darker seas and a soft edge.
                     vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), uMoonDir)), top = cross(uMoonDir, side);
                     vec2 m = vec2(dot(dir, side), dot(dir, top)) / 0.02;
-                    float away = length(m), front = step(0.0, dot(dir, uMoonDir));
+                    float away = length(m), front = uMoon * step(0.0, dot(dir, uMoonDir));
                     float disc = front * (1.0 - smoothstep(0.94, 1.0, away));
                     float seas = 0.65 * soft(m * 2.2 + 7.0) + 0.35 * soft(m * 5.5 + 3.0);
                     float angle = away * 0.02;
@@ -114,6 +128,7 @@ export class Sky {
                     col += vec3(0.6, 0.72, 1.0) * halo;
                     col = mix(col, vec3(0.95, 0.97, 1.0) * mix(0.55, 1.5, smoothstep(0.2, 0.7, seas)), disc);
                     vec3 lit = vec3(0.05, 0.062, 0.09) + vec3(0.6, 0.72, 0.95) * halo * 2.2;
+                    lit += uDusk * (vec3(0.045, 0.05, 0.075) + band * 0.8);
                     col = mix(col, lit, cloud * mix(0.8, 0.3, disc));
                     gl_FragColor = vec4(col, uOpacity);
                     #include <colorspace_fragment>
@@ -183,19 +198,26 @@ export class Sky {
         u['turbidity'].value = st.turbidity;
         u['time'].value = elapsed; // drifting clouds
         this.overcast.material.uniforms.uTime.value = elapsed;
-        const nightAmount = 1 - THREE.MathUtils.smoothstep(st.sunHeight, -0.16, 0.02);
-        this.night.material.uniforms.uOpacity.value = nightAmount;
-        this.night.material.uniforms.uTime.value = elapsed;
+        // The dome is all there before the sky shader goes black (sun height −0.04); its twilight then
+        // sinks into the night, and the stars and the moon come out of it.
+        const smooth = THREE.MathUtils.smoothstep, h = st.sunHeight, n = this.night.material.uniforms;
+        const nightAmount = 1 - smooth(h, -0.025, 0.09);
+        n.uOpacity.value = nightAmount;
+        n.uTime.value = elapsed;
+        n.uDusk.value = smooth(h, -0.26, 0);
+        n.uStars.value = 1 - smooth(h, -0.2, -0.05);
+        n.uMoon.value = 1 - smooth(h, -0.12, -0.02);
+        n.uSunDir.value.copy(dn.sunDirection).setY(0).normalize();
         this.night.visible = nightAmount > 0.001;
 
         // One directional light: the sun by day, the moon (opposite the sun) at night.
         const night = st.sunIntensity < st.moonIntensity;
+        // The moon is kept low (about 18° to 30° up), so it hangs over the streets in view and rakes across them.
+        // Always up to date: the dome is drawn from before the moon gives any light.
+        const moon = n.uMoonDir.value as THREE.Vector3;
+        moon.copy(dn.sunDirection).negate().setY(0).normalize().setY(0.33 + 0.25 * Math.max(0, -dn.sunDirection.y)).normalize();
         if (night) {
-            this.lightDirection.copy(dn.sunDirection).negate();
-            // Kept low (about 18° to 30° up), so it hangs over the streets in view and rakes across them.
-            const high = Math.max(0, this.lightDirection.y);
-            this.lightDirection.setY(0).normalize().setY(0.33 + 0.25 * high).normalize();
-            this.night.material.uniforms.uMoonDir.value.copy(this.lightDirection); // the disc is where the light comes from
+            this.lightDirection.copy(moon); // the disc is where the light comes from
             this.sun.color.copy(this.moonColor);
             this.sun.intensity = st.moonIntensity;
         } else {
