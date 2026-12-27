@@ -27,6 +27,8 @@ export const DefaultBindings = {
     torch: ['KeyL'],
     crouch: ['KeyX'],
     prone: ['KeyV'],
+    /** On foot: the emotes to pick from. */
+    emote: ['KeyJ'],
     /** Touch: stand → crouch → lie down → stand; running: slide. */
     stance: [],
     grenade: ['KeyG'],
@@ -66,6 +68,7 @@ export const RebindableActions: { action: Action; label: string }[] = [
     { action: 'torch', label: 'Flashlight on / off (on foot)' },
     { action: 'crouch', label: 'Crouch / stand up; running: slide (on foot)' },
     { action: 'prone', label: 'Lie down / stand up (on foot)' },
+    { action: 'emote', label: 'Emotes (on foot)' },
     { action: 'grenade', label: 'Throw grenade' },
     { action: 'useFuel', label: 'Use fuel can' },
     { action: 'useRepair', label: 'Use first-aid kit' },
@@ -205,6 +208,9 @@ export class InputManager {
      * Forget presses nobody has read yet (on menu changes, so an Esc or C pressed in a menu
      * doesn't fire again in game). Held keys stay: their keyup still arrives while paused.
      */
+    /** A key by itself, whatever it's bound to (picking from a numbered list). */
+    consumeCode(code: string): boolean { return this.pressed.delete(code); }
+
     clearPresses(): void {
         this.pressed.clear();
         this.virtualPressed.clear();

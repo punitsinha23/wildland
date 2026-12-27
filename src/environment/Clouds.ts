@@ -220,9 +220,10 @@ export class Clouds {
 
     /**
      * Per frame. (wx, wz): the camera in the WORLD; `light`: where the sun or moon is; `cloud`: 0 fair … 1 storm;
-     * the colours are the light they get from the sun, from the sky, and the haze's.
+     * the colours are the light they get from the sun, from the sky, and the haze's. A storm's `wind` (0 … 1) drives them along.
      */
-    update(dt: number, wx: number, wz: number, light: THREE.Vector3, cloud: number, sun: THREE.Color, sky: THREE.Color, haze: THREE.Color): void {
+    update(dt: number, wx: number, wz: number, light: THREE.Vector3, cloud: number, sun: THREE.Color, sky: THREE.Color, haze: THREE.Color, wind = 0): void {
+        dt *= 1 + 1.3 * wind; // (only the drift goes by the time)
         const mu = this.march.uniforms, du = this.dome.material.uniforms, now = mu.uLight.value as THREE.Vector3;
         const moved = Number.isNaN(this.last.x) ? 0 : Math.hypot(wx - this.last.x, wz - this.last.y);
         if (moved > 0 && moved < 60) { // (not a teleport)

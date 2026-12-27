@@ -32,7 +32,7 @@ export class PostProcessing {
     private sunStrength = 0;
     /** The grading, done inside the output pass. */
     private grade = {
-        uSaturation: { value: 1 }, uContrast: { value: 1 }, uVignette: { value: 0 }, uTint: { value: new THREE.Color(1, 1, 1) },
+        uSaturation: { value: 1 }, uContrast: { value: 1 }, uVignette: { value: 0 }, uTint: { value: new THREE.Color(1, 1, 1) }, uChill: { value: 0 },
         tAo: { value: null as THREE.Texture | null }, tDepth: { value: null as THREE.Texture | null },
         tShafts: { value: null as THREE.Texture | null }, uLight: { value: 0 }, uShafts: { value: 0 },
         uProj: { value: new THREE.Matrix4() }, uInverse: { value: new THREE.Matrix4() }, uUp: { value: new THREE.Vector3(0, 1, 0) },
@@ -100,7 +100,12 @@ export class PostProcessing {
         const { material } = output;
         material.fragmentShader = material.fragmentShader
             .replace('varying vec2 vUv;', `varying vec2 vUv;
-                uniform float uSaturation, uContrast, uVignette, uSpeed;
+                uniform float uSaturation, uContrast, uVignette, uSpeed, uChill;
+                float iceHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+                float iceNoise(vec2 p) {
+                    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(iceHash(i), iceHash(i + vec2(1.0, 0.0)), f.x), mix(iceHash(i + vec2(0.0, 1.0)), iceHash(i + vec2(1.0, 1.0)), f.x), f.y);
+                }
                 uniform vec2 uTurn;
                 // The picture, without broken (NaN) or infinitely bright pixels.
                 float whole(float v) { return v >= 0.0 ? (v <= 1000.0 ? v : 1000.0) : 0.0; }
@@ -215,6 +220,20 @@ export class PostProcessing {
                 c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, uSaturation);
                 c = ((c - 0.5) * uContrast + 0.5) * uTint;
                 c *= 1.0 - uVignette * smoothstep(0.35, 0.85, distance(vUv, vec2(0.5)));
+                if (uChill > 0.01) {
+                    // Cold: drained towards blue, and a little frost creeping in from the corners.
+                    c = mix(c, dot(c, vec3(0.2126, 0.7152, 0.0722)) * vec3(0.84, 0.99, 1.2), 0.3 * uChill);
+                    vec2 e = abs(vUv - 0.5) * 2.0;
+                    float rim = length(pow(e, vec2(3.5))) - (1.32 - 0.42 * uChill);
+                    if (rim > -0.25) {
+                        // Crystals: thin bright ridges in the noise, in two sizes.
+                        vec2 p = gl_FragCoord.xy * (vUv.y / gl_FragCoord.y) * 28.0; // (the same size on every screen)
+                        p += 1.6 * iceNoise(p * 0.35);
+                        float ridges = pow(1.0 - abs(iceNoise(p) * 2.0 - 1.0), 4.0) * 0.6 + pow(1.0 - abs(iceNoise(p * 2.7 + 9.0) * 2.0 - 1.0), 5.0) * 0.4;
+                        float ice = smoothstep(-0.25, 0.45, rim + 0.25 * (iceNoise(p * 0.5) - 0.5));
+                        c = mix(c, vec3(0.74, 0.84, 0.92) * (0.35 + 0.65 * dot(c, vec3(0.333)) + 0.25), ice * uChill * (0.22 + 0.5 * ridges));
+                    }
+                }
                 gl_FragColor.rgb = clamp(c, 0.0, 1.0);
             }`);
         this.composer.addPass(output);
@@ -231,22 +250,29 @@ export class PostProcessing {
     /** Close to death, 0…1: the colour drains away and the dark closes in. Set before setTimeOfDay. */
     fading = 0;
 
+    /** How cold it feels, 0…1: a blue, drained picture with frost in the corners. Set before setTimeOfDay. */
+    chill = 0;
+
+    /** A scene from a film, 0…1: richer contrast, quieter colours, darker corners. Set before setTimeOfDay. */
+    film = 0;
+
     /**
      * Natural colours by day, warm at sunrise/sunset, cold, drained and blue at night, and a vignette. (On Low there is no grading
      * pass: the palette, light and fog colours carry the same look on their own.)
      */
     setTimeOfDay(daylight: number, golden: number, gloom = 0): void {
         if (!this.enabled) return;
+        this.grade.uChill.value = this.chill;
         const tint = this.grade.uTint.value;
         tint.setRGB(1.0, 1.0, 0.98)
             .lerp(_c.setRGB(1.06, 0.95, 0.85), golden)
             .lerp(_c.setRGB(0.86, 0.93, 1.05), 1 - daylight)
             .lerp(_c.setRGB(1.03, 0.99, 0.92), gloom);
         // In a tunnel: a little drained, and the dark closing in from the edges.
-        this.grade.uSaturation.value = (0.88 + 0.16 * daylight) * (1 - 0.1 * gloom) * (1 - 0.6 * this.fading);
+        this.grade.uSaturation.value = (0.88 + 0.16 * daylight) * (1 - 0.1 * gloom) * (1 - 0.6 * this.fading) * (1 - 0.18 * this.film);
         // Contrast darkens what's already dark until it's plain black: none of that at night.
-        this.grade.uContrast.value = 1 + 0.06 * daylight;
-        this.grade.uVignette.value = 0.08 + 0.08 * daylight + 0.12 * gloom + 0.35 * this.fading;
+        this.grade.uContrast.value = 1 + 0.06 * daylight + 0.04 * daylight * this.film;
+        this.grade.uVignette.value = 0.08 + 0.08 * daylight + 0.12 * gloom + 0.35 * this.fading + 0.3 * this.film;
         // The sky is very bright in HDR (up to ≈ 4× white towards the sun; the disc is capped at 16),
         // the ground ≈ 0.25. By day only the sun and its tight halo bloom — a soft glow round it,
         // not a white-out (the high-pass blooms only the excess, capped); at night headlights,
@@ -269,7 +295,7 @@ export class PostProcessing {
         if (on) return; // setTimeOfDay sets the grading
         const g = this.grade;
         g.uSaturation.value = g.uContrast.value = 1;
-        g.uVignette.value = 0;
+        g.uVignette.value = g.uChill.value = 0;
         g.uTint.value.setRGB(1, 1, 1);
     }
 
@@ -307,6 +333,69 @@ export class PostProcessing {
     setSize(width: number, height: number, pixelRatio: number): void {
         this.composer.setPixelRatio(pixelRatio);
         this.composer.setSize(width, height);
+    }
+
+    /** Getting ready for the first frame (see prepare): a round of it, and what's been sent to the graphics card. */
+    private readying: { since: number; waiting: boolean; textures: THREE.Texture[]; sent: Set<THREE.Texture>; objects: THREE.Object3D[]; kinds: Set<string> } | null = null;
+
+    /**
+     * Call every frame until it says true, before the first render(): has the graphics driver build the scene's shaders
+     * in the background, one after the other (all at once, the picture stands still), and sends the textures over a few at a time. More of the scene arrives meanwhile, so it goes
+     * round again until there's nothing new.
+     */
+    prepare(): boolean {
+        const { renderer } = this, now = performance.now(), count = () => renderer.info.programs?.length ?? 0;
+        const r = this.readying ??= { since: now, waiting: false, textures: [], sent: new Set(), objects: [], kinds: new Set() };
+        if (now - r.since > 15000) return true;
+        if (r.waiting) return false; // (a texture sent now would wait for the shaders, and the page with it)
+        if (!r.textures.length) this.newTextures(r.sent, r.textures);
+        if (r.textures.length) {
+            do renderer.initTexture(r.textures.pop()!); while (r.textures.length && performance.now() - now < 6);
+            return false;
+        }
+        // The shaders differ with what's drawn into: the composer's buffer, or the screen.
+        const build = (what: THREE.Object3D) => {
+            const before = renderer.getRenderTarget(), had = count();
+            renderer.setRenderTarget(this.enabled ? this.composer.readBuffer : null);
+            const built = renderer.compileAsync(what, this.camera, this.scene);
+            renderer.setRenderTarget(before);
+            if (count() === had) return false;
+            r.waiting = true;
+            built.catch(() => { /* the first frame will do it */ }).finally(() => { r.waiting = false; });
+            return true;
+        };
+        if (!r.objects.length) this.newKinds(r.kinds, r.objects);
+        while (r.objects.length) if (build(r.objects.pop()!) || performance.now() - now > 5) return false;
+        // Whatever that missed, and then nothing new: ready.
+        return !build(this.scene);
+    }
+
+    /** One object for each material (and way of drawing it) in the scene that isn't in `known` yet: into it, and `out`. */
+    private newKinds(known: Set<string>, out: THREE.Object3D[]): void {
+        this.scene.traverse((o) => {
+            const { material, isInstancedMesh, isSkinnedMesh } = o as THREE.InstancedMesh & THREE.SkinnedMesh;
+            if (!material || o.children.length) return;
+            const kind = `${(Array.isArray(material) ? material : [material]).map((m) => m.uuid).join()}:${!!isInstancedMesh}:${!!isSkinnedMesh}:${o.receiveShadow}`;
+            if (known.has(kind)) return;
+            known.add(kind);
+            out.push(o);
+        });
+    }
+
+    /** The textures in the scene that aren't in `known` yet: into it, and `out`. */
+    private newTextures(known: Set<THREE.Texture>, out: THREE.Texture[]): void {
+        const add = (v: unknown) => {
+            if (!(v instanceof THREE.Texture) || v.isRenderTargetTexture || v instanceof THREE.DepthTexture || v.version === 0 || !v.image || known.has(v)) return;
+            known.add(v);
+            out.push(v);
+        };
+        this.scene.traverse((o) => {
+            const { material } = o as THREE.Mesh;
+            for (const m of Array.isArray(material) ? material : material ? [material] : []) {
+                Object.values(m).forEach(add);
+                if (m instanceof THREE.ShaderMaterial) Object.values(m.uniforms).forEach((u) => add(u.value));
+            }
+        });
     }
 
     render(): void {

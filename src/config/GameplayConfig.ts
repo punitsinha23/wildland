@@ -1,7 +1,7 @@
 /** Rules of the survival loop that aren't about one vehicle: pickups and how a run ends. */
 export const GameplayConfig = {
     pickups: {
-        /** The world is split into square cells; each cell holds at most ONE pickup. */
+        /** The world is split into square cells; each cell holds at most ONE pickup, and sometimes a box of ammo besides (extraAmmo). */
         cellSize: 110,
         /**
          * Chance a cell has a pickup at all, near the start … and far away (they get rarer
@@ -20,6 +20,8 @@ export const GameplayConfig = {
          * instead. Out in the wild (and in what zombies drop) only `wildShare` of the ammo is.
          */
         foundGuns: { share: 0.7, wildShare: 0.3, townChance: 0.9, armed: 0.55 },
+        /** A box of ammo on top of whatever the cell has: this chance in a town or colony, and in the wild this share of the chance of an item. */
+        extraAmmo: { town: 0.35, wild: 0.24 },
         /** Which kind a box of ammo is (see Ammo): mostly rifle rounds out in the wild, more of the rarer kinds in towns. */
         ammoKinds: {
             wild: { rifle: 0.5, pistol: 0.25, shells: 0.13, sniper: 0.12 },
@@ -118,7 +120,7 @@ export const GameplayConfig = {
         /** …and are shaken off above this (~32 km/h). */
         shakeOffSpeed: 9,
         attackRange: 1.1,
-        /** What a zombie leaves: coins, about 1 kill in 20, and nothing else (guns, ammo and fuel are found in the world). */
+        /** What a zombie leaves: coins, about 1 kill in 20, and nothing else (dogs and the boss: see `coins` there). */
         coinDropChance: 0.05,
         /** …but a headshot kill leaves coins this often (worth aiming for). */
         headshotCoinChance: 0.35,
@@ -140,12 +142,13 @@ export const GameplayConfig = {
          */
         /**
          * Zombie dogs: packs of `packMin`–`packMax` at night from the first night, at most `maxPacks` packs about.
-         * The first comes at dusk (with a howl), then one every `packInterval` s while there's room. They die to
+         * The first comes `firstDelay` s after dark (with a howl), then one every `packInterval` s; if there's no room yet, `rest` s later.
+         * Every one killed leaves `coins`. They die to
          * one bullet and to any truck faster than `killSpeed`, and never grab: they circle you, dart in and bite
          * (`bite`: a share of your health on foot, every `biteEvery` s each), and back off to circle again.
          */
         dogs: {
-            packMin: 3, packMax: 4, maxPacks: 2, firstDelay: 8, packInterval: 70,
+            packMin: 2, packMax: 3, maxPacks: 1, firstDelay: 30, packInterval: 110, rest: 30, coins: 20,
             killSpeed: 3, bite: 0.05, biteEvery: 1.3, biteRange: 0.9, retreat: 0.9,
             /** Circle at about this distance (m) before going in; each dog keeps its own side. */
             circle: 6,
@@ -164,7 +167,8 @@ export const GameplayConfig = {
          *   call   — a roar that brings every zombie within `callRadius` m after you; no new ones.
          * Below `enrage` health it's angrier: cooldowns × `enragedCooldown`, walk × `enragedSpeed`.
          * It turns up `spawnMin`–`spawnMax` m away and walks your way; once it spots you (zombieTypes.boss.notice…)
-         * it roars and runs at you at `runSpeed` (× `enragedSpeed` when enraged): slower than you run. It gives up beyond `giveUp` m (and at dawn), and walks off. Killing it pays `coins`, `grenades` and ammo.
+         * it roars and runs at you at `runSpeed` (× `enragedSpeed` when enraged): slower than you run. It gives up beyond `giveUp` m (and at dawn), and walks off. Killing it always leaves `coins`
+         * and `ammo` boxes of rifle rounds, and then either a gun (`gunChance`) or supplies: a first-aid kit, a fuel can and `grenades`.
          */
         boss: {
             fromNight: 1, delay: 75, hp: 50, headshot: 2, blast: 6,
@@ -175,7 +179,7 @@ export const GameplayConfig = {
             slamRange: 4, slamRadius: 4.5, slamWindup: 0.9, slamRecover: 1.3, slamCooldown: 8, slamDamage: 0.25, slamCarDamage: 0.06, slamShove: 7,
             callRadius: 60, callCooldown: 30, callTime: 2.2,
             ramHp: 0.4, ramDamage: 0.06, ramSlowdown: 0.6,
-            coins: 100, grenades: 2,
+            coins: 100, ammo: 2, gunChance: 0.5, grenades: 2,
         },
         tunnel: {
             max: 16,
@@ -324,8 +328,8 @@ export const GameplayConfig = {
     weather: {
         /**
          * Weather spells (game hours; a game day is 12 real minutes at normal speed: 4 of day, 8 of night): days of
-         * clear, hazy sunshine with no rain at all, then days of storm: a dark sky, showers that
-         * come and go (day and night) and thunder. A run starts in clear weather.
+         * clear, hazy sunshine with no rain at all, then days of storm: a dark sky, wind, showers that
+         * come and go (day and night) and thunder. The first day of a run has its own opening, below.
          * Later: more kinds (snow, fog…) take turns the same way.
          */
         spells: {
@@ -333,6 +337,19 @@ export const GameplayConfig = {
             storm: { hours: [24, 36] as [number, number], overcast: 0.8 },
             /** Game hours for the sky to cover over or clear when the weather turns. */
             turnHours: 2,
+        },
+        /**
+         * The first day (real seconds of play, however fast the clock runs): sunshine, then the sky slowly
+         * covers over and the wind gets up, then the rain comes.
+         */
+        opening: { sunny: [60, 110] as [number, number], coverSeconds: 80, rainAfter: [0, 20] as [number, number] },
+        /**
+         * The storm's wind: `easeSeconds` to follow the weather; between gusts it drops to `lull` of its strength.
+         * On foot, walking straight into a full gust costs `drag` of your speed.
+         */
+        wind: {
+            easeSeconds: 5, lull: 0.45, gustSeconds: [1.6, 4] as [number, number], lullSeconds: [1.8, 5] as [number, number],
+            riseSeconds: 0.55, fallSeconds: 1.5, drag: 0.1,
         },
         /** In a storm the first shower comes after this long (seconds of play)… */
         firstRain: [40, 100] as [number, number],

@@ -300,7 +300,7 @@ export class Sky {
     }
 
     /** Draw a bit more of the clouds (after `apply`). (wx, wz): the camera in the WORLD, `dt`: real seconds. */
-    drawClouds(dn: DayNight, dt: number, wx: number, wz: number): void {
+    drawClouds(dn: DayNight, dt: number, wx: number, wz: number, wind = 0): void {
         if (this.gloom > 0.5) return; // deep in a tunnel: there's no sky
         const st = dn.state, h = st.sunHeight, up = THREE.MathUtils.smoothstep(h, -0.11, 0.14), storm = this.cloud;
         // Up there the sun still shines a while after it has set for us, redder and redder.
@@ -309,7 +309,7 @@ export class Sky {
         _sun.add(_c.copy(this.moonColor).multiplyScalar(0.12 * moon * (1 - 0.7 * storm)));
         _air.copy(st.hemiSky).multiplyScalar((0.13 + 0.85 * st.daylight) * (1 - 0.45 * storm));
         const light = h > -0.11 ? dn.sunDirection : this.night.material.uniforms.uMoonDir.value as THREE.Vector3;
-        this.clouds.update(dt, wx, wz, light, storm, _sun, _air, (this.scene.fog as THREE.FogExp2).color);
+        this.clouds.update(dt, wx, wz, light, storm, _sun, _air, (this.scene.fog as THREE.FogExp2).color, wind);
     }
 }
 

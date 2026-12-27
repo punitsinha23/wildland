@@ -930,7 +930,7 @@ export class ZombieManager {
         this.dogTimer -= dt;
         if (this.dogTimer <= 0 && this.renderers.has('dog')) {
             const packs = new Set(this.pool.filter((z) => z.alive && z.type === 'dog' && z.state !== 'dying').map((z) => z.pack)).size;
-            this.dogTimer = packs >= d.maxPacks ? 5 : this.spawnPack(ctx, car, report) ? d.packInterval : 2;
+            this.dogTimer = packs >= d.maxPacks ? d.rest : this.spawnPack(ctx, car, report) ? d.packInterval : 2;
         }
         const nights = ctx.nights ?? 0; // during the first night none are survived yet
         if (nights + 1 < b.fromNight || this.bossNight === nights || !this.renderers.has('boss')) return;

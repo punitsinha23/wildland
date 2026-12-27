@@ -1,3 +1,4 @@
+import { EMOTES } from '@/onfoot/Emotes';
 import { describe, expect, it } from 'vitest';
 import { cleanCode, cleanName, packCar, readTrade, unpackCar, type CarState, type FootState } from '@/net/Protocol';
 import { emptyCar, INTERP_DELAY_MS, MAX_EXTRAPOLATE_MS, SnapshotBuffer } from '@/net/SnapshotBuffer';
@@ -156,6 +157,13 @@ describe('sharing cars', () => {
             const foot: FootState = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, vx: 0, vz: 0, grounded: true, aiming: false, dead: false, gun: 0, reload: -1, shots: 0, throws: 0, stance };
             expect(unpackCar(packCar({ ...emptyCar(), foot }))!.foot).toEqual(foot);
         }
+    });
+    it('an emote arrives as it was, whatever else they are doing', () => {
+        for (const { id } of EMOTES) {
+            const foot: FootState = { x: 1, y: 2, z: 3, yaw: 0, pitch: 0, vx: 0, vz: 0, grounded: true, aiming: false, dead: false, doorOpen: true, gun: 0, reload: -1, shots: 0, throws: 0, emote: id };
+            expect(unpackCar(packCar({ ...emptyCar(), foot }))!.foot).toEqual(foot);
+        }
+        expect(EMOTES.length).toBeLessThanOrEqual(7); // three bits
     });
     it('a traded car arrives whole, and a garbled one not at all', () => {
         const car = { v: 'drifter', p: [1, 2, 3], q: [0, 0, 0, 1], h: 0.5, f: 0.25 };

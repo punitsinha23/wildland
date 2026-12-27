@@ -3,12 +3,10 @@ import { isTouchDevice } from '@/input/InputManager';
 
 /** Told in the dark before the title, the first time only. */
 const LINES = ['They came after dark.', 'You are what\'s left.'];
-/** Seconds each line has (as `in-line` in menu.css), and the title's steps: the logo hits, then the way in shows. */
-const LINE_TIME = 2.7, HIT_AT = 1.45, READY_AT = 2.7;
+/** Seconds each line has (as `in-line` in menu.css), and until the way in shows under the title. */
+const LINE_TIME = 2.7, READY_AT = 2.7;
 
 export interface IntroHooks {
-    /** The logo lands. */
-    hit: () => void;
     /** They're on their way in: let the menu come up. */
     leave: () => void;
     /** It's gone. */
@@ -25,6 +23,7 @@ export class Intro extends Layer {
     private step: 'off' | 'lines' | 'title' | 'out' = 'off';
     private timers: number[] = [];
     private hooks: IntroHooks | null = null;
+    private waiting: (() => void)[] = [];
 
     constructor() {
         super('intro');
@@ -63,6 +62,16 @@ export class Intro extends Layer {
         begin();
     }
 
+    /**
+     * Resolves when nothing on the screen is moving that heavy work would make stutter: at once in the dark
+     * and once the title stands; while it lands, or on the way in, when that's over.
+     */
+    get still(): Promise<void> {
+        const moving = this.step === 'out' || (this.step === 'title' && !this.el.classList.contains('ready'));
+        return moving ? new Promise((done) => this.waiting.push(done)) : Promise.resolve();
+    }
+    private settle(): void { this.waiting.splice(0).forEach((done) => done()); }
+
     private after(seconds: number, fn: () => void): void { this.timers.push(window.setTimeout(fn, seconds * 1000)); }
     private clear(): void { this.timers.forEach(clearTimeout); this.timers = []; }
 
@@ -81,8 +90,7 @@ export class Intro extends Layer {
         this.step = 'title';
         this.line.classList.remove('on');
         this.el.classList.add('title');
-        this.after(HIT_AT, () => this.hooks?.hit());
-        this.after(READY_AT, () => this.el.classList.add('ready'));
+        this.after(READY_AT, () => { this.el.classList.add('ready'); this.settle(); });
     }
 
     private press(): void {
@@ -92,7 +100,7 @@ export class Intro extends Layer {
             this.step = 'out';
             this.el.classList.add('out');
             this.hooks?.leave();
-            this.after(0.9, () => { this.hide(); this.hooks?.done(); });
+            this.after(0.9, () => { this.hide(); this.step = 'off'; this.settle(); this.hooks?.done(); });
         }
     }
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { windUniforms } from '@/environment/Wind';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
@@ -144,11 +145,11 @@ function sprites(fires: FireSpot[], material: THREE.Material): THREE.Mesh {
 
 function fireMaterial(): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 }, uLight: { value: 1 }, uFog: { value: 0 }, uFogColour: { value: new THREE.Color() } },
+        uniforms: { uTime: { value: 0 }, uWindSteady: windUniforms.uWindSteady, uLight: { value: 1 }, uFog: { value: 0 }, uFogColour: { value: new THREE.Color() } },
         vertexShader: /* glsl */ `
             attribute vec4 aAt;
             attribute vec3 aHow;
-            uniform float uTime;
+            uniform float uTime, uWindSteady;
             varying vec2 vUv;
             varying vec4 vHow; // kind, phase, age, distance
             void main() {
@@ -163,7 +164,7 @@ function fireMaterial(): THREE.ShaderMaterial {
                     float h = aHow.z * age, turn = phase * 40.0 + age * 1.5;
                     p.y += h;
                     // Leans over with the wind the higher it gets.
-                    p.xz += vec2(0.42, 0.25) * h * sqrt(age) + vec2(sin(phase * 50.0 + age * 5.0), cos(phase * 37.0 + age * 4.0)) * aAt.w * (0.25 + 1.6 * age);
+                    p.xz += vec2(0.44, 0.2) * (1.0 + 2.2 * uWindSteady) * h * sqrt(age) + vec2(sin(phase * 50.0 + age * 5.0), cos(phase * 37.0 + age * 4.0)) * aAt.w * (0.25 + 1.6 * age);
                     q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * q;
                     view = modelViewMatrix * vec4(p, 1.0);
                     view.xy += q * aAt.w * (1.0 + 6.5 * age);

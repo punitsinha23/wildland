@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WIND_WAY } from '@/environment/Wind';
 
 /**
  * Rain streaks: one draw call. Each drop is a short line whose position is computed in the
@@ -14,6 +15,8 @@ export class Rain {
     readonly mesh: THREE.LineSegments;
     private material: THREE.ShaderMaterial;
     private max: number;
+    /** How far the wind has carried the drops (within the box). */
+    private drift = new THREE.Vector2();
 
     constructor(maxDrops: number) {
         this.max = maxDrops;
@@ -40,6 +43,7 @@ export class Rain {
                 uBox: { value: new THREE.Vector3(40, 24, 40) },
                 uFall: { value: 17 },
                 uWind: { value: new THREE.Vector2(1.8, 0.9) },
+                uDrift: { value: this.drift },
                 uLength: { value: 0.42 },
                 uOpacity: { value: 0 },
                 uBright: { value: 1 },
@@ -49,13 +53,13 @@ export class Rain {
                 attribute float aRand;
                 uniform float uTime, uFall, uLength;
                 uniform vec3 uCenter, uBox;
-                uniform vec2 uWind;
+                uniform vec2 uWind, uDrift;
                 varying float vAlpha;
                 void main() {
                     float speed = 0.8 + 0.4 * aRand;                   // light and heavy drops
                     vec3 vel = vec3(uWind.x, -uFall * speed, uWind.y);
                     // Falling, then wrapped into a box centred on the camera.
-                    vec3 p = position * uBox + vel * uTime;
+                    vec3 p = position * uBox + vec3(uDrift.x, vel.y * uTime, uDrift.y);
                     p = mod(p - uCenter + uBox * 0.5, uBox) - uBox * 0.5 + uCenter;
                     // The tail trails back along the fall direction (longer for faster drops).
                     p -= normalize(vel) * uLength * (0.6 + 0.8 * aRand) * aEnd;
@@ -80,11 +84,14 @@ export class Rain {
         this.mesh.visible = false;
     }
 
-    /** `intensity` 0..1 (more drops and stronger), `daylight` 0..1 (dimmer at night). */
-    update(time: number, camera: THREE.Vector3, intensity: number, daylight: number): void {
+    /** `intensity` 0..1 (more drops and stronger), `daylight` 0..1 (dimmer at night), `wind` 0..1 drives it sideways. */
+    update(time: number, dt: number, camera: THREE.Vector3, intensity: number, daylight: number, wind: number): void {
         this.mesh.visible = intensity > 0.01;
         if (!this.mesh.visible) return;
         const u = this.material.uniforms;
+        const blow = 2 + 8 * wind, box = u.uBox.value as THREE.Vector3;
+        u.uWind.value.copy(WIND_WAY).multiplyScalar(blow);
+        this.drift.set((this.drift.x + WIND_WAY.x * blow * dt) % box.x, (this.drift.y + WIND_WAY.y * blow * dt) % box.z);
         u.uTime.value = time % 1000; // keep the float small
         u.uCenter.value.copy(camera);
         u.uOpacity.value = 0.22 + 0.23 * intensity;

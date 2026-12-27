@@ -46,8 +46,12 @@ export interface EngineSound {
 const ENGINE_URL = 'audio/engine.mp3';
 /** Background music: a thriller track by night (fading in with the dark); days are silent but for the wind. */
 const MUSIC = { night: 'audio/music/night.mp3', night2: 'audio/music/night2.mp3', menu: 'audio/leberch-epic-war-248014.mp3' };
+/** Plays once through the exhausted emote, from its start: fades away over its last `fade` s. */
+const KNEEL_SONG = { url: encodeURI('audio/alone at the edge of the universe.mp3'), level: 2.4, fade: 6 };
 /** The title theme's loudness in the menus (before the music volume setting). */
 const MENU_MUSIC_LEVEL = 0.8;
+/** It starts here (s): where it kicks in, past the long quiet part. Its deep end (most of it was that) is cut below `cut` (Hz), and what's left made up for. */
+const THEME = { from: 19.5, cut: 160, makeUp: 2.6 };
 /** The night tracks take turns: when one ends the other carries on, so a long night isn't one loop. */
 type NightTrack = 'night' | 'night2';
 /** Nature: wind always (stronger at night and in rain), water by lakes. Long loops, streamed. */
@@ -194,6 +198,8 @@ export class AudioManager {
     private windGain: GainNode;
     private windFilter: BiquadFilterNode;
     private noise: AudioBuffer;
+    /** The storm's wind, made the first time it blows (see setWind). */
+    private gale?: { out: GainNode; muffle: BiquadFilterNode; pan: StereoPannerNode; rumble: GainNode; howl: [BiquadFilterNode, GainNode]; whistle: [BiquadFilterNode, GainNode]; hiss: GainNode };
     private engineGain: GainNode;
     private engineFilter: BiquadFilterNode;
     private roadGain: GainNode;
@@ -219,6 +225,9 @@ export class AudioManager {
     private rainGain: GainNode;
     /** The rain recording: streamed and looped; while it can't play, the synthesised hiss stands in. */
     private rainTrack: MusicTrack;
+    /** The kneeling song (made when it's first wanted), and whether it's on. */
+    private song: { el: HTMLAudioElement; gain: GainNode } | null = null;
+    private songOn = false;
     private rainRecorded = true;
     private thunderSample?: AudioBuffer;
     private clickSample?: AudioBuffer;
@@ -289,8 +298,9 @@ export class AudioManager {
         this.tracks = {
             night: track(MUSIC.night, -1, this.musicGain, 'metadata'),
             night2: track(MUSIC.night2, -1, this.musicGain, 'metadata'),
-            menu: track(MUSIC.menu, -1, this.musicGain, 'auto'),
+            menu: track(MUSIC.menu, -1, this.withoutBass(this.musicGain), 'auto'),
         };
+        this.tracks.menu.el.addEventListener('loadedmetadata', () => { this.tracks.menu.el.currentTime = THEME.from; }, { once: true });
         // The title theme plays from the first click until a run starts (the game calls setMusicDaylight then).
         this.setTrack(this.tracks.menu, MENU_MUSIC_LEVEL);
         // Night tracks play to the end and hand over to the other one (no looping).
@@ -381,6 +391,55 @@ export class AudioManager {
         const recorded = this.rainRecorded;
         this.rainGain.gain.setTargetAtTime(recorded ? 0 : 0.22 * intensity, t, 0.5);
         if (recorded) this.setTrack(this.rainTrack, 0.9 * intensity);
+    }
+
+    /**
+     * Per frame: a storm's wind on top of the recorded one, following the gusts: a deep buffeting in the
+     * ears, a howl and a thin whistle that rise and fall with the wind, and the trees roaring.
+     * `power` 0…1 (gusts and all; 0 = off), `inside` 0…1: muffled (in the car, in a tunnel).
+     */
+    setWind(power: number, inside: number): void {
+        if (this.ctx.state !== 'running') return;
+        if (!this.gale) {
+            if (power < 0.02) return;
+            this.gale = this.makeGale();
+        }
+        const g = this.gale, t = this.ctx.currentTime, p = power, s = t * 0.9;
+        const wander = Math.sin(s * 0.71) + 0.6 * Math.sin(s * 1.63 + 1), high = Math.sin(s * 1.13 + 2) + 0.6 * Math.sin(s * 2.3);
+        g.out.gain.setTargetAtTime(1.5 * Math.min(1, p * 12) * (1 - 0.45 * inside), t, 0.3);
+        g.muffle.frequency.setTargetAtTime(9000 * (1 - inside) ** 2 + 500, t, 0.3);
+        g.pan.pan.setTargetAtTime(0.35 * Math.sin(s * 0.31), t, 0.5);
+        g.rumble.gain.setTargetAtTime(2.6 * p * p * (0.8 + 0.3 * Math.sin(t * 7.1) * Math.sin(t * 2.7)), t, 0.08);
+        g.howl[0].frequency.setTargetAtTime(230 + 330 * p + 40 * wander, t, 0.25);
+        g.howl[1].gain.setTargetAtTime(3 * p ** 1.6, t, 0.2);
+        g.whistle[0].frequency.setTargetAtTime(620 + 620 * p + 90 * high, t, 0.2);
+        g.whistle[1].gain.setTargetAtTime(2.2 * p ** 3 * Math.max(0, 0.6 + 0.4 * high), t, 0.25);
+        g.hiss.gain.setTargetAtTime(0.13 * p ** 1.4, t, 0.25);
+    }
+
+    private makeGale(): NonNullable<AudioManager['gale']> {
+        const ctx = this.ctx, n = ctx.sampleRate * 7; // long enough that the ear doesn't catch it repeating
+        const buffer = ctx.createBuffer(1, n, ctx.sampleRate), d = buffer.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+        const out = ctx.createGain(), pan = ctx.createStereoPanner(), muffle = ctx.createBiquadFilter();
+        out.gain.value = 0;
+        muffle.type = 'lowpass';
+        muffle.Q.value = 0.3;
+        out.connect(muffle).connect(pan).connect(this.ambienceGain);
+        const layer = (type: BiquadFilterType, frequency: number, q: number, rate: number): [BiquadFilterNode, GainNode] => {
+            const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+            src.buffer = buffer;
+            src.loop = true;
+            src.playbackRate.value = rate; // each layer its own length, so they never line up again
+            filter.type = type;
+            filter.frequency.value = frequency;
+            filter.Q.value = q;
+            gain.gain.value = 0;
+            src.connect(filter).connect(gain).connect(out);
+            src.start(ctx.currentTime, Math.random() * 7);
+            return [filter, gain];
+        };
+        return { out, muffle, pan, rumble: layer('lowpass', 150, 0.7, 0.83)[1], howl: layer('bandpass', 300, 7, 1), whistle: layer('bandpass', 800, 16, 0.91), hiss: layer('bandpass', 2600, 0.5, 1.07)[1] };
     }
 
     /**
@@ -1045,26 +1104,6 @@ export class AudioManager {
         src.start();
     }
 
-    /** The opening's hit: a deep falling thud with a rumble after it. `press`: this press may be what lets sound play at all, so wait for it. */
-    boom(press = false): void {
-        if (this.ctx.state !== 'running') {
-            if (press) void this.ctx.resume().then(() => { if (this.ctx.state === 'running') this.boom(); }).catch(() => { /* still blocked: silent */ });
-            return;
-        }
-        const ctx = this.ctx, t = ctx.currentTime;
-        for (const [from, to, seconds, level] of [[110, 30, 1.6, 0.6], [55, 24, 2.6, 0.4]]) {
-            const o = ctx.createOscillator(), g = ctx.createGain();
-            o.frequency.setValueAtTime(from, t);
-            o.frequency.exponentialRampToValueAtTime(to, t + seconds * 0.35);
-            g.gain.setValueAtTime(0.0001, t);
-            g.gain.exponentialRampToValueAtTime(level, t + 0.012);
-            g.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
-            o.connect(g).connect(this.uiGain);
-            o.start(t);
-            o.stop(t + seconds + 0.02);
-        }
-    }
-
     /** Coin collected: a short bright ding (rate-limited so a shower of coins doesn't clip). */
     coin(): void {
         if (this.ctx.state !== 'running') return;
@@ -1418,15 +1457,62 @@ export class AudioManager {
         this.gameGate.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.08);
     }
 
+    /** Have the kneeling song ready: it's wanted in a moment. */
+    readySong(): void {
+        if (this.song) return;
+        const el = new Audio(import.meta.env.BASE_URL + KNEEL_SONG.url), gain = this.ctx.createGain();
+        el.preload = 'auto';
+        el.crossOrigin = 'anonymous';
+        gain.gain.value = 0;
+        this.ctx.createMediaElementSource(el).connect(gain).connect(this.musicGain);
+        this.song = { el, gain };
+    }
+
+    /** Per frame: the kneeling song from the top when `on` begins, fading away as it ends, or when `on` does. `held`: the game is paused, and so is the song. */
+    setSong(on: boolean, held: boolean): void {
+        if (on && !this.song) this.readySong();
+        if (!this.song) return;
+        const { el, gain } = this.song, t = this.ctx.currentTime;
+        if (held) { if (!el.paused) el.pause(); return; }
+        if (on && !this.songOn) el.currentTime = 0;
+        const begins = on && !this.songOn;
+        this.songOn = on;
+        if (on) {
+            if (el.paused && !el.ended) el.play().catch(() => { /* no sound allowed: the scene goes on without */ });
+            const left = Number.isFinite(el.duration) ? el.duration - el.currentTime : Infinity;
+            gain.gain.setTargetAtTime(KNEEL_SONG.level * smoothstep(left, 0, KNEEL_SONG.fade), t, begins ? 0.3 : 0.15);
+        } else if (!el.paused) {
+            gain.gain.setTargetAtTime(0, t, 0.6);
+            if (gain.gain.value < 0.01) el.pause();
+        }
+    }
+
+    private opening = false;
+    /** The opening is on (it's silent) or over, the theme waits for the menu. */
+    setOpening(on: boolean): void {
+        this.opening = on;
+        this.setTrack(this.tracks.menu, on ? 0 : MENU_MUSIC_LEVEL);
+        if (on) this.tracks.menu.el.pause();
+    }
+
+    /** What's put through this goes on to `out` without its bass. */
+    private withoutBass(out: AudioNode): AudioNode {
+        const first = this.ctx.createBiquadFilter(), second = this.ctx.createBiquadFilter(), gain = this.ctx.createGain();
+        for (const f of [first, second]) { f.type = 'highpass'; f.frequency.value = THEME.cut; }
+        gain.gain.value = THEME.makeUp;
+        first.connect(second).connect(gain).connect(out);
+        return first;
+    }
+
     /**
      * Per frame with the daylight (0 = night, 1 = day): the night music fades in through dusk and
      * out at dawn; by day there is no music. A track silent for a while is paused.
      * In the main menu (`menu`) the title theme plays instead, and crossfades out when a run starts.
      */
     setMusicDaylight(daylight: number, menu = false): void {
-        this.setTrack(this.tracks.menu, menu ? MENU_MUSIC_LEVEL : 0);
-        if (!menu && this.tracks.menu.level === 0 && this.tracks.menu.el.paused) this.tracks.menu.el.currentTime = 0; // from the top next time
-        const night = menu ? 0 : 1 - smoothstep(daylight, 0.15, 0.5);
+        this.setTrack(this.tracks.menu, menu && !this.opening ? MENU_MUSIC_LEVEL : 0);
+        if (!menu && this.tracks.menu.level === 0 && this.tracks.menu.el.paused) this.tracks.menu.el.currentTime = THEME.from; // from the start next time
+        const night = menu || (this.songOn && !this.song?.el.ended) ? 0 : 1 - smoothstep(daylight, 0.15, 0.5); // (one song at a time)
         this.nightLevel = night;
         this.setTrack(this.tracks[this.nightPick], night);
         this.setTrack(this.tracks[this.nightPick === 'night' ? 'night2' : 'night'], 0);
@@ -1471,11 +1557,11 @@ export class AudioManager {
      * Per frame: blend the nature sounds with the time of day and the weather, so they feel like
      * one place. No birds: the wind is always there, softly, and picks up at night and in a storm.
      */
-    setAmbience(daylight: number, rain: number, water = 0, menu = false): void {
+    setAmbience(daylight: number, wind: number, water = 0, menu = false): void {
         // The main menu has only its theme: no nature sounds there.
         if (menu) { for (const tr of Object.values(this.ambience)) this.setTrack(tr, 0); return; }
-        const wind = 0.22 + 0.12 * (1 - daylight) + 0.4 * rain;
-        this.setTrack(this.ambience.wind, wind);
+        const song = this.songOn && !this.song?.el.ended ? 0.4 : 1; // (the wind steps back for it)
+        this.setTrack(this.ambience.wind, (0.22 + 0.12 * (1 - daylight) + 0.6 * wind) * song);
         // Lapping water by a lake: `water` is 0 (none near) … 1 (on the shore of a big one).
         this.setTrack(this.ambience.water, 0.7 * water);
     }

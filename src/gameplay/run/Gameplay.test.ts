@@ -1,7 +1,7 @@
 import { isFoundGun } from '@/config/OnFootConfig';
 import { describe, it, expect } from 'vitest';
 import { TerrainGenerator } from '@/world/TerrainGenerator';
-import { pickupsInCell } from '@/gameplay/pickups/PickupPlacement';
+import { isAmmoPickup, pickupsInCell } from '@/gameplay/pickups/PickupPlacement';
 import { applyDamage, burnFuel, crashDamage, crashInjury, refill } from '@/gameplay/run/Survival';
 import { newRunStats } from '@/gameplay/run/RunStats';
 import { VehicleConfig } from '@/config/VehicleConfig';
@@ -47,11 +47,11 @@ describe('pickup placement', () => {
         expect(far).toBeLessThan(near);
     });
 
-    it('puts at most one pickup in a cell, fuel and repair kits about equally often, weapons a third', () => {
+    it('puts at most one pickup in a cell (and maybe a box of ammo besides), fuel and repair kits about equally often, weapons a third', () => {
         const gen = new TerrainGenerator('alpha');
         const n: Record<string, number> = { fuel: 0, repair: 0, gun: 0, grenade: 0 };
         for (let cz = -20; cz < 20; cz++) for (let cx = -20; cx < 20; cx++) {
-            const ps = pickupsInCell(gen, cx, cz, 0, 0);
+            const ps = pickupsInCell(gen, cx, cz, 0, 0).filter((p) => !p.id.startsWith('ammo:'));
             expect(ps.length).toBeLessThanOrEqual(1);
             for (const p of ps) n[isFoundGun(p.type) ? 'gun' : p.type]++; // a found gun lies where ammo would
         }
@@ -60,6 +60,19 @@ describe('pickup placement', () => {
         expect((n.gun + n.grenade) / all).toBeGreaterThan(0.25);
         expect((n.gun + n.grenade) / all).toBeLessThan(0.45);
         expect(n.grenade).toBeLessThan(n.gun);
+    });
+
+    it('leaves plenty of ammo about: at least twice what the cells\' own items give, in the wild as in towns', () => {
+        const gen = new TerrainGenerator('alpha');
+        const n = { wild: [0, 0], town: [0, 0] }, size = GameplayConfig.pickups.cellSize;
+        for (let cz = -30; cz < 30; cz++) for (let cx = -30; cx < 30; cx++) {
+            const at = gen.sample((cx + 0.5) * size, (cz + 0.5) * size).town > 0.3 ? n.town : n.wild;
+            for (const p of pickupsInCell(gen, cx, cz, 0, 0)) {
+                if (p.id.startsWith('ammo:')) expect(isAmmoPickup(p.type)).toBe(true);
+                if (isAmmoPickup(p.type)) at[p.id.startsWith('ammo:') ? 1 : 0]++;
+            }
+        }
+        for (const [own, extra] of [n.wild, n.town]) expect(own + extra).toBeGreaterThan(1.8 * own);
     });
 });
 

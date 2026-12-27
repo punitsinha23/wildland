@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WIND_GLSL, windUniforms } from '@/environment/Wind';
 import type { VegetationAsset } from '@/world/VegetationAssets';
 
 /** One kind of tree to take a picture of; `dead`: drawn with the brown, thinned-out leaves. */
@@ -34,7 +35,7 @@ export class TreeImposters {
     private trees: ImposterTree[];
     private renderer: THREE.WebGLRenderer;
 
-    constructor(renderer: THREE.WebGLRenderer, trees: ImposterTree[], shared: { uTime: { value: number }; uFill: { value: number } }) {
+    constructor(renderer: THREE.WebGLRenderer, trees: ImposterTree[], shared: typeof windUniforms & { uFill: { value: number } }) {
         if (trees.length > GRID * GRID) throw new Error(`TreeImposters: room for ${GRID * GRID} trees, not ${trees.length}`);
         this.renderer = renderer;
         this.trees = trees;
@@ -63,13 +64,13 @@ export class TreeImposters {
         return mesh;
     }
 
-    private material(shared: { uTime: { value: number }; uFill: { value: number } }): THREE.MeshStandardMaterial {
+    private material(shared: typeof windUniforms & { uFill: { value: number } }): THREE.MeshStandardMaterial {
         const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, alphaTest: LEAF_CUT.live });
         mat.onBeforeCompile = (shader) => {
             Object.assign(shader.uniforms, shared, { uColors: { value: this.colors.texture }, uNormals: { value: this.normals.texture } });
             shader.vertexShader = shader.vertexShader
                 .replace('#include <common>', `#include <common>
-                    uniform float uTime;
+                    ${WIND_GLSL}
                     varying vec2 vPicture;
                     varying float vH, vFlip;
                     varying vec3 vToEye;`)
@@ -83,9 +84,9 @@ export class TreeImposters {
                     vToEye = vec3(toEye.x, 0.0, toEye.y);
                     vH = position.y;
                     // The same sway as the real trees.
-                    float phase = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.23, sway = vH * vH * 0.018;
-                    vec3 transformed = vec3(toEye.y * position.x + sin(uTime * 1.3 + phase) * sway, position.y,
-                        (-toEye.x * position.x + cos(uTime * 1.1 + phase * 1.3) * sway * 0.7) * size / instanceMatrix[2].z);
+                    vec2 bend = treeSway(vH, instanceMatrix[3].xz);
+                    vec3 transformed = vec3(toEye.y * position.x + bend.x, position.y - dot(bend, bend) * 0.5,
+                        (-toEye.x * position.x + bend.y) * size / instanceMatrix[2].z);
                     vPicture = (vec2(mod(tile, ${GRID}.0), floor(tile / ${GRID}.0)) + vec2((uv.x - 0.5) * vFlip + 0.5, uv.y)) / ${GRID}.0;`);
             shader.fragmentShader = shader.fragmentShader
                 .replace('#include <common>', `#include <common>

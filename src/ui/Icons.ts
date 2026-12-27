@@ -71,6 +71,10 @@ const PATHS = {
     dice: `<rect x="3.5" y="3.5" width="17" height="17" rx="3.5" fill="currentColor"/>
            <circle cx="8.3" cy="8.3" r="1.6" fill="${SHADE}"/><circle cx="12" cy="12" r="1.6" fill="${SHADE}"/><circle cx="15.7" cy="15.7" r="1.6" fill="${SHADE}"/>
            <circle cx="15.7" cy="8.3" r="1.6" fill="${SHADE}"/><circle cx="8.3" cy="15.7" r="1.6" fill="${SHADE}"/>`,
+    emote: `<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.8" cy="9.8" r="1.4" fill="currentColor"/><circle cx="15.2" cy="9.8" r="1.4" fill="currentColor"/><path d="M7.8 14.2c1.8 3 6.6 3 8.4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
+    kneel: `<circle cx="15.4" cy="6.4" r="2.4" fill="currentColor"/><path d="M12.6 8.6l-3.4 6.2 5.6 4.4H5.4M12.8 9.8l1.4 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    sit: `<circle cx="8" cy="5.4" r="2.4" fill="currentColor"/><path d="M7.4 9.4L6 18.6l6.8-6 4.2 6.2h2.2M8.4 11.4l4.4 1.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    chevrons: `<path d="M5 9.5l7-5 7 5M5 14.5l7-5 7 5M5 19.5l7-5 7 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
     crouch: `<circle cx="13.5" cy="4.6" r="2.4" fill="currentColor"/><path d="M11.2 8.2l-2.6 5.6 4.3 1.6-1.4 5.8M13 9.5l4.2 2.4M9.6 11.4l-3.2 1.5M12.9 15.4l4.4.6v4.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
     play: `<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>`,
     gear: `<circle cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" stroke-width="3.6" stroke-dasharray="3.1 2.08"/>

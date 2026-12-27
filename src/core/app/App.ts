@@ -237,9 +237,10 @@ export class App {
                 if (first) this.openTutorial();
             } else {
                 this.mainMenu.wait();
-                new Intro().play(first, {
-                    hit: () => this.audio?.boom(),
-                    leave: () => { this.audio?.boom(true); this.mainMenu.enter(); },
+                this.audio?.setOpening(true);
+                this.intro = new Intro();
+                this.intro.play(first, {
+                    leave: () => { this.audio?.setOpening(false); this.mainMenu.enter(); },
                     done: () => { if (first) this.openTutorial(); else this.mainMenu.focus(); },
                 });
             }
@@ -253,11 +254,15 @@ export class App {
         void this.createWorld();
     }
 
+    /** The opening, if there was one. */
+    private intro: Intro | null = null;
+
     /** Build the game world (with the saved seed) as soon as the models and physics are loaded. */
     private async createWorld(): Promise<void> {
         try {
             const assets = await this.assets;
             if (this.pending) this.loading.set(0.25, 'Building the world…');
+            await this.intro?.still; // building it stops everything for a second or so: not while the title lands
             await nextPaint(); // let the screen draw before the heavy synchronous world setup
             // In a match the world is the host's seed, not the one in the menu.
             const seed = this.session?.match?.seed ?? this.settings.seed;

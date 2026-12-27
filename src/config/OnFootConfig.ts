@@ -315,6 +315,8 @@ export const OnFootConfig = {
         lean: 0.008, maxLean: 0.032, trail: 0.0035, maxTrail: 0.012, strafe: 0.0022, landing: 0.45,
         stiffness: 130, damping: 8, breath: 0.0022, step: { nod: 0.0022, roll: 0.0055, side: 0.014 },
         aimed: 0.15, blur: 0.008, sprintBlur: 0.2,
+        /** A full gust from the side leans you over by `lean`, and shakes the view by `buffet`; a shiver in the cold (radians). */
+        wind: { lean: 0.022, buffet: 0.0026, shiver: 0.0012 },
     },
     /** Free look: comes back this fast when let go (per second); how far up or down (radians), and how far round in first person. */
     freeLook: { back: 14, up: 1.3, neck: 2.6 },

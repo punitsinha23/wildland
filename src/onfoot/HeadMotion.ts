@@ -12,6 +12,10 @@ export interface HeadInput {
     grounded: boolean;
     /** Leaning over to one side (radians): sliding. */
     tilt?: number;
+    /** The wind, 0…1, and how much of it comes from the left (−1…1): it leans on you and shakes the view. */
+    wind?: number; windAside?: number;
+    /** Shivering with cold, 0…1. */
+    cold?: number;
     /** Out of breath, 0…1. */
     breath: number;
     /** How much of it all there is (0 = a perfectly steady camera). */
@@ -34,6 +38,7 @@ export class HeadMotion {
     private lastPitch = 0;
     private airborne = 0;
     private clock = 0;
+    private windClock = 0;
     private readonly turn = new THREE.Vector3();
     private readonly offset = new THREE.Vector3();
 
@@ -66,7 +71,7 @@ export class HeadMotion {
         const lim = THREE.MathUtils.clamp;
         const wantX = lim(-this.swing.y * c.trail, -c.maxTrail, c.maxTrail);
         const wantY = lim(-this.swing.x * c.trail, -c.maxTrail, c.maxTrail);
-        const wantZ = lim(this.swing.x * c.lean, -c.maxLean, c.maxLean) - lim(i.aside * c.strafe, -c.maxLean, c.maxLean) + (i.tilt ?? 0);
+        const wantZ = lim(this.swing.x * c.lean, -c.maxLean, c.maxLean) - lim(i.aside * c.strafe, -c.maxLean, c.maxLean) + (i.tilt ?? 0) - (i.windAside ?? 0) * (i.wind ?? 0) * c.wind.lean;
         // Coming down from a jump or a drop: the head nods.
         if (!i.grounded) this.airborne += step;
         else {
@@ -86,9 +91,14 @@ export class HeadMotion {
         this.clock += step * (1 + 0.8 * i.breath);
         const t = this.clock, air = c.breath * (1 + 2 * i.breath);
         const p = Math.min(1.7, i.pace), foot = Math.sin(i.stride);
+        // Wind: an uneven buffeting. Cold: every few seconds a quick shiver.
+        const w = this.windClock += step, buffet = c.wind.buffet * (i.wind ?? 0) ** 1.5;
+        const shiver = c.wind.shiver * (i.cold ?? 0) * Math.max(0, Math.sin(w * 0.9) + Math.sin(w * 0.37 + 1) - 1.1);
+        const shakeX = buffet * (Math.sin(w * 7.3) + 0.6 * Math.sin(w * 12.1 + 2)) + shiver * Math.sin(w * 58);
+        const shakeY = buffet * (Math.sin(w * 5.9 + 1) + 0.6 * Math.sin(w * 10.7)) + shiver * 0.8 * Math.sin(w * 51 + 1);
         this.turn.set(
-            this.lean.x + air * (Math.sin(t * 1.5) + 0.4 * Math.sin(t * 0.67 + 1)) + c.step.nod * p * Math.cos(i.stride * 2),
-            this.lean.y + air * 0.8 * (Math.sin(t * 0.83 + 2) + 0.4 * Math.sin(t * 1.9)) + c.step.nod * 0.6 * p * foot,
+            this.lean.x + air * (Math.sin(t * 1.5) + 0.4 * Math.sin(t * 0.67 + 1)) + c.step.nod * p * Math.cos(i.stride * 2) + shakeX,
+            this.lean.y + air * 0.8 * (Math.sin(t * 0.83 + 2) + 0.4 * Math.sin(t * 1.9)) + c.step.nod * 0.6 * p * foot + shakeY,
             this.lean.z + air * 0.7 * Math.sin(t * 0.59 + 4) - c.step.roll * p * foot,
         ).multiplyScalar(i.amount);
         this.offset.set(c.step.side * p * foot * i.amount, 0, 0);

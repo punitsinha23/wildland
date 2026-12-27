@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WIND_GLSL, windUniforms } from '@/environment/Wind';
 import { hash01 } from '@/world/ColonyPlacement';
 import { newTerrainSample, type TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
@@ -25,7 +26,6 @@ export class GroundPlants {
     private group = new THREE.Group();
     private material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
     private meshes: THREE.InstancedMesh[];
-    private time = { value: 0 };
     private tileX = NaN;
     private tileZ = NaN;
     private dirty = true;
@@ -37,13 +37,15 @@ export class GroundPlants {
         this.origin = origin;
         this.radius = Math.min(REACH, radius);
         this.material.onBeforeCompile = (shader) => {
-            shader.uniforms.uTime = this.time;
+            Object.assign(shader.uniforms, windUniforms);
             shader.vertexShader = shader.vertexShader
-                .replace('#include <common>', '#include <common>\nuniform float uTime;')
+                .replace('#include <common>', `#include <common>\n${WIND_GLSL}`)
                 .replace('#include <begin_vertex>', `#include <begin_vertex>
                     #ifdef USE_INSTANCING
                         float bend = position.y * position.y * 0.12;
-                        transformed.x += sin(uTime * 2.1 + instanceMatrix[3].x * 0.4 + instanceMatrix[3].z * 0.27) * bend;
+                        transformed.x += sin(uWindTime * 2.1 + instanceMatrix[3].x * 0.4 + instanceMatrix[3].z * 0.27) * bend;
+                        float blow = windAt(instanceMatrix[3].xz) * min(bend, 0.12);
+                        transformed += windLocal(instanceMatrix, uWindWay * blow * (1.7 + 0.8 * sin(uWindTime * 4.7 + instanceMatrix[3].x + instanceMatrix[3].z)));
                     #endif`);
             shader.fragmentShader = shader.fragmentShader
                 // Lit alike on both sides, and hardly any ambient occlusion (see Grass).
@@ -76,8 +78,7 @@ export class GroundPlants {
     }
 
     /** Per frame, with the player's WORLD position. */
-    update(dt: number, worldX: number, worldZ: number): void {
-        this.time.value += dt;
+    update(worldX: number, worldZ: number): void {
         this.group.visible = this.radius > 0;
         if (!this.group.visible) return;
         const tx = Math.floor(worldX / TILE), tz = Math.floor(worldZ / TILE);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WIND_GLSL, windUniforms } from '@/environment/Wind';
 import type { VegetationAsset, VegetationPart } from '@/world/VegetationAssets';
 import { VEG_STRIDE, VegCategory } from '@/world/VegetationPlacement';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
@@ -68,7 +69,6 @@ export class Vegetation {
     private treeMaterials = new Map<string, THREE.MeshStandardMaterial>();
     private solidMaterial: THREE.MeshStandardMaterial;
     private rockMaterial: THREE.MeshStandardMaterial;
-    private wind = { uTime: { value: 0 } };
     private fill = { value: 0.13 };
     private dirty = true;
     private group = new THREE.Group();
@@ -103,7 +103,7 @@ export class Vegetation {
         this.farRock = cheapest(byKind('rock'));
         const trees = [...new Set([VegCategory.Broadleaf, VegCategory.Conifer, VegCategory.Bare].flatMap((c) => this.near[c]))];
         trees.forEach((t, i) => this.pictures.set(t.name, i));
-        this.imposters = new TreeImposters(renderer, trees.map((asset) => ({ asset, dead: asset.kind === 'bare' })), { uTime: this.wind.uTime, uFill: this.fill });
+        this.imposters = new TreeImposters(renderer, trees.map((asset) => ({ asset, dead: asset.kind === 'bare' })), { ...windUniforms, uFill: this.fill });
         this.group.add(this.imposters.mesh);
 
         const base = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
@@ -151,18 +151,19 @@ export class Vegetation {
             })
             : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
         mat.onBeforeCompile = (shader) => {
-            shader.uniforms.uTime = this.wind.uTime;
+            Object.assign(shader.uniforms, windUniforms);
             shader.uniforms.uFill = this.fill;
             shader.vertexShader = shader.vertexShader
-                .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying float vH;')
+                .replace('#include <common>', `#include <common>\nvarying float vH;\n${WIND_GLSL}`)
                 .replace('#include <begin_vertex>', `#include <begin_vertex>
                     vH = transformed.y;
                     #ifdef USE_INSTANCING
-                        // Sway grows with height (models are 1 unit tall); phase from the tree's position.
-                        float phase = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.23;
-                        float sway = transformed.y * transformed.y * 0.018;
-                        transformed.x += sin(uTime * 1.3 + phase) * sway;
-                        transformed.z += cos(uTime * 1.1 + phase * 1.3) * sway * 0.7;
+                        // Models are 1 unit tall.
+                        vec2 bend = treeSway(vH, instanceMatrix[3].xz);
+                        transformed += windLocal(instanceMatrix, bend);
+                        transformed.y -= dot(bend, bend) * 0.5; // bent over, not stretched
+                        ${part.alpha ? `// Leaves flutter.
+                        transformed += sin(uWindTime * vec3(9.0, 11.0, 8.0) + transformed.yzx * 34.0 + instanceMatrix[3].x) * 0.007 * windAt(instanceMatrix[3].xz);` : ''}
                     #endif`);
             shader.fragmentShader = shader.fragmentShader
                 .replace('#include <common>', '#include <common>\nuniform float uFill;\nvarying float vH;')
@@ -209,8 +210,7 @@ export class Vegetation {
     }
 
     /** Per frame, once the camera is in place. `worldX/Z` is the car's world position. */
-    update(dt: number, worldX: number, worldZ: number, camera: THREE.Camera): void {
-        this.wind.uTime.value += dt;
+    update(worldX: number, worldZ: number, camera: THREE.Camera): void {
         camera.updateMatrixWorld();
         _frustum.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
         const o = this.options, size = this.chunkSize;

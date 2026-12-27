@@ -52,11 +52,16 @@ import { RemotePlayer, seatOf, type Ride } from '@/net/RemotePlayer';
 import { baseValue } from '@/gameplay/career/Progression';
 import { difficulty, toDifficultyLevel, type DifficultyLevel } from '@/gameplay/run/Difficulty';
 import { Weather } from '@/environment/Weather';
+import { Wind, WIND_WAY } from '@/environment/Wind';
+import { WindLeaves } from '@/environment/WindLeaves';
+import { BreathMist } from '@/onfoot/BreathMist';
+import { COLLAPSE, EMOTES, emoteStride, type EmoteId } from '@/onfoot/Emotes';
+import { EmoteMenu } from '@/ui/EmoteMenu';
 import { Rain } from '@/environment/Rain';
 import { Tips, type TipId } from '@/config/Tips';
 import type { RunSnapshot } from '@/gameplay/run/SaveGame';
 import { EventBus, type GameEvents } from '@/gameplay/run/Events';
-import { ammoOfPickup, isAmmoPickup, type PickupType } from '@/gameplay/pickups/PickupPlacement';
+import { ammoOfPickup, ammoOrGun, isAmmoPickup, type PickupType } from '@/gameplay/pickups/PickupPlacement';
 import { AMMO_TYPES, Ammo, ammoCss, type AmmoType } from '@/config/Ammo';
 import type { ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieManager, emptyReport, type ZombieContext, type ZombieReport, type ZombieTarget, type ZombieType } from '@/gameplay/zombies/ZombieManager';
@@ -111,6 +116,8 @@ const BLOODY_TIRE_METRES = 30;
 const _screen = new THREE.Vector3();
 const _from = new THREE.Vector3();
 const _to = new THREE.Vector3();
+const _breath = new THREE.Vector3(), _breathWay = new THREE.Vector3(), _gust = new THREE.Vector3();
+const _filmAt = new THREE.Vector3(), _filmAim = new THREE.Vector3(), _filmWay = new THREE.Vector3();
 const _torchDir = new THREE.Vector3(), _torchAim = new THREE.Vector3();
 const _impact = new THREE.Vector3();
 const UP_NORMAL = { x: 0, y: 1, z: 0 };
@@ -178,9 +185,21 @@ export class Game {
      * by bit, and the truck is held still meanwhile (engine off, brakes on). null = not refuelling.
      */
     private refuel: { left: number; rate: number; added: number; auto: boolean } | null = null;
+    /** The emote you're doing: for how long, and whether you've let go of the keys you were walking with (then any key ends it). */
+    private emote: { id: EmoteId; time: number; free: boolean; looked: boolean } | null = null;
+    /** How far the camera has gone over to showing an emote, and down after him (0 … 1 each). */
+    private emoteView = new THREE.Vector2();
+    /** The exhausted emote is filmed: from which side of him (−1, 1), and how far you've moved the mouse since (px): enough, and the view is yours. */
+    private film = { side: 1, nudged: 0 };
+    private emoteMenu = new EmoteMenu((id) => this.startEmote(id));
     /** Rain showers: the schedule and light tint (Weather) and the streaks (Rain). */
     private weather = new Weather();
     private rain = new Rain(isTouchDevice() ? 4000 : 8000); // many faint drops look like rain; a few bright ones look like sticks
+    /** The storm's wind, the leaves it carries, how cold you feel (0..1) and your breath in the cold. */
+    private wind = new Wind();
+    private leaves = new WindLeaves(isTouchDevice() ? 140 : 380);
+    private chill = 0;
+    private mist = new BreathMist();
     /** Draw calls and triangles of the last rendered frame, for the F3 readout. */
     private lastDraw = { calls: 0, triangles: 0 };
     /** Lakes and sound: water-sound level (0..1), and whether the truck is in the water. */
@@ -494,7 +513,7 @@ export class Game {
         this.vehicle = new Vehicle(this.physics, VehicleConfig, spawn, (x, z) => this.world.surfaceAt(x, z, this.vehicle.position.y), o.vehicleModel);
         this.vehicle.resetAt(spawn.x, spawn.y, spawn.z, this.world.generator.town.yaw); // facing down the avenue
         this.scene.add(this.vehicle.root);
-        this.scene.add(this.rain.mesh);
+        this.scene.add(this.rain.mesh, this.leaves.mesh, this.mist.points);
         // ?rain in the address: rain from the start (testing).
         if (new URLSearchParams(location.search).has('rain')) this.weather.force = 'rain';
         this.markPosition();
@@ -685,7 +704,8 @@ export class Game {
             x: o.toWorldX(w.position.x), y: this.drawnFeet(w), z: o.toWorldZ(w.position.z), yaw: w.yaw, pitch: w.pitch, vx: v.x, vz: v.z,
             grounded: w.grounded || w.swimming !== null, aiming: this.footAiming, dead: this.down, safe: this.shielded || this.riding !== null, // a passenger: they go for the car
             ...(this.riding !== null ? { ride: this.riding } : {}),
-            gun: guns.holstered ? 0 : FOOT_GUN_IDS.indexOf(guns.gun.id) + 1, reload: guns.reloadProgress ?? -1, shots: this.footShots, throws: this.footThrows,
+            ...(this.emote ? { emote: this.emote.id } : {}),
+            gun: guns.holstered || this.emote ? 0 : FOOT_GUN_IDS.indexOf(guns.gun.id) + 1, reload: guns.reloadProgress ?? -1, shots: this.footShots, throws: this.footThrows,
             ...(this.swimming ? { stance: 'prone' as const } : w.stance !== 'stand' ? { stance: w.stance } : {}),
             ...(this.towerOpen ? { doorOpen: true } : {}),
         };
@@ -1221,7 +1241,10 @@ export class Game {
         this.ramCooldown.clear();
         this.emptyTime = this.stalledTime = this.warnTimer = 0;
         this.refuel = null;
-        this.weather.reset();
+        // (Respawning in a match: the weather everyone is in goes on.)
+        if (!this.net || this._state !== 'wrecked') this.weather.reset(!saved || saved.stats.nights === 0);
+        this.wind.reset();
+        this.chill = 0;
         this.hud.clearTips();
         this.guide = null;
         this.vehicle.physics.engineOn = true;
@@ -1854,13 +1877,14 @@ export class Game {
         this.stats.bosses++;
     }
 
-    /** What the boss leaves (WORLD position): `boss.coins`, grenades and rifle ammo, for whoever picks them up. */
+    /** What the boss leaves (WORLD position): coins and ammo, and a gun or else supplies, for whoever picks them up. */
     private bossLoot(x: number, y: number, z: number): void {
         const b = GameplayConfig.zombies.boss;
         this.dropItem('coin', x, z, y, b.coins, 0);
-        for (let i = 0; i < b.grenades; i++) this.dropItem('grenade', x, z, y, 1, 1.2 + i * 2.1);
-        this.dropItem('gun', x, z, y, 1, 3.6);
-        this.dropItem('gun', x, z, y, 1, 4.8);
+        const rest: PickupType[] = Array(b.ammo).fill('gun'); // ('gun' is a box of rifle rounds)
+        if (this.dropRng() < b.gunChance) rest.push(ammoOrGun(0, this.dropRng(), true));
+        else rest.push('repair', 'fuel', ...Array<PickupType>(b.grenades).fill('grenade'));
+        rest.forEach((type, i) => this.dropItem(type, x, z, y, 1, ((i + 1) / (rest.length + 1)) * Math.PI * 2)); // all round the coins
     }
 
     /**
@@ -1949,6 +1973,7 @@ export class Game {
                 if (k.type === 'boss') this.bossKilled();
             }
             if (k.type === 'boss') { this.bossLoot(k.x, k.y, k.z); continue; }
+            if (k.type === 'dog') { this.dropItem('coin', k.x, k.z, k.y, zc.dogs.coins, this.dropRng() * Math.PI * 2); continue; }
             // Loot falls for everyone, whoever made the kill (the host decides it).
             // Only coins, and rarely (see GameplayConfig.zombies): most zombies leave nothing.
             if (this.dropRng() < (k.head ? zc.headshotCoinChance : zc.coinDropChance)) this.dropItem('coin', k.x, k.z, k.y, zc.coinsPerDrop, this.dropRng() * Math.PI * 2);
@@ -2800,6 +2825,10 @@ export class Game {
             this.testMode = this.settings.showDebug;
             saveSettings(this.settings);
         }
+        if (!playing || this.down) this.emoteMenu.close();
+        this.emoteMenu.update(this.time.realDt);
+        this.audio?.setSong(this.emote?.id === 'exhausted', this._state === 'paused');
+        document.body.classList.toggle('filming', this.filming); // black bars, and nothing else on the screen
         if (playing && !this.down) this.handleKeys();
         this.updateWeaponTest(playing);
         this.updateBag(playing);
@@ -2836,6 +2865,7 @@ export class Game {
             this.fires?.shift();
             this.water?.shift(shift.dx, shift.dz);
             this.dust.shift(shift.dx, shift.dz);
+            this.mist.shift(shift.dx, shift.dz);
             this.birds.shift(shift.dx, shift.dz);
             this.zombies?.shift(shift.dx, shift.dz);
             this.blood.shift(shift.dx, shift.dz);
@@ -2904,9 +2934,9 @@ export class Game {
             this.walker.render(this.time.alpha, dt, this.camera, 1 + (this.scopeZoom() - 1) * this.scope);
             // Shooting or raising the scope, you look where the gun points.
             if (this.down) this.freeLook.reset();
-            else this.freeLook.update(this.time.realDt, playing && this.input.isDown('freeLook') && !this.scoping && !this.input.isDown('fire'));
+            else this.freeLook.update(this.time.realDt, this.emote !== null || playing && this.input.isDown('freeLook') && !this.scoping && !this.input.isDown('fire'));
             this.freeLook.apply(this.camera);
-            this.audio?.setBreathing(this.stamina.breathing);
+            this.audio?.setBreathing(Math.max(this.stamina.breathing, this.emote?.id === 'exhausted' ? Math.min(1, this.emote.time / 2) * (1 - 0.6 * THREE.MathUtils.smoothstep(this.emote.time, COLLAPSE.knees, COLLAPSE.sky[0])) : 0));
             this.showSoldier(this.walker, dt);
             this.moveHead(this.walker, playing);
             this.followCam.applyShake(dt);
@@ -2945,8 +2975,8 @@ export class Game {
         if (playing && !this.walker) this.tireTracks(simDt);
         this.blood.update(simDt, this.camera);
         this.explosions.update(simDt);
-        this.vegetation?.update(dt, carWX, carWZ, this.camera);
-        this.grass?.update(dt, carWX, carWZ);
+        this.vegetation?.update(carWX, carWZ, this.camera);
+        this.grass?.update(carWX, carWZ);
         this.water?.update(dt, carWX, carWZ);
         this.carSmoke(simDt);
         this.dust.update(dt, this.vehicle.physics, this.controller.state.throttle,
@@ -2974,9 +3004,10 @@ export class Game {
         // drums on the roof and makes the ground slippery.
         // Spells of clear days and stormy days take turns (game hours: the day and the night each run at their own pace, see DayNight).
         const news = this.weather.update(worldDt, worldDt * this.dayNight.hoursPerSecond);
-        if (playing && news === 'storm') this.hud.toast('A storm is moving in — days of rain ahead', 3.2, 'rain');
+        if (playing && news === 'storm') this.hud.toast('The wind is getting up — a storm is coming', 3.2, 'rain');
         else if (playing && news === 'clear') this.hud.toast('The storm is passing — clear skies ahead', 3.2, 'sun');
         else if (news === 'rain') this.hud.toast('Rain — the ground is getting slippery', 2.6, 'rain');
+        this.blow(dt, playing, gloom);
         const strike = this.weather.lightning(playing ? dt : 0);
         if (strike !== null) this.audio?.thunder(strike);
         this.weather.tint(this.dayNight.state);
@@ -2986,9 +3017,11 @@ export class Game {
         this.sky.setGloom(gloom);
         this.audio?.setRain(this.weather.rain);
         this.lakeSounds(playing ? dt : 0);
-        this.audio?.setAmbience(light * (1 - gloom), this.weather.rain, this.nearWater, this._state === 'menu');
+        this.audio?.setAmbience(light * (1 - gloom), this.wind.power * (1 - gloom), this.nearWater, this._state === 'menu');
         this.vehicle.physics.gripScale = this.weather.grip;
-        this.rain.update(this.time.elapsedReal, this.camera.position, this.weather.rain * (1 - gloom), light);
+        this.rain.update(this.time.elapsedReal, this.time.realDt, this.camera.position, this.weather.rain * (1 - gloom), light, this.wind.power);
+        this.leaves.update(dt, this.camera.position, this.wind.power, this.wind.steady * (1 - gloom), light);
+        this.breathe(dt, playing, light);
         // Music follows the light: cheerful by day, crossfading to the night (thriller) track at dusk
         // and in tunnels.
         this.audio?.setMusicDaylight(light * (1 - gloom), this._state === 'menu');
@@ -3017,7 +3050,7 @@ export class Game {
         this.hands.setTorch(lights);
         this.sky.follow(this.me, this.fastAbout(ride));
         this.sky.centerOn(this.camera.position);
-        this.sky.drawClouds(this.dayNight, this.time.realDt, this.world.origin.toWorldX(this.camera.position.x), this.world.origin.toWorldZ(this.camera.position.z));
+        this.sky.drawClouds(this.dayNight, this.time.realDt, this.world.origin.toWorldX(this.camera.position.x), this.world.origin.toWorldZ(this.camera.position.z), this.wind.steady);
         if (this.worldProps) this.lamps.set('poles', this.worldProps.lamps);
         this.lamps.update(dt, this.time.elapsedReal, this.me, 1 - THREE.MathUtils.smoothstep(light, 0.3, 0.6), this.scene.fog as THREE.FogExp2);
         this.camera.getWorldDirection(this.bearingDir);
@@ -3152,19 +3185,24 @@ export class Game {
         const tall = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)), smear = OnFootConfig.head.blur * head / tall;
         this.post.turnBlur.set(this.head.swing.x * smear / this.camera.aspect, -this.head.swing.y * smear).clampLength(0, 0.07);
         this.post.fading = this._state === 'menu' ? 0 : this.nearDeath.level;
+        this.post.chill = this._state === 'menu' ? 0 : this.chill;
+        this.post.film += ((this.filming ? 1 : 0) - this.post.film) * (1 - Math.exp(-2.5 * this.time.realDt));
         this.post.setTimeOfDay(light, this.dayNight.state.golden, gloom);
         const day = this.dayNight.state;
         this.post.setSun(this.dayNight.sunDirection, day.sunColor, Math.min(1, day.sunIntensity / 3) * (1 - gloom), day.fogColor);
         this.world.chunks.terrainMaterial.setWet(this.weather.wetness);
         this.streets?.setWet(this.weather.wetness);
         this.fires?.update(this.time.elapsedReal, light * (1 - 0.5 * gloom), this.scene.fog as THREE.FogExp2);
-        this.plants?.update(dt, carWX, carWZ);
+        this.plants?.update(carWX, carWZ);
         this.vegetation?.setDaylight(light * (1 - gloom));
         this.birds.update(dt, this.camera.position, this.dayNight.state.daylight);
         // Behind the loading screen nobody sees the frame: draw only now and then (compiles shaders,
         // uploads buffers) and give the rest of the time to building terrain.
         // Same behind the main menu's painting: the GPU goes to the backdrop instead.
-        if (!hidden || this.loadingFrames++ % 15 === 0) { this.post.render(); this.warmedUp = true; }
+        // The very first frame needs hundreds of shaders and all the textures: got ready in the background, or the
+        // page would stand still for seconds. (Behind the loading screen that doesn't matter: the quickest way, then.)
+        if (hidden && this._state === 'menu' && !this.warmedUp && !this.post.prepare()) { /* not yet */ }
+        else if (!hidden || this.loadingFrames++ % 15 === 0) { this.post.render(); this.warmedUp = true; }
         // The readout is written before rendering, so it shows the frame before (counters reset each frame).
         this.lastDraw.calls = this.renderer.info.render.calls;
         this.lastDraw.triangles = this.renderer.info.render.triangles;
@@ -3191,6 +3229,7 @@ export class Game {
 
     /** Edge-triggered keys while driving. */
     private handleKeys(): void {
+        this.emoteKeys();
         if (this.input.consumePressed('enterExit')) {
             if (this.riding !== null) this.leaveRide();
             else if (this.walker) this.getIn();
@@ -3304,20 +3343,57 @@ export class Game {
     private showSoldier(w: Walker, dt: number): void {
         const guns = this.firearms, dead = this.down;
         this.sinceFootShot += dt;
-        const aiming = !guns.holstered && (this.sinceFootShot < SoldierConfig.aimAfterShot || this.scoping || this.input.isDown('fire'));
+        const aiming = !this.emote && !guns.holstered && (this.sinceFootShot < SoldierConfig.aimAfterShot || this.scoping || this.input.isDown('fire'));
         this.footAiming = aiming;
         // However you were playing, you see yourself fall.
-        const third = this.soldier.ready && (this.settings.footView === 'third' || dead);
-        this.shoulder.update(this.time.realDt, this.camera, third, this.scope, aiming, this.castOnFoot);
+        const third = this.soldier.ready && (this.settings.footView === 'third' || dead || this.emote !== null); // an emote is there to be seen
+        // In an emote the camera stands off a little further, right on him, and comes down with him.
+        const e = this.emote, ease = 1 - Math.exp(-3.5 * this.time.realDt), low = e && (e.id === 'sit' || (e.id === 'exhausted' && e.time > COLLAPSE.walk)) ? 1 : 0;
+        this.emoteView.x += ((e ? 1 : 0) - this.emoteView.x) * ease;
+        this.emoteView.y += (low - this.emoteView.y) * ease;
+        const { x: act, y: down } = this.emoteView, cam = SoldierConfig.camera, back = 0.5 * act;
+        this.shoulder.update(this.time.realDt, this.camera, third, this.scope, aiming, this.castOnFoot, act < 0.01 ? cam : { right: cam.right * (1 - act), up: cam.up - 0.4 * act - 0.42 * down, back: cam.back + back, aimBack: cam.aimBack + back });
         const seen = this.soldier.ready && this.shoulder.seesBody;
         this.soldier.root.visible = seen;
-        this.hands.unseen = seen || dead || Math.abs(this.freeLook.yaw) > 0.4 || Math.abs(this.freeLook.pitch) > 0.4; // the gun stays pointing ahead
+        this.hands.unseen = seen || dead || this.emote !== null || Math.abs(this.freeLook.yaw) > 0.4 || Math.abs(this.freeLook.pitch) > 0.4; // the gun stays pointing ahead
         if (dead) w.pitch += ((this.soldier.fellBack ? -1.25 : -0.5) - w.pitch) * (1 - Math.exp(-3 * dt)); // look down at yourself (further, when he falls towards the camera)
+        if (this.filming && seen) this.filmCamera(w, this.emote!.time);
+        this.soldier.fill = this.post.film * (0.14 + 0.21 * this.dayNight.state.daylight); // (so he isn't just a shadow against the sky)
         w.going(_to);
         this.soldier.update(dt, {
-            x: w.position.x, y: this.drawnFeet(w), z: w.position.z, yaw: w.yaw, pitch: w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded || w.swimming !== null,
-            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOut, stance: w.swimming !== null ? 'prone' : w.stance,
+            x: w.position.x, y: this.drawnFeet(w), z: w.position.z, yaw: w.yaw, pitch: this.emote ? 0 : w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded || w.swimming !== null, emote: this.emote?.id ?? null,
+            gun: guns.holstered || this.emote ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOut, stance: w.swimming !== null ? 'prone' : w.stance,
         });
+    }
+
+    /** The exhausted emote, shown like a scene in a film (until you look round for yourself). */
+    private get filming(): boolean { return this.emote?.id === 'exhausted' && !this.emote.looked && this.walker !== null && !this.down; }
+
+    /** Where the film camera goes, `out` from him: `angle` round from straight ahead of him, `high` above his feet. */
+    private filmSpot(w: Walker, angle: number, far: number, high: number, out: THREE.Vector3): THREE.Vector3 {
+        return out.set(w.position.x + Math.sin(w.yaw + angle) * far, this.drawnFeet(w) + high, w.position.z + Math.cos(w.yaw + angle) * far);
+    }
+
+    /**
+     * One long take: he staggers towards the camera; it sinks with him as he drops, closes in slowly on his hands,
+     * then goes down low and all the way round him as he looks up, and stays behind him: him, and the sky he looks at.
+     */
+    private filmCamera(w: Walker, t: number): void {
+        const S = THREE.MathUtils.smoothstep, cam = this.camera;
+        const drop = S(t, COLLAPSE.walk, COLLAPSE.knees + 0.5), close = S(t, COLLAPSE.knees + 0.3, COLLAPSE.sky[0]), sky = S(t, COLLAPSE.sky[0] - 0.4, COLLAPSE.sky[1] + 0.8);
+        const round = THREE.MathUtils.smootherstep(t, COLLAPSE.sky[0] - 0.6, COLLAPSE.sky[1] + 5.5);
+        const angle = THREE.MathUtils.lerp(0.35 + 0.2 * close, Math.PI, round), far = 3.7 - 1.45 * close + 0.95 * sky + 0.6 * round;
+        const high = 1.25 - 0.35 * drop + 0.1 * close - 0.6 * sky, aim = 1.02 - 0.4 * drop + 0.15 * close + 0.13 * sky + 0.12 * round;
+        const from = _filmAim.set(w.position.x, this.drawnFeet(w) + aim, w.position.z), at = this.filmSpot(w, this.film.side * angle, far, high, _filmAt);
+        // A hand holds it: never quite still.
+        at.x += 0.012 * Math.sin(t * 0.9); at.y += 0.01 * Math.sin(t * 1.3 + 1);
+        at.y = Math.max(at.y, this.world.heightAt(at.x, at.z) + 0.3);
+        const way = _filmWay.subVectors(at, from), long = way.length(), hit = this.castOnFoot(from, way.divideScalar(long), long + 0.25);
+        cam.position.copy(from).addScaledVector(way, hit === null ? long : Math.max(0.7, hit - 0.25));
+        cam.lookAt(from);
+        cam.fov = 40;
+        cam.updateProjectionMatrix();
+        cam.updateMatrixWorld();
     }
 
     /** First person: how much the head moves now (none over the shoulder, little through the sights). */
@@ -3335,6 +3411,7 @@ export class Game {
             this.head.update(this.time.realDt, {
                 yaw: w.yaw, pitch: w.pitch, stride: w.stride, pace: w.grounded && !this.sliding ? w.speed / OnFootConfig.walkSpeed : 0, tilt: this.sliding ? OnFootConfig.slide.tilt : 0,
                 aside: _to.z * Math.sin(w.yaw) - _to.x * Math.cos(w.yaw), grounded: w.grounded, breath: this.stamina.breathing, amount,
+                wind: this.sheltered ? 0 : this.wind.power, windAside: WIND_WAY.y * Math.sin(w.yaw) - WIND_WAY.x * Math.cos(w.yaw), cold: this.chill,
             });
         }
         if (amount > 0) this.head.apply(this.camera);
@@ -3400,7 +3477,7 @@ export class Game {
     private get sliding(): boolean { return this.walker?.stance === 'slide' && this.riding === null; }
 
     /** The flashlight is in his hand and on: switched on, and dark enough to need it. */
-    private get torchOut(): boolean { return this.torchOn && this.torchDark && !this.down; }
+    private get torchOut(): boolean { return this.torchOn && this.torchDark && !this.down && !this.emote; }
 
     /** L on foot: the flashlight on or off, with a click. */
     private toggleTorch(): void {
@@ -3755,6 +3832,8 @@ export class Game {
 
     /** Take the walker out of the world and give the car back its weight (getting in, or a new run). */
     private stopWalking(): void {
+        this.emote = null;
+        this.emoteMenu.close();
         if (!this.walker) return;
         this.stopRiding();
         this.lowerScope();
@@ -3773,13 +3852,69 @@ export class Game {
         if (this.down) return;
         const k = 0.0022 * this.settings.mouseSensitivity * (this.touch ? 2 : 1);
         if (this.walker && this.freeLook.held) {
-            this.freeLook.look(-dx * k, -dy * k * (this.settings.invertCameraY ? -1 : 1), this.settings.footView === 'third', this.walker.pitch);
+            // (A nudge of the mouse doesn't spoil the scene.)
+            if (this.filming && (this.film.nudged += Math.abs(dx) + Math.abs(dy)) < (this.touch ? 40 : 250)) return;
+            this.freeLook.look(-dx * k, -dy * k * (this.settings.invertCameraY ? -1 : 1), this.emote !== null || this.settings.footView === 'third', this.walker.pitch);
+            if (this.emote) this.emote.looked = true;
             return;
         }
         if (dx) this.lookedAt = this.time.elapsedReal;
         // Finer aim through the scope, finer still the closer it's zoomed.
         const near = (1 + (OnFootConfig.scope.slow - 1) * this.scope) * (1 + (this.scopeZoom() / this.firearms.gun.optic.zoom - 1) * this.scope);
         this.walker?.look(-dx * k / near, -dy * k / near * (this.settings.invertCameraY ? -1 : 1));
+    }
+
+    /** J: the emotes to pick from, by number; and the one going on: over when it's done, or when you do anything else. */
+    private emoteKeys(): void {
+        const i = this.input, w = this.walker, dt = this.time.realDt, menu = this.emoteMenu;
+        const able = w !== null && this.riding === null && !this.swimming;
+        if (i.consumePressed('emote') && able) { menu.toggle(); this.audio?.readySong(); }
+        if (!able) { menu.close(); this.emote = null; return; }
+        if (menu.open) EMOTES.forEach((e, n) => {
+            const picked = [i.consumeCode(`Digit${n + 1}`), i.consumeCode(`Numpad${n + 1}`)].includes(true);
+            if (picked && menu.open) { menu.close(); this.startEmote(e.id); }
+        });
+        const e = this.emote;
+        if (!e) return;
+        const before = e.time, { seconds } = EMOTES.find((m) => m.id === e.id)!;
+        e.time += dt;
+        const going = (['forward', 'back', 'left', 'right'] as const).some((a) => i.isDown(a)) || Math.hypot(i.stick.x, i.stick.y) > 0.25;
+        if (!going || e.time > 1) e.free = true; // (still holding the key he was walking with: give him a moment)
+        const other = (['fire', 'aim', 'handbrake', 'crouch', 'prone', 'stance', 'grenade', 'boost', 'reset'] as const).some((a) => i.isDown(a));
+        if ((going && e.free) || other || !w.grounded && e.time > 0.5 || (seconds !== null && e.time >= seconds)) { this.emote = null; return; }
+        // The view swings round to see his face, unless you look for yourself.
+        if (!e.looked) {
+            const k = 1 - Math.exp(-2.2 * dt);
+            this.freeLook.yaw += (2.5 - this.freeLook.yaw) * k;
+            this.freeLook.pitch += (-0.12 - w.pitch - this.freeLook.pitch) * k;
+        }
+        // His knees hit the ground.
+        if (e.id === 'exhausted' && before < COLLAPSE.knees && e.time >= COLLAPSE.knees) {
+            this.audio?.landing();
+            if (!this.followCam.reducedMotion) this.followCam.shake(0.05);
+            const x = w.position.x + Math.sin(w.yaw) * 0.35, z = w.position.z + Math.cos(w.yaw) * 0.35;
+            this.dust.puff(_impact.set(x, w.feet + 0.05, z), UP_NORMAL, this.world.surfaceAt(x, z, w.position.y));
+        }
+    }
+
+    private startEmote(id: EmoteId): void {
+        const w = this.walker;
+        if (!w || this.down || this.riding !== null || this.swimming || !w.grounded || this._state !== 'playing') return;
+        if (w.stance !== 'stand' && !w.setStance('stand')) { this.hud.toast('No room to stand up here', 1.4, 'warning'); return; }
+        this.lowerScope();
+        this.emote = { id, time: 0, free: false, looked: false };
+        // Filmed from the side with more room; if there's enough on both, from where the sun lights him.
+        const room = (side: number) => {
+            _filmAim.set(w.position.x, this.drawnFeet(w) + 0.9, w.position.z);
+            let least = Infinity;
+            for (const angle of [0.6, 1.2, 1.8, 2.4]) {
+                const way = this.filmSpot(w, side * angle, 3.5, 0.9, _filmWay).sub(_filmAim).normalize();
+                least = Math.min(least, (this.castOnFoot(_filmAim, way, 4) ?? 4) + (angle < 1 ? 0.5 * way.dot(this.dayNight.sunDirection) : 0.5));
+            }
+            return least;
+        };
+        this.film.side = room(1) >= room(-1) ? 1 : -1;
+        this.film.nudged = 0;
     }
 
     /** Run held, with the wind for it. */
@@ -3797,10 +3932,12 @@ export class Game {
     private walkStep(w: Walker, dt: number): void {
         if (this.riding !== null) { this.physics.step(); this.vehicle.postPhysics(); return; }
         if (this.down) { w.fixedUpdate({ forward: 0, right: 0, run: false, jump: false, limp: true }, dt); return; }
-        const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
+        const i = this.input, acting = this.emote, on = (a: Parameters<InputManager['isDown']>[0]) => (!acting && i.isDown(a) ? 1 : 0);
         const wasGrounded = w.grounded, swam = this.swimming;
         const { stick } = i;
-        w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: this.wantsRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, turns: this.settings.footView === 'third', quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) * this.heldBack() }, dt);
+        // In an emote he goes where that takes him.
+        const stride = acting ? emoteStride(acting.id, acting.time) : 0;
+        w.fixedUpdate({ forward: acting ? (stride > 0 ? 1 : 0) : on('forward') - on('back') + stick.y, right: acting ? 0 : on('right') - on('left') + stick.x, run: !acting && this.wantsRun, jump: on('handbrake') > 0, free: this.firearms.holstered, turns: this.settings.footView === 'third', quick: (acting ? stride : 1) * this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) * this.heldBack() * this.headwind(w) }, dt);
         // In the air counts too, so hopping along doesn't rest you.
         const fast = w.speed > OnFootConfig.walkSpeed * 1.35 * this.nearDeath.quick;
         this.stamina.update(dt, fast, w.sprint, w.speed < 0.5);
@@ -3827,6 +3964,43 @@ export class Game {
         w.postPhysics();
         if (!wasGrounded && w.grounded && !swam) this.audio?.landing();
         this.rivals.postPhysics();
+    }
+
+    /** Out of the wind: in a tunnel. */
+    private sheltered = false;
+
+    /** The wind and the cold: gusts, their sound, the jolt they give the car, and how chilled you are. */
+    private blow(dt: number, playing: boolean, gloom: number): void {
+        this.wind.update(dt, this.weather.wind);
+        const { power, steady, struck } = this.wind, walking = this.walker !== null && this.riding === null;
+        this.sheltered = gloom > 0.5;
+        this.audio?.setWind(this._state === 'menu' || this._state === 'loading' ? 0 : power, Math.max(0.9 * gloom, walking ? 0 : 0.5));
+        if (struck && playing && !this.sheltered && !this.followCam.reducedMotion && !walking) this.followCam.shake(0.05 * steady);
+        // The cold creeps in over a while: the wind, being soaked, the night. The car keeps most of it out.
+        const cold = this.weather.wind * (0.7 + 0.2 * this.weather.rain + 0.1 * (1 - this.dayNight.state.daylight));
+        const felt = cold * (walking ? 1 : 0.35) * (1 - 0.6 * gloom);
+        this.chill += (felt - this.chill) * (1 - Math.exp(-dt / 7));
+    }
+
+    /** On foot in the cold: your breath smokes. */
+    private breathe(dt: number, playing: boolean, light: number): void {
+        const w = this.walker;
+        let cold = 0;
+        if (w) {
+            facing(w, _breathWay);
+            if (this.soldier.root.visible) _breath.set(w.position.x, this.drawnFeet(w) + 1.6 * (w.stance === 'stand' ? 1 : 0.65), w.position.z).addScaledVector(_breathWay, 0.22);
+            else { _breath.copy(this.camera.position).addScaledVector(_breathWay, 0.42); _breath.y -= 0.17; }
+            if (playing && this.riding === null && !this.down && !this.emote && w.swimming === null && w.stance !== 'prone') cold = THREE.MathUtils.smoothstep(this.chill, 0.25, 0.7);
+        }
+        const scale = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+        this.mist.update(dt, cold, this.stamina.breathing, _breath, _breathWay, this.sheltered ? 0 : this.wind.power, light, scale);
+    }
+
+    /** Walking into a gust is harder going, and with it behind you a little easier. */
+    private headwind(w: Walker): number {
+        if (this.sheltered || w.swimming !== null) return 1;
+        const v = w.going(_gust), speed = Math.hypot(v.x, v.z);
+        return speed < 0.3 ? 1 : 1 + GameplayConfig.weather.wind.drag * this.wind.power * (v.x * WIND_WAY.x + v.z * WIND_WAY.y) / speed;
     }
 
     /** On foot and out of our depth. */
@@ -3952,6 +4126,7 @@ export class Game {
     /** Hurt the player on foot (0..1), flashing the screen in visible steps. `crash`: by what happened to the car. `survivable`: a crash the car came through, which can't kill you. */
     private hurtPlayer(amount: number, crash = false, survivable = false): void {
         if (amount <= 0 || this.down || this.shielded || this.cheats.invincible || this._state !== 'playing') return;
+        this.emote = null; // no time for that
         if (!this.walker && this.net) this.cabinHarm += amount; // our passenger feels it too
         amount = crashInjury(amount * this.nearDeath.harm * OnFootConfig.damageTaken, this.footHealth, survivable, OnFootConfig.crashLeaves);
         if (amount <= 0) return;

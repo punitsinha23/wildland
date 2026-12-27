@@ -5,6 +5,7 @@ import { FootGuns, OnFootConfig, type FootGunId } from '@/config/OnFootConfig';
 import { SoldierConfig as C } from '@/config/SoldierConfig';
 import { gait, footAt, type Foot } from '@/onfoot/Gait';
 import { SoldierFalls, type FallName } from '@/onfoot/SoldierFalls';
+import { emotePose, type EmoteHand, type EmoteId, type EmotePose } from '@/onfoot/Emotes';
 import { swingAt, type Grip, type HeldGun } from '@/onfoot/Hands';
 import { makeFlashlight, type Flashlight } from '@/onfoot/Flashlight';
 import { TorchConfig } from '@/onfoot/TorchBeam';
@@ -34,6 +35,8 @@ export interface SoldierState {
     dead: boolean;
     /** Crouching or lying down (left out: standing). */
     stance?: Stance;
+    /** Doing an emote (hands empty). */
+    emote?: EmoteId | null;
 }
 
 /** A passenger: where they look (world yaw and pitch) and what they do with their gun. */
@@ -89,6 +92,12 @@ export class Soldier {
     private crawl = 0;
     /** Sliding, feet first: 0 … 1. */
     private slide = 0;
+    /** Light on him from the front, besides the world's (0: none). */
+    fill = 0;
+    /** The emote he's doing, for how long, and how much of it shows (0 … 1). */
+    private emote: EmoteId | null = null;
+    private emoteTime = 0;
+    private emoteOn = 0;
     private wasGrounded = true;
     private aim = 0;
     private run = 0;
@@ -226,7 +235,8 @@ export class Soldier {
 
     /** On its feet again (a new run, or just out of the car). */
     reset(yaw: number): void {
-        this.deadFor = this.flinch = this.kick = this.throwing = this.speed = this.crouch = this.crouchSpeed = this.air = this.squat = this.prone = this.slide = 0;
+        this.deadFor = this.flinch = this.kick = this.throwing = this.speed = this.crouch = this.crouchSpeed = this.air = this.squat = this.prone = this.slide = this.emoteOn = 0;
+        this.emote = null;
         this.hipYaw = this.turning = this.lookYaw = 0;
         this.lastYaw = this.facing = yaw;
         this.lift.L = this.lift.R = this.lit = 0;
@@ -246,7 +256,8 @@ export class Soldier {
         if (!this.ready || !this.root.visible) { this.lastYaw = this.facing = s.yaw; return; }
         dt = Math.min(dt, 0.1);
         this.time += dt;
-        this.cloth!.emissiveIntensity = this.gunYaw = 0;
+        this.cloth!.emissiveIntensity = this.fill;
+        this.gunYaw = 0;
         this.seated = false;
         if (this.pack) this.pack.visible = true;
         const ease = (from: number, to: number, rate: number) => from + (to - from) * (1 - Math.exp(-rate * dt));
@@ -309,6 +320,13 @@ export class Soldier {
         const g = gait(this.speed, back || Math.abs(this.heading) > 1 ? C.shortSteps : 1);
         this.phase = (this.phase + (this.speed / g.cycle) * moving * dt + this.turning * (1 - moving) * 1.7 * dt) % 1;
 
+        // Into an emote, and out of it again (out of one before the next begins).
+        const wanted = s.dead ? null : s.emote ?? null, same = wanted !== null && wanted === this.emote;
+        this.emoteOn = ease(this.emoteOn, same ? 1 : 0, 8);
+        if (!same && this.emoteOn < 0.04) { this.emote = wanted; this.emoteTime = this.emoteOn = 0; }
+        this.emoteTime += dt;
+        const emote = this.emote ? emotePose(this.emote, this.emoteTime) : null, acting = this.emoteOn;
+
         // --- Hips and back -----------------------------------------------------------
         const { P } = this, tau = Math.PI * 2, swing = Math.cos((this.phase + 0.2 * g.run) * tau); // 1: left leg out in front (running, that's before it lands)
         const breath = Math.sin(this.time * 1.7) * 0.012 * (1 - moving);
@@ -333,6 +351,10 @@ export class Soldier {
         this.turn('neck', lean * (0.6 - 0.5 * slide) + look * 0.5 + 0.1 * prone, chestYaw * 0.5 + see * 0.55, side * 0.6);
         // Cheek to the stock while aiming.
         this.turn('head', lean * 0.2 * (1 - slide) + look * 0.8 + this.flinch * 0.15 - 0.2 * prone, chestYaw * 0.12 + see, side * 0.3 - 0.1 * rifle * this.aim);
+        if (emote) {
+            for (const b of ['hips', 'spine', 'chest', 'neck', 'head'] as const) this.Q.get(b)!.slerp(_q.setFromEuler(_e.set(...emote.turns[b], 'YXZ')), acting);
+            hips.lerp(_v.set(...emote.hips), emote.down * acting);
+        }
         this.place(['spine', 'chest', 'neck', 'head', 'clavL', 'clavR', 'armL', 'armR', 'thighL', 'thighR']);
 
         // --- Legs ----------------------------------------------------------------------
@@ -382,9 +404,13 @@ export class Soldier {
             const pivot = f.pitch > 0 ? 0.14 : -0.05, up = C.ankle;
             const c = Math.cos(f.pitch), sn = Math.sin(f.pitch);
             const ankle = f.at.clone().addScaledVector(face, pivot - pivot * c + up * sn).add(_w.set(0, pivot * sn + up * c, 0));
-            this.turn(`foot${k}`, f.pitch, f.face, 0);
-            this.turn(`toe${k}`, f.pitch > 0 ? f.pitch * 0.35 * (f.down ? 0 : 1) : f.pitch, f.face, 0);
+            const legs = emote ? emote.legs * acting : 0, act = emote?.feet[k];
+            if (act) ankle.lerp(_w.set(act.ankle[0], act.ankle[1] + this.lift[k], act.ankle[2]), legs);
+            const pitch = act ? THREE.MathUtils.lerp(f.pitch, act.pitch, legs) : f.pitch;
+            this.turn(`foot${k}`, pitch, f.face, 0);
+            this.turn(`toe${k}`, legs > 0 ? pitch : pitch > 0 ? pitch * 0.35 * (f.down ? 0 : 1) : pitch, f.face, 0);
             const knee = _pole.set(Math.sin(f.face) + (k === 'L' ? 0.08 : -0.08) + (k === 'L' ? 1.6 : -1.6) * (f.draw ?? 0) + (k === 'L' ? 0.12 : -0.12) * this.squat, 0, Math.cos(f.face));
+            if (act) knee.lerp(_w.set(...act.pole), legs);
             this.limb(`thigh${k}`, `shin${k}`, `foot${k}`, ankle, knee, FRONT);
             this.place([`toe${k}`]);
         }
@@ -413,6 +439,7 @@ export class Soldier {
             // Down to the belt for it, or to put it back.
             if (k === 'L' && torch && this.lit > 0 && this.lit < 1 && !s.dead) hand = { ...hand, at: hand.at.clone().lerp(this.beltAt(_v).clone(), Math.sin(this.lit * Math.PI) ** 0.7), curl: 0.8 };
             if (k === 'L' && torch && inHand && !twoHanded) hand.curl = Math.max(hand.curl, 0.95);
+            if (emote) hand = this.emoteHand(k, emote, hand, acting);
             this.arm(k, hand);
             if (k === 'L' && torch && inHand) this.holdTorch(torch, hand, !!twoHanded && this.armed > 0.5 && s.reload === null && this.throwing <= 0);
         }
@@ -637,6 +664,20 @@ export class Soldier {
         const at = this.P.get(`arm${k}`)!.clone().add(_v.set(-sign * 0.1, 0.32 + 0.16 * reach, 0.24));
         const turn = basis(_v.set(-sign * 0.35, 1, 0.2), _w.set(0, 0, -1), new THREE.Quaternion()).multiply(basis(_x.set(sign, 0, 0), FRONT, _q).invert());
         return { at, turn, curl: 0.3, pole: new THREE.Vector3(sign * 0.5, -0.4, 1) };
+    }
+
+    /** Where an emote has this hand, `on` (0 … 1) of the way there from where it would be. */
+    private emoteHand(k: Side, pose: EmotePose, hand: Hand, on: number): Hand {
+        const sign = k === 'L' ? 1 : -1, { P } = this, mirrored = (v: readonly number[]) => new THREE.Vector3(v[0] * sign, v[1], v[2]);
+        const place = (h: EmoteHand): Hand => {
+            const at = h.from === 'shoulder' ? P.get(`arm${k}`)!.clone() : h.from === 'head' ? P.get('head')!.clone() : h.from === 'spine' ? P.get('chest')!.clone()
+                : P.get(`shin${k}`)!.clone();
+            const turn = basis(mirrored(h.fingers), mirrored(h.thumb), new THREE.Quaternion()).multiply(basis(new THREE.Vector3(sign, 0, 0), FRONT, _q).invert());
+            return { at: at.add(mirrored(h.at)), turn, curl: h.curl, pole: mirrored(h.pole) };
+        };
+        let to = hand;
+        for (const [h, share] of pose.hands[k]) if (share > 0) to = blend(to, place(h), share);
+        return on < 1 ? blend(hand, to, on) : to;
     }
 
     /** Sliding, no gun in this hand: the right one trails on the ground behind him, the left is out for balance. */

@@ -65,6 +65,7 @@ export class TouchControls {
     private holster: Btn;
     private stance: Btn;
     private look: Btn;
+    private emote: Btn;
     private bagBtn: Btn;
     private fuelCount = h('span', { class: 'tc-count' });
     private repairCount = h('span', { class: 'tc-count' });
@@ -96,6 +97,7 @@ export class TouchControls {
         this.holster = this.button('holster', 'actions', 'tc-holster', icon('hand'), 'Put the guns away / take one out');
         this.stance = this.button('stance', 'actions', 'tc-stance', icon('crouch'), 'Crouch, lie down, stand up; while running: slide');
         this.look = this.button('freeLook', 'actions', 'tc-look', icon('eye'), 'Hold and drag: look around and behind you');
+        this.emote = this.button('emote', 'actions', 'tc-emote', icon('emote'), 'Emotes');
         this.switchWeapon = this.button('switchWeapon', 'actions', 'tc-switch', icon('swap'), 'Switch weapon');
         this.grenade = this.button('grenade', 'actions', 'tc-grenade', icon('grenade'), 'Throw grenade');
         this.fire = this.button('fire', 'actions', 'tc-fire', icon('round'), 'Shoot');
@@ -109,7 +111,7 @@ export class TouchControls {
             this.stick.el,
             this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el, this.bagBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
-            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.stance.el, this.look.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
+            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.stance.el, this.look.el, this.emote.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
         );
         this.el.hidden = true;
@@ -178,6 +180,7 @@ export class TouchControls {
         this.show(this.holster, onFoot);
         this.show(this.stance, onFoot && !passenger);
         this.show(this.look, onFoot && !passenger);
+        this.show(this.emote, onFoot && !passenger);
         this.place();
     }
 

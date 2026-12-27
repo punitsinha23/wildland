@@ -65,17 +65,36 @@ type Config = typeof GameplayConfig.pickups;
 export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spawnX: number, spawnZ: number,
     cfg: Config = GameplayConfig.pickups, abundance = 1): PickupSpot[] {
     const out: PickupSpot[] = [];
-    const size = cfg.cellSize;
-    const seed = gen.seedHash;
-    const dist = Math.hypot((cx + 0.5) * size - spawnX, (cz + 0.5) * size - spawnZ);
-    const far = smoothstep(cfg.scarcityStart, cfg.scarcityEnd, dist);
+    const item = cellItem(gen, cx, cz, spawnX, spawnZ, cfg, abundance), ammo = extraAmmo(gen, cx, cz, spawnX, spawnZ, cfg, abundance);
+    if (item) out.push(item);
+    if (ammo) out.push(ammo);
+    return out;
+}
 
-    // At most one pickup per cell: first whether there is one, then which kind (by share).
+/** How likely a cell has an item, and whether it's in a town or colony. */
+function cellChance(gen: TerrainGenerator, cx: number, cz: number, spawnX: number, spawnZ: number, cfg: Config): { town: boolean; wild: number } {
+    const size = cfg.cellSize, dist = Math.hypot((cx + 0.5) * size - spawnX, (cz + 0.5) * size - spawnZ);
+    const far = smoothstep(cfg.scarcityStart, cfg.scarcityEnd, dist);
+    return { town: gen.sample((cx + 0.5) * size, (cz + 0.5) * size).town > 0.3, wild: cfg.itemChanceNear + (cfg.itemChanceFar - cfg.itemChanceNear) * far };
+}
+
+/** A box of ammo besides the cell's item (its own id and spot, so nothing else in the world changes for it). */
+function extraAmmo(gen: TerrainGenerator, cx: number, cz: number, spawnX: number, spawnZ: number, cfg: Config, abundance: number): PickupSpot | null {
+    const seed = gen.seedHash, roll = hash01(cx, cz, 41, seed);
+    if (roll >= Math.max(cfg.extraAmmo.town, cfg.extraAmmo.wild) * abundance) return null; // (cheap: most cells end here)
+    const { town, wild } = cellChance(gen, cx, cz, spawnX, spawnZ, cfg);
+    if (roll >= (town ? cfg.extraAmmo.town : wild * cfg.extraAmmo.wild) * abundance) return null;
+    const at = bestSpot(gen, cx, cz, town, cfg, 50);
+    return at && { id: `ammo:${cx}:${cz}`, type: AMMO_PICKUP[ammoKind(hash01(cx, cz, 43, seed), town, cfg.ammoKinds)], ...at };
+}
+
+function cellItem(gen: TerrainGenerator, cx: number, cz: number, spawnX: number, spawnZ: number, cfg: Config, abundance: number): PickupSpot | null {
+    const seed = gen.seedHash;
+    // At most one per cell: first whether there is one, then which kind (by share).
     // Difficulty (`abundance`) only thins them out or adds more: the ones left stay where they were.
     // Towns and colonies: something in nearly every cell, often a gun.
-    const town = gen.sample((cx + 0.5) * size, (cz + 0.5) * size).town > 0.3;
-    const chance = (town ? cfg.foundGuns.townChance : cfg.itemChanceNear + (cfg.itemChanceFar - cfg.itemChanceNear) * far) * abundance;
-    if (hash01(cx, cz, 7, seed) >= chance) return out;
+    const { town, wild } = cellChance(gen, cx, cz, spawnX, spawnZ, cfg);
+    if (hash01(cx, cz, 7, seed) >= (town ? cfg.foundGuns.townChance : wild) * abundance) return null;
     const shares = Object.entries(cfg.itemShares) as [PickupType, number][];
     let pick = hash01(cx, cz, 13, seed) * shares.reduce((sum, [, w]) => sum + w, 0);
     let type = shares[shares.length - 1][0];
@@ -84,13 +103,25 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
         pick -= w;
     }
     if (town && hash01(cx, cz, 15, seed) < cfg.foundGuns.armed) type = 'gun';
-    // Several candidate spots in the cell (away from its edges so neighbours don't bunch up);
-    // keep the best one you can actually reach, preferring trails and flat ground.
-    let best: PickupSpot | null = null;
+    const at = bestSpot(gen, cx, cz, town, cfg, 20);
+    if (!at) return null;
+    // (The id keeps the first kind, and 'gun' for every box of ammo, so saved games still know what was taken.)
+    let kind = type === 'gun' ? ammoOrGun(hash01(cx, cz, 17, seed), hash01(cx, cz, 19, seed), town, cfg.foundGuns) : type;
+    if (kind === 'gun') kind = AMMO_PICKUP[ammoKind(hash01(cx, cz, 23, seed), town, cfg.ammoKinds)];
+    return { id: `${type}:${cx}:${cz}`, type: kind, ...at };
+}
+
+/**
+ * Several candidate spots in the cell (away from its edges so neighbours don't bunch up): the best one
+ * you can actually reach, preferring trails and flat ground. `salt`: which set of spots.
+ */
+function bestSpot(gen: TerrainGenerator, cx: number, cz: number, town: boolean, cfg: Config, salt: number): { x: number; z: number; y: number } | null {
+    const size = cfg.cellSize, seed = gen.seedHash;
+    let best: { x: number; z: number; y: number } | null = null;
     let bestScore = -Infinity;
     for (let k = 0; k < cfg.candidates; k++) {
-        const x = (cx + 0.1 + 0.8 * hash01(cx, cz, 20 + k * 2, seed)) * size;
-        const z = (cz + 0.1 + 0.8 * hash01(cx, cz, 21 + k * 2, seed)) * size;
+        const x = (cx + 0.1 + 0.8 * hash01(cx, cz, salt + k * 2, seed)) * size;
+        const z = (cz + 0.1 + 0.8 * hash01(cx, cz, salt + 1 + k * 2, seed)) * size;
         const slope = gen.slope(x, z);
         if (slope > cfg.maxSlope) continue;
         const smp = gen.sample(x, z);
@@ -99,15 +130,10 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
         const score = smp.trail * cfg.trailPreference - slope / cfg.maxSlope + (town ? smp.town * 4 : 0);
         if (score > bestScore) {
             bestScore = score;
-            // (The id keeps the first kind, so saved games still know what was taken.)
-            // (The id keeps 'gun' for every box of ammo: saved games still know what was taken.)
-            let kind = type === 'gun' ? ammoOrGun(hash01(cx, cz, 17, seed), hash01(cx, cz, 19, seed), town, cfg.foundGuns) : type;
-            if (kind === 'gun') kind = AMMO_PICKUP[ammoKind(hash01(cx, cz, 23, seed), town, cfg.ammoKinds)];
-            best = { id: `${type}:${cx}:${cz}`, type: kind, x, z, y: smp.height };
+            best = { x, z, y: smp.height };
         }
     }
-    if (best) out.push(best);
-    return out;
+    return best;
 }
 
 /** Deterministic 0..1 from integers (same family of hash as vegetation placement). */

@@ -11,8 +11,9 @@ export type WeatherSpell = 'clear' | 'storm';
 /**
  * The weather (M9, spells in M11). It comes in spells of a day or two of game time: clear, hazy
  * sunshine with no rain at all (day or night), then storm, with a dark sky and showers that
- * come and go (day and night) and thunder. A run starts clear. Between spells the sky covers
- * over or clears in a couple of game hours.
+ * come and go (day and night), wind and thunder. Between spells the sky covers over or clears in
+ * a couple of game hours. The first day has its own opening: a minute or two of sunshine, then the
+ * storm slowly builds, then it rains.
  * `rain` (0..1) is how hard it's raining right now and fades in and out; `wetness` (0..1) is
  * how soaked the ground is, which lags behind (it dries slowly) and is what makes the tyres
  * slip. Scene effects live elsewhere (Rain.ts draws the streaks); this only decides the
@@ -39,16 +40,21 @@ export class Weather {
     private timer: number;
     /** Cloud cover now (0..1), easing towards the spell's. */
     private overcast: number;
+    /** The first day's sunshine: seconds left (null = over, or no opening), and whether the sky is now covering over at its own pace. */
+    private opening: number | null = null;
+    private gathering = false;
     private cfg = GameplayConfig.weather;
 
     constructor() {
         this.timer = between(this.cfg.firstRain);
-        this.spellHours = between(this.cfg.spells.clear.hours);
         this.overcast = this.cfg.spells.clear.overcast;
+        this.reset();
     }
 
-    /** A new run: clear weather for a day or two, dry ground. */
-    reset(): void {
+    /** A new run: sunshine and dry ground. On the `firstDay` a storm soon builds; later on it stays clear for a day or two. */
+    reset(firstDay = true): void {
+        this.opening = firstDay ? between(this.cfg.opening.sunny) : null;
+        this.gathering = false;
         this.rain = this.wetness = this.target = this.flash = 0;
         this.timer = between(this.cfg.firstRain);
         this.spell = 'clear';
@@ -58,6 +64,8 @@ export class Weather {
 
     /** Start a spell now (debug, or when the time comes). */
     setSpell(spell: WeatherSpell): void {
+        this.opening = null;
+        this.gathering = false;
         this.spell = spell;
         this.spellHours = between(this.cfg.spells[spell].hours);
         this.timer = spell === 'storm' ? between(this.cfg.firstRain) : 0;
@@ -84,7 +92,12 @@ export class Weather {
             if (this.remoteCloud !== null) this.overcast = this.remoteCloud;
         } else {
             this.spellHours -= hours;
-            if (this.spellHours <= 0) {
+            if (this.opening !== null && (this.opening -= dt) <= 0) {
+                this.setSpell('storm');
+                turned = this.spell;
+                this.gathering = true;
+                this.timer = c.opening.coverSeconds + between(c.opening.rainAfter);
+            } else if (this.opening === null && this.spellHours <= 0) {
                 this.setSpell(this.spell === 'clear' ? 'storm' : 'clear');
                 turned = this.spell;
             }
@@ -105,8 +118,10 @@ export class Weather {
                 this.target = 0;
             }
             // The sky covers over / clears in a couple of game hours.
-            const want = c.spells[this.spell].overcast, step = hours / c.spells.turnHours;
+            const want = c.spells[this.spell].overcast, from = c.spells.clear.overcast;
+            const step = this.gathering ? dt * (want - from) / c.opening.coverSeconds : hours / c.spells.turnHours;
             this.overcast = want > this.overcast ? Math.min(want, this.overcast + step) : Math.max(want, this.overcast - step);
+            if (this.overcast === want) this.gathering = false;
         }
         const want = !this.enabled || this.force === 'clear' ? 0 : this.force === 'rain' ? 1 : this.target;
         if (want > 0 && this.rain === 0 && this.force === 'rain') started = true;
@@ -141,6 +156,12 @@ export class Weather {
         if (!this.enabled || this.force === 'clear') return 0;
         if (this.force === 'rain') return 1;
         return Math.max(this.overcast, this.rain);
+    }
+
+    /** How stormy the wind is, 0 (a breeze) … 1 (a downpour's gale): it gets up as the sky covers over, before the rain. */
+    get wind(): number {
+        const s = this.cfg.spells, over = (this.cloud - s.clear.overcast) / (s.storm.overcast - s.clear.overcast);
+        return this.enabled ? 0.7 * THREE.MathUtils.clamp(over, 0, 1) + 0.3 * this.rain : 0;
     }
 
     /** Tyre grip multiplier for the current wetness. */

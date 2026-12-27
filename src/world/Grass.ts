@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WIND_GLSL, windUniforms } from '@/environment/Wind';
 import { newTerrainSample, type TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import { makeGrassClump } from '@/world/GrassBlades';
@@ -22,7 +23,6 @@ export class Grass {
     private meshes: THREE.InstancedMesh[] = [];
     private geometries: THREE.BufferGeometry[];
     private material: THREE.MeshStandardMaterial;
-    private time = { value: 0 };
     private group = new THREE.Group();
     private dirty = true;
     private tileX = NaN;
@@ -40,9 +40,9 @@ export class Grass {
         this.geometries = [makeGrassClump(1), makeGrassClump(2, 20), makeGrassClump(3, 13)];
         this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide });
         this.material.onBeforeCompile = (shader) => {
-            shader.uniforms.uTime = this.time;
+            Object.assign(shader.uniforms, windUniforms);
             shader.vertexShader = shader.vertexShader
-                .replace('#include <common>', '#include <common>\nuniform float uTime;\nattribute vec2 side;')
+                .replace('#include <common>', `#include <common>\nattribute vec2 side;\n${WIND_GLSL}`)
                 .replace('#include <begin_vertex>', `#include <begin_vertex>
                     #ifdef USE_INSTANCING
                         // Far blades would be thinner than a pixel and flicker: up to 4.5× as wide there.
@@ -50,10 +50,14 @@ export class Grass {
                         transformed.xz += side * 3.5 * smoothstep(5.0, 45.0, away);
                         // Wind: bends with height along the blade; gusts roll across the field.
                         vec2 wp = instanceMatrix[3].xz;
-                        float gust = 0.55 + 0.45 * sin(uTime * 0.7 + wp.x * 0.045 + wp.y * 0.03);
+                        float gust = 0.55 + 0.45 * sin(uWindTime * 0.7 + wp.x * 0.045 + wp.y * 0.03);
                         float t = uv.y * uv.y;
-                        transformed.x += sin(uTime * 2.3 + wp.x * 0.35 + wp.y * 0.21) * 0.11 * t * gust + 0.08 * t * gust;
-                        transformed.z += cos(uTime * 1.9 + wp.y * 0.33) * 0.06 * t * gust;
+                        transformed.x += sin(uWindTime * 2.3 + wp.x * 0.35 + wp.y * 0.21) * 0.11 * t * gust + 0.08 * t * gust;
+                        transformed.z += cos(uWindTime * 1.9 + wp.y * 0.33) * 0.06 * t * gust;
+                        // A storm lays it flat, in waves.
+                        float blow = windAt(wp) * t;
+                        transformed += windLocal(instanceMatrix, uWindWay * blow * (0.26 + 0.09 * sin(uWindTime * 4.3 + wp.x * 0.9 + wp.y * 0.7)));
+                        transformed.y -= 0.1 * blow;
                     #endif`);
             // Double-sided blades: don't flip the normal on the back side (that turns them black);
             // both sides are lit like the ground they grow from.
@@ -76,8 +80,7 @@ export class Grass {
     }
 
     /** Per frame, with the car's WORLD position. */
-    update(dt: number, worldX: number, worldZ: number): void {
-        this.time.value += dt;
+    update(worldX: number, worldZ: number): void {
         this.group.visible = this.radius > 0;
         if (!this.group.visible) return;
         this.carX = worldX;

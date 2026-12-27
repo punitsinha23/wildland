@@ -55,7 +55,7 @@ describe('dogs and the boss: when they come', () => {
         expect(alive('dog').length + alive('boss').length).toBe(0);
     });
 
-    it('dogs from the first night, in packs of 3–4, never more than two packs', () => {
+    it('dogs from the first night, in small packs, one at a time, with a rest between', () => {
         const { alive, run, ctx, zm } = setup();
         // The boss comes the first night too, and its slam would throw the dogs: leave it out here.
         (zm as unknown as { renderers: Map<ZombieType, ZombieRenderer> }).renderers.delete('boss');
@@ -67,7 +67,8 @@ describe('dogs and the boss: when they come', () => {
         expect(packs.size).toBeLessThanOrEqual(D.maxPacks);
         for (const n of packs.values()) { expect(n).toBeGreaterThanOrEqual(D.packMin); expect(n).toBeLessThanOrEqual(D.packMax); }
         expect(reports.some((r) => r.voices.some((v) => v.kind === 'howl'))).toBe(true);
-        expect(reports.filter((r) => r.arrivals.some((a) => a.type === 'dog')).length).toBe(packs.size);
+        expect(reports.filter((r) => r.arrivals.some((a) => a.type === 'dog')).length).toBe(1); // the first is still about: no more come
+        expect(dogs.length).toBeLessThanOrEqual(3);
     });
 
     it('the boss from the first night, once, after a while; one at a time; not again that night once killed', () => {

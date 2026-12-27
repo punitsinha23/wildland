@@ -19,8 +19,29 @@ function run(w: Weather, seconds: number) {
 }
 
 describe('weather spells', () => {
-    it('starts clear: no rain day or night, a mostly open sky', () => {
+    it('the first day: a minute or two of sunshine, then the wind and the clouds build slowly, then rain', () => {
+        for (let run_ = 0; run_ < 20; run_++) {
+            const w = new Weather(), at: Record<string, number> = {};
+            let wind = 0, cloud = w.cloud;
+            for (let t = 1; t <= 260; t++) {
+                const n = w.update(1, HOURS_PER_SECOND);
+                if (n) at[n] ??= t;
+                expect(w.cloud - cloud).toBeLessThan(0.06); // never suddenly
+                cloud = w.cloud;
+                if (at.storm === undefined) expect(w.wind).toBeCloseTo(0, 5);
+                if (n === 'rain') wind = w.wind;
+            }
+            expect(at.storm).toBeGreaterThanOrEqual(60);
+            expect(at.storm).toBeLessThanOrEqual(120);
+            expect(at.rain - at.storm).toBeGreaterThanOrEqual(60); // it gathers for a while first
+            expect(wind).toBeGreaterThan(0.6); // windy before the first drop
+            expect(w.rain).toBeGreaterThan(0.5);
+        }
+    });
+
+    it('later days start clear: no rain day or night, a mostly open sky', () => {
         const w = new Weather();
+        w.reset(false);
         expect(w.spell).toBe('clear');
         // The shortest clear spell, less a minute: still clear all the way through.
         const { news, maxRain } = run(w, cfg.spells.clear.hours[0] * 60 - 60);
@@ -31,6 +52,7 @@ describe('weather spells', () => {
 
     it('turns stormy after the clear spell, with dark skies and showers, then clears again', () => {
         const w = new Weather();
+        w.reset(false);
         const clearSeconds = w.spellHours * 60;
         const first = run(w, Math.ceil(clearSeconds) + 1);
         expect(first.news).toContain('storm');
