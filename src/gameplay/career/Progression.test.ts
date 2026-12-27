@@ -13,6 +13,7 @@ import {
     equipVehicle,
     equipVehicleAndSave,
     finalizeAndSaveRun,
+    recordPlay,
     finalizeRun,
     loadProgress,
     newProgress,
@@ -301,6 +302,21 @@ describe('coin system validation & anti-exploit guarantees', () => {
             stats: newRunStats(),
             car: { x: Number.NaN, z: 0, yaw: 0 },
         })).toBeNull();
+    });
+
+    it('coins go in the bank as they are picked up, once each, and dying or an older save changes nothing', () => {
+        const store = new MemorySaveService(), at = (coins: number) => ({ ...newRunStats(), time: 60, coins });
+        saveRunAndBank('ridge-1000', makeSnapshot({ stats: at(20) }), 'run-1', store);
+        expect(recordPlay('run-1', at(50), 'medium', store).progress.bank).toBe(50);
+        expect(recordPlay('run-1', at(50), 'medium', store).progress.bank).toBe(50);
+        // Back to the save from 20 coins: the same 30 again don't pay twice.
+        expect(recordPlay('run-1', at(45), 'medium', store).progress.bank).toBe(50);
+        expect(recordPlay('run-1', at(60), 'medium', store).progress.bank).toBe(60);
+        expect(finalizeAndSaveRun('run-1', at(60), 60, store).progress.bank).toBe(60);
+        // Storage full: what's really saved comes back, so it's tried again.
+        store.failKeys.add('progress.v1');
+        const r = recordPlay('run-2', at(10), 'medium', store);
+        expect([r.ok, r.progress.bank, r.progress.credited['run-2']]).toEqual([false, 60, undefined]);
     });
 
     it('saveRunAndBank immediately banks coins, is idempotent on repeat saves, and tracks deltas across continue -> die', () => {

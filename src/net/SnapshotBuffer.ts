@@ -9,6 +9,14 @@ const DELAY_SLEW = 0.1;
 /** Past the newest snapshot, keep going on its velocity this long (ms), then stop and wait. */
 export const MAX_EXTRAPOLATE_MS = 250;
 
+/** Their clock going back by more than this (ms) means it started over: they reloaded the page. */
+const CLOCK_RESTART_MS = 1000;
+/** Every update later than the quickest one by this much (ms), for this long (ms): their clock stood still (the computer slept). */
+const CLOCK_SLIP_MS = 2000;
+const CLOCK_SLIP_FOR_MS = 1000;
+/** Drawing this far off from where it should be (ms) is put right at once, not eased. */
+const LAG_SNAP_MS = 1000;
+
 /** Further than this between two snapshots (m) and they came back somewhere else: jump, don't fly across. */
 const JUMP = 60;
 
@@ -36,6 +44,8 @@ export class SnapshotBuffer {
      */
     private lag: number | null = null;
     private lastNow: number | null = null;
+    /** Since when (our clock) every update has been far too late; null: they aren't. */
+    private slipping: number | null = null;
 
     /** How far behind to draw for the jitter seen: enough that the next packet is nearly always already here. */
     get targetDelay(): number {
@@ -48,9 +58,22 @@ export class SnapshotBuffer {
     /** Forget where it was: it's another car from here on. */
     clear(): void { this.snaps.length = 0; }
 
+    /** Their clock isn't the one we knew: learn it again from here. */
+    private restart(): void {
+        this.clear();
+        this.offset = this.lag = this.slipping = null;
+        this.lastT = -Infinity;
+        this.jitter = 0;
+    }
+
     /** A snapshot sent at `ts` (their clock) arrived at `now` (ours). Old or repeated ones are ignored. */
     push(ts: number, s: CarState, now: number): void {
-        const sample = now - ts;
+        const sample = now - ts, newest = this.snaps[this.snaps.length - 1];
+        // Without this every update after a reload looked old, and they stayed frozen where they were.
+        if (newest && ts < newest.t - CLOCK_RESTART_MS) this.restart();
+        if (this.offset === null || sample - this.offset < CLOCK_SLIP_MS) this.slipping = null;
+        else if (this.slipping === null) this.slipping = now;
+        else if (now - this.slipping > CLOCK_SLIP_FOR_MS) this.restart();
         if (this.offset === null || sample < this.offset) this.offset = sample;
         else this.offset += (sample - this.offset) * 0.01;
         const late = sample - this.offset;
@@ -69,13 +92,7 @@ export class SnapshotBuffer {
     newest(now: number, out: CarState): boolean {
         const last = this.snaps[this.snaps.length - 1];
         if (!last || this.offset === null) return false;
-        const ahead = Math.max(0, Math.min(now - this.offset - last.t, MAX_EXTRAPOLATE_MS)) / 1000;
-        Object.assign(out, last.s);
-        out.x += last.s.vx * ahead;
-        out.y += last.s.vy * ahead;
-        out.z += last.s.vz * ahead;
-        const f = last.s.foot;
-        out.foot = f ? { ...f, x: f.x + f.vx * ahead, z: f.z + f.vz * ahead } : null;
+        carryOn(last.s, Math.max(0, now - this.offset - last.t), out);
         return true;
     }
 
@@ -85,7 +102,7 @@ export class SnapshotBuffer {
         const step = Math.max(0, now - (this.lastNow ?? now)) * DELAY_SLEW;
         this.lastNow = now;
         const goal = this.offset + this.targetDelay;
-        this.lag = this.lag === null ? goal : this.lag + Math.max(-step, Math.min(step, goal - this.lag));
+        this.lag = this.lag === null || Math.abs(goal - this.lag) > LAG_SNAP_MS ? goal : this.lag + Math.max(-step, Math.min(step, goal - this.lag));
         const t = Math.max(this.lastT, now - this.lag);
         this.lastT = t;
         const snaps = this.snaps;
@@ -100,15 +117,25 @@ export class SnapshotBuffer {
         }
         // Past the newest: carry on along its velocity for a moment (a late packet).
         const last = snaps[snaps.length - 1];
-        const ahead = Math.min(t - last.t, MAX_EXTRAPOLATE_MS) / 1000;
-        Object.assign(out, last.s);
-        out.x += last.s.vx * ahead;
-        out.y += last.s.vy * ahead;
-        out.z += last.s.vz * ahead;
-        const f = last.s.foot;
-        out.foot = f ? { ...f, x: f.x + f.vx * ahead, z: f.z + f.vz * ahead } : null;
+        carryOn(last.s, t - last.t, out);
         return true;
     }
+}
+
+/**
+ * `s`, `ms` after it was sent, into `out`: carried on along its velocity for up to MAX_EXTRAPOLATE_MS.
+ * After that nobody knows, so it stands still: keeping the velocity made a friend run on the spot.
+ */
+function carryOn(s: CarState, ms: number, out: CarState): void {
+    const ahead = Math.min(ms, MAX_EXTRAPOLATE_MS) / 1000, lost = ms > MAX_EXTRAPOLATE_MS, f = s.foot;
+    Object.assign(out, s);
+    out.x += s.vx * ahead;
+    out.y += s.vy * ahead;
+    out.z += s.vz * ahead;
+    out.foot = f ? { ...f, x: f.x + f.vx * ahead, z: f.z + f.vz * ahead } : null;
+    if (!lost) return;
+    out.vx = out.vy = out.vz = out.speed = 0;
+    if (out.foot) out.foot.vx = out.foot.vz = 0;
 }
 
 /** a → b by k (0..1); rotation by normalised quaternion lerp (short way round). */

@@ -58,7 +58,7 @@ export const TUTORIAL: Page[] = [
             { name: 'Fuel', text: 'Orange glow. Pour a can into the car, parked.', keys: ['useFuel'], touch: 'fuel' },
             { name: 'Open the bag', text: 'Your guns and everything you\'ve found.', keys: ['bag'], touch: 'bag' },
             { name: 'Map', text: 'Bigger, smaller or off.', keys: ['map'], touch: { say: 'Tap the map' }, touchText: 'Bigger or smaller.' },
-            { name: 'Pause and save', text: 'Save often: coins you haven\'t saved are lost when you die.', keys: ['pause'], touch: 'pause' },
+            { name: 'Pause and save', text: 'The game saves by itself, and your coins are always kept.', keys: ['pause'], touch: 'pause' },
         ],
     },
 ];

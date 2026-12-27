@@ -1142,6 +1142,9 @@ export class Game {
             || this.rivals.hunting(o.toWorldX(p.x), o.toWorldZ(p.z), RivalConfig.senses.spotDay);
     }
 
+    /** Out of health: a save now would bring us back for free. */
+    get dying(): boolean { return this.footHealth <= 0 || (!this.walker && this.stats.health <= 0); }
+
     /** The run as it is now, for a saved game (see gameplay/run/SaveGame.ts). */
     snapshot(): RunSnapshot {
         const stats = structuredClone(this.stats);

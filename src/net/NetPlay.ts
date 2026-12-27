@@ -78,6 +78,8 @@ export class NetPlay {
     private sendTimer = 0;
     private envTimer = 0;
     private handler = (from: number, m: GameMsg) => this.received(from, m);
+    /** Another tab or app in front: the browser stops our game, so this is the last they hear for now. Say we're standing still. */
+    private onHidden = () => { if (document.hidden) this.sendCar(performance.now(), false); };
     private hordeTimer = 0;
     private fx = emptyFx();
     private hurts = new Map<number, HurtBatch>();
@@ -96,6 +98,7 @@ export class NetPlay {
         this.deps = deps;
         this.cars = new RemoteCars(deps.scene, deps.physics, deps.surfaceAt);
         session.gameHandlers.add(this.handler);
+        document.addEventListener('visibilitychange', this.onHidden);
         document.body.append(this.tagLayer);
     }
 
@@ -272,6 +275,7 @@ export class NetPlay {
     /** Leave the match: remove friends' cars and stop listening. (The session itself is App's.) */
     dispose(): void {
         this.session.gameHandlers.delete(this.handler);
+        document.removeEventListener('visibilitychange', this.onHidden);
         for (const r of this.remotes.values()) r.remove();
         this.remotes.clear();
         this.tagLayer.remove();

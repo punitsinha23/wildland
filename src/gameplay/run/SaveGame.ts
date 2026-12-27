@@ -20,8 +20,8 @@ import {
 /**
  * A saved run: everything needed to carry on where the player left off (coins, kills,
  * nights, fuel, health, carried items, weapons, the time of day, where the truck is and
- * which pickups are already taken). One slot. It is written only when the player presses
- * Save, kept until the run ends (wrecked, out of fuel, or "Restart run"), and loading it
+ * which pickups are already taken). One slot. It is written every
+ * now and then while playing, on pausing and leaving, and when the player presses Save; it's kept until the run ends (wrecked, out of fuel, or "Restart run"), and loading it
  * puts everything back. Zombies and things lying on the ground aren't saved: the night
  * brings new ones.
  */

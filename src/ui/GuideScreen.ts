@@ -21,11 +21,11 @@ const KINDS: Kind[] = [
 
 interface Rule { icon: IconName; title: string; text: string }
 
-/** The rule that costs players the most: it gets its own box. */
+/** What's kept and what isn't: it gets its own box. */
 const SAVE_RULES: Rule[] = [
-    { icon: 'save', title: 'Save to keep your coins', text: 'Pause and press Save game. Saved coins are yours for good.' },
-    { icon: 'skull', title: 'Die and you lose the rest', text: 'Unless you pay coins to come back: 50 the first time, then twice as much each time in the same world. Restarting or quitting loses unsaved coins too.' },
-    { icon: 'warning', title: 'No saving while chased', text: 'If zombies are after you, get away from them first.' },
+    { icon: 'save', title: 'Your coins are safe', text: 'Every coin you pick up is yours for good, even if you die. The game saves by itself.' },
+    { icon: 'skull', title: 'Die and the run is over', text: 'Unless you pay coins to come back: 50 the first time, then twice as much each time in the same world.' },
+    { icon: 'warning', title: 'No saving while chased', text: 'If you quit with zombies after you, you go back to the last save. Get away from them first.' },
 ];
 
 const RULES: Rule[] = [

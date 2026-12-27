@@ -64,7 +64,9 @@ export interface Assets {
 const MAX_LOAD_SECONDS = 20;
 /** sessionStorage flag: after a reload for a new seed, go straight into the game. */
 const AUTOPLAY = 'wildlands.autoplay';
-/** Set (sessionStorage) when the host starts a room from a saved co-op world: restore their truck on entering. */
+/** How often the game saves itself while playing (ms). */
+const AUTOSAVE_MS = 30_000;
+/** Set (sessionStorage) when going into a match from a saved co-op world (Continue, or a reload mid-match): restore our truck on entering. */
 const COOP_RESUME = 'wildlands.coopResume';
 
 /**
@@ -132,6 +134,15 @@ export class App {
     private saved: SavedRun | null = loadSavedRun();
     /** The run being played has a save (it was saved, or continued from one). */
     private runSaved = false;
+    /** When the game last saved itself (performance.now ms), and whether we've said that it does. */
+    private autosavedAt = 0;
+    private autosaveTold = false;
+    /** Another tab wrote the saved game since: don't put this tab's older one over it unless it's being played. */
+    private takenOver = false;
+    /** The saved co-op world is this match's (there's one slot: another world in it isn't replaced without asking). */
+    private coopSlotOurs = false;
+    /** The game itself is reloading the page (another world): nothing to warn about. */
+    private reloading = false;
 
     constructor(assets: Promise<Assets>, audio?: AudioManager) {
         this.assets = assets;
@@ -199,6 +210,7 @@ export class App {
             onBlur: () => this.pause(),
             onPortrait: () => this.pause(),
             onFlushUnsaved: () => this.bankOnUnload(),
+            onLeaving: () => this.leaving(),
             onStorageChange: (e) => this.onStorageChange(e),
         });
 
@@ -295,6 +307,7 @@ export class App {
                 nights: runStats.nights,
             });
             gameLog.info('run ended', { reason, time_seconds: Math.round(runStats.time), multiplayer: this.game!.multiplayer });
+            this.trackPlay(true); // the last coins
             const kept = this.savedCoins(), lost = this.unsavedCoins();
             const res = this.finalizeCurrentRun();
             // The run is over: its save goes with it. (A multiplayer run has none; the save is a single-player one.)
@@ -319,6 +332,10 @@ export class App {
         this.game.start();
         setInterval(() => {
             this.trackPlay();
+            if (this.game?.state === 'playing' && performance.now() - this.autosavedAt > AUTOSAVE_MS && this.autosave() && !this.autosaveTold) {
+                this.autosaveTold = true;
+                this.game.hud.toast('Autosave is on: your game saves by itself', 2.6, 'save');
+            }
             if (this.revive.visible) this.revive.update(this.offer());
         }, 1000);
         document.body.classList.add('world-ready'); // fades the menu backdrop from solid to see-through
@@ -357,7 +374,7 @@ export class App {
             this.settings.seed = seed;
             saveSettings(this.settings);
             try { sessionStorage.setItem(AUTOPLAY, 'play'); } catch { /* blocked: the menu shows again instead */ }
-            location.reload();
+            this.reloadPage();
             return;
         }
         if (!this.game) {
@@ -406,7 +423,7 @@ export class App {
             this.settings.seed = s.seed;
             saveSettings(this.settings);
             try { sessionStorage.setItem(AUTOPLAY, 'continue'); } catch { /* blocked */ }
-            location.reload();
+            this.reloadPage();
             return;
         }
         if (!this.game) {
@@ -450,21 +467,21 @@ export class App {
     private recordedAt = 0;
 
     /**
-     * Count the XP and badges of the run being played. Called every second: a new badge or rank
-     * is announced and saved at once, everything else every 10 seconds (or now, with `flush`).
+     * Count the coins, XP and badges of the run being played. Called every second: new coins go in
+     * the bank and a new badge or rank is announced at once, everything else every 10 seconds (or now, with `flush`).
      */
     private trackPlay(flush = false): void {
         const game = this.game;
         if (!game || this.runFinished || game.state === 'menu' || game.state === 'loading') return;
         const news = creditPlay(structuredClone(this.progress), this.runId, game.stats, game.difficulty);
         const now = performance.now();
-        if (!flush && !news.badges.length && !news.ranks.length && (!news.xp || now - this.recordedAt < 10_000)) return;
+        if (!flush && !this.unsavedCoins() && !news.badges.length && !news.ranks.length && (!news.xp || now - this.recordedAt < 10_000)) return;
         this.recordedAt = now;
         this.progress = recordPlay(this.runId, game.stats, game.difficulty).progress;
         this.showBadges(news.badges);
         for (const b of news.badges) game.stats.badgeXp += b.xp;
         for (const r of news.ranks) game.hud.toast(`New rank: ${r.name}  +${r.coins} coins`, 4, 'trophy');
-        if (news.ranks.length) this.mainMenu.setBank(this.progress.bank);
+        this.mainMenu.setBank(this.progress.bank);
     }
 
     private showBadges(badges: readonly Badge[]): void {
@@ -530,12 +547,11 @@ export class App {
 
     /** Coins of the current run that are safe in the bank: those in its last save. */
     private savedCoins(): number {
-        return this.runSaved && this.saved ? this.saved.stats.coins : 0;
+        return Math.min(this.game?.stats.coins ?? 0, this.progress.credited[this.runId] ?? 0);
     }
 
-    /** Coins collected since the last save: lost if the run ends now. */
+    /** Coins collected that aren't in the bank yet (a second's worth at most, unless storage is blocked). */
     private unsavedCoins(): number {
-        if (this.game?.multiplayer) return 0; // banked when the match ends or you leave
         return Math.max(0, (this.game?.stats.coins ?? 0) - this.savedCoins());
     }
 
@@ -544,44 +560,83 @@ export class App {
         if (this.game?.multiplayer) { this.saveCoop(); return; }
         if (!this.game || this.game.state !== 'paused' || this.game.hunted) return;
         this.trackPlay(true); // announces a badge earned just now, and counts it in what's saved
-        const res = saveRunAndBank(this.game.seed, this.game.snapshot(), this.runId);
-        if (!res.ok || !res.saved) {
+        const added = this.writeRun();
+        if (added === null) {
             this.pauseMenu.flashSaveFailed();
             return;
         }
+        this.pauseMenu.flashSaved(added);
+        gameAnalytics.track('run_saved', { coins_banked: added });
+        this.pauseMenu.setSaveStatus(this.saveStatus());
+        if (added > 0) this.audio?.coin();
+    }
+
+    /** Write the run played alone into the save slot. The coins newly banked, or null if it couldn't be saved. */
+    private writeRun(): number | null {
+        const res = saveRunAndBank(this.game!.seed, this.game!.snapshot(), this.runId);
+        if (!res.ok || !res.saved) return null;
         this.progress = res.progress;
         this.saved = res.saved;
         this.runSaved = true;
+        this.takenOver = false;
+        this.autosavedAt = performance.now();
         this.mainMenu.setBank(this.progress.bank);
         this.mainMenu.setSaved(describeRun(this.saved));
-        if (this.garage.visible) this.garage.render(this.progress);
-        this.pauseMenu.flashSaved(res.added);
-        gameAnalytics.track('run_saved', { coins_banked: res.added });
-        this.pauseMenu.setSaveStatus(this.saveStatus());
-        if (res.added > 0) this.audio?.coin();
+        return res.added;
+    }
+
+    /** Write the co-op world we're in into its slot; a reload of this tab carries on from it. */
+    private writeCoop(): boolean {
+        if (!saveCoopWorld(this.game!.seed, this.game!.snapshot(), this.session?.room?.code ?? (this.coopSlotOurs ? loadCoopWorld()?.room : null))) return false;
+        this.coopSlotOurs = true;
+        this.autosavedAt = performance.now();
+        try { sessionStorage.setItem(COOP_RESUME, '1'); } catch { /* blocked: a reload starts afresh */ }
+        return true;
+    }
+
+    /**
+     * Save the world without being asked: every AUTOSAVE_MS, on pausing, and on leaving. Changes
+     * nothing about the run, so playing on afterwards is fine. False: not now (nothing to save, dying,
+     * a battle, or zombies are after us: leaving then goes back to the last save, not out of trouble).
+     */
+    private autosave(): boolean {
+        const game = this.game;
+        if (!game || this.runFinished || (game.state !== 'playing' && game.state !== 'paused') || game.dying || game.stats.time < 1) return false;
+        if (game.multiplayer) return game.matchMode === 'coop' && this.coopSlotOurs && this.writeCoop();
+        if (this.takenOver && game.state !== 'playing') return false;
+        if (game.hunted && this.runSaved && this.saved) return false;
+        return this.writeRun() !== null;
+    }
+
+    /** Someone pressed reload or close (perhaps by accident): save, and true to have the browser ask first. */
+    private leaving(): boolean {
+        const st = this.game?.state;
+        if (this.reloading || this.runFinished || !st || st === 'menu' || st === 'gameOver') return false;
+        this.trackPlay(true);
+        this.autosave();
+        return true;
+    }
+
+    private reloadPage(): void {
+        this.reloading = true;
+        location.reload();
     }
 
     private saveStatus(): string {
+        const ago = (at: number) => {
+            const mins = Math.max(0, Math.floor((Date.now() - at) / 60000));
+            return mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)} h ago`;
+        };
         if (this.game?.matchMode === 'coop') {
+            if (!this.coopSlotOurs) return 'Your coins are safe. You have another co-op world saved, so this one isn\'t saving by itself: press Save this world to replace it.';
             const s = loadCoopWorld();
-            const when = s && s.seed === this.game.seed ? ` Last saved ${Math.max(0, Math.round((Date.now() - s.savedAt) / 60000))} min ago.` : '';
-            return `Co-op: the match goes on while you're paused. Save this world to carry on later (Play with friends → Continue).${when}`;
+            return `Co-op: the match goes on while you're paused. The world saves by itself${s ? ` (${ago(s.savedAt)})` : ''}: carry on later with Play with friends → Continue.`;
         }
-        if (this.game?.multiplayer) return 'Battle: the fight goes on while you\'re paused. Leaving now counts as being out.';
-        if (this.game?.hunted) return 'Zombies are after you! Get away from them to save.';
-        if (!this.runSaved || !this.saved) {
-            const coins = this.unsavedCoins();
-            return coins > 0
-                ? `${coins} ${coins === 1 ? 'coin' : 'coins'} not saved: die or quit and you lose ${coins === 1 ? 'it' : 'them'}.`
-                : 'Not saved: if you quit now, this run is lost.';
-        }
-        const mins = Math.floor((Date.now() - this.saved.savedAt) / 60000);
-        const when = mins < 1 ? 'just now' : mins < 60 ? `${mins} min ago` : `${Math.floor(mins / 60)} h ago`;
-        const unsaved = this.unsavedCoins();
-        if (unsaved > 0) {
-            return `Saved ${when} · ${unsaved} new ${unsaved === 1 ? 'coin' : 'coins'} not saved: lost if you die or quit.`;
-        }
-        return `Saved ${when} (${this.saved.stats.coins} coins in bank). Quit any time and Continue later.`;
+        if (this.game?.multiplayer) return 'Battle: the fight goes on while you\'re paused. Leaving now counts as being out. Your coins are safe.';
+        const last = this.runSaved && this.saved ? this.saved : null;
+        if (this.game?.hunted) return `Zombies are after you! Get away from them to save.${last ? ` Quit now and you go back to the save from ${ago(last.savedAt)}.` : ''} Your coins are safe.`;
+        if (!last) return 'Not saved yet.';
+        return `Saved ${ago(last.savedAt)}. The game saves by itself: quit any time and Continue later.`;
     }
 
     /** Finalize an existing saved run before replacing it with a new one (handles legacy unbanked saves too). */
@@ -663,6 +718,8 @@ export class App {
         this.pausedFrom = st;
         this.game!.setState('paused');
         const g = this.game!;
+        this.trackPlay(true);
+        this.autosave(); // phones often close a tab put away without a word
         const where = `${GameplayConfig.difficultyLevels[g.difficulty].name} · Day ${g.stats.nights + 1}`;
         this.pauseMenu.open(g.stats, where, this.saveStatus(), g.hunted && !g.multiplayer, g.multiplayer, g.matchMode === 'coop');
     }
@@ -688,19 +745,18 @@ export class App {
     /** Co-op (pause menu): keep this world (and our truck in it) to carry on later from the lobby. */
     private saveCoop(): void {
         if (!this.game || this.game.state !== 'paused' || this.game.matchMode !== 'coop') return;
-        if (saveCoopWorld(this.game.seed, this.game.snapshot(), this.session?.room?.code)) this.pauseMenu.flashSaved(0);
+        if (this.writeCoop()) this.pauseMenu.flashSaved(0);
         else this.pauseMenu.flashSaveFailed();
         this.pauseMenu.setSaveStatus(this.saveStatus());
     }
 
-    /** The current run is over: update the personal bests (once per runId). Unsaved coins are lost. */
+    /** The current run is over: update the personal bests (once per runId) and bank its coins. */
     private finalizeCurrentRun(): { ok: boolean; records: BestKey[] } {
         if (this.runFinished || !this.game) return { ok: true, records: [] };
         this.runFinished = true;
         const s = this.game.stats;
         if (s.time < 1 && s.coins === 0) return { ok: true, records: [] }; // quit straight away: not a run
-        // Multiplayer has no saves: everything collected is banked when the run ends.
-        const res = finalizeAndSaveRun(this.runId, s, this.game.multiplayer ? s.coins : this.savedCoins(), saves, this.game.difficulty);
+        const res = finalizeAndSaveRun(this.runId, s, s.coins, saves, this.game.difficulty);
         this.progress = res.progress;
         this.mainMenu.setBank(this.progress.bank);
         this.showBadges(res.earned.badges); // earned in the last moment
@@ -708,10 +764,11 @@ export class App {
         return { ok: res.ok, records: res.records };
     }
 
-    /** Count an unsaved active run (records, not coins) if the tab is closed or refreshed mid-run. */
+    /** The tab is closed or refreshed: save what's being played, or count it as over if it can't be. */
     private bankOnUnload(): void {
         if (!this.game || this.runFinished) return;
         this.trackPlay(true);
+        const saved = this.autosave();
         if (this.game.multiplayer) return; // a reload mid-match rejoins it: the run isn't over
         if (this.game.state === 'wrecked') { // closed instead of paying: over
             this.finalizeCurrentRun();
@@ -719,7 +776,7 @@ export class App {
             return;
         }
         if (this.game.state !== 'playing' && this.game.state !== 'paused') return;
-        if (this.runSaved && this.saved) return;
+        if (saved || (this.runSaved && this.saved)) return;
         this.finalizeCurrentRun();
     }
 
@@ -737,6 +794,7 @@ export class App {
 
         if(e.key === saves.storageKey(SAVED_RUN_KEY) || e.key === null){
             this.saved = loadSavedRun();
+            this.takenOver = !!this.saved;
             this.mainMenu.setSaved(this.saved && describeRun(this.saved));
             if(!this.saved || this.saved.runId !== this.runId) this.runSaved = false;
             if(this.game?.state === 'paused') this.pauseMenu.setSaveStatus(this.saveStatus())
@@ -917,7 +975,7 @@ export class App {
             this.mainMenu.hide();
             this.loading.set(0.05, 'Joining the match…');
             this.loading.show();
-            location.reload();
+            this.reloadPage();
             return;
         }
         if (!this.game) {
@@ -965,6 +1023,7 @@ export class App {
                 if (s && match.mode === 'coop' && s.seed === match.seed) resume = { ...s, vehicleId: this.progress.equipped };
             }
         } catch { /* storage blocked */ }
+        this.coopSlotOurs = match.mode === 'coop' && (!!resume || !loadCoopWorld());
         this.world = coopWorldKey(session.room?.code, match.seed);
         if (resume) this.progress = carryWorld(coopWorldKey(resume.room, match.seed), this.world);
         const dead = match.mode === 'coop' && worldMark(this.progress, this.world).down;
@@ -980,12 +1039,15 @@ export class App {
         this.game?.stopNet();
         this.session?.leave();
         this.session = null;
+        try { sessionStorage.removeItem(COOP_RESUME); } catch { /* blocked */ } // left on purpose: only Continue brings it back
         this.netStatus.hidden = true;
     }
 
     /** The room is gone (host left, connection lost for good): back to the menu with the reason. */
     private matchClosed(reason: string): void {
         this.netStatus.hidden = true;
+        this.autosave(); // while the room's code is still known
+        try { sessionStorage.removeItem(COOP_RESUME); } catch { /* blocked */ }
         this.session = null;
         this.lobby.roomClosed(reason);
         if (this.pending === 'match') {
@@ -1049,12 +1111,13 @@ export class App {
     /** Back to the main menu: the car goes back to the start and waits there behind the menu. */
     private toMenu(): void {
         if (!this.game) return;
+        this.autosave(); // the world as we leave it, for Continue
         if (this.game.multiplayer) {
             this.finalizeCurrentRun(); // bank the match's coins first (multiplayer banks them all)
             this.leaveMatch();
         }
         // A saved run isn't over: its saved coins are already in the bank (Continue resumes from the save).
-        // An unsaved run is over, and its coins are lost.
+        // A run that couldn't be saved is over.
         this.trackPlay(true);
         if (this.runSaved && this.saved) this.runFinished = true;
         else this.finalizeCurrentRun();

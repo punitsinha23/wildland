@@ -199,3 +199,60 @@ describe('a friend on foot', () => {
         expect(out.foot).toBeNull();
     });
 });
+
+describe('a friend whose updates stop or start over', () => {
+    const runner = (x: number, vx = 6): CarState => ({ ...emptyCar(), foot: { x, y: 0, z: 0, yaw: 0, pitch: 0, vx, vz: 0, grounded: true, aiming: false, dead: false, gun: 0, reload: -1, shots: 0, throws: 0 } });
+    /** 30 updates a second from their clock `ts0`, arriving 40 ms after `now0`, for `ms`; drawn at 60 fps. */
+    const run = (b: SnapshotBuffer, out: CarState, ts0: number, now0: number, ms: number, x0 = 0) => {
+        for (let t = 0; t < ms; t += 100 / 3) {
+            b.push(ts0 + t, runner(x0 + t * 0.006), now0 + t + 40);
+            b.sample(now0 + t + 40, out);
+            b.sample(now0 + t + 57, out);
+        }
+    };
+
+    it('stands still instead of running on the spot when nothing more arrives', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        run(b, out, 0, 0, 2000);
+        expect(out.foot!.vx).toBe(6);
+        b.sample(4000, out);
+        const x = out.foot!.x;
+        expect(out.foot!.vx).toBe(0);
+        b.sample(5000, out);
+        expect(out.foot!.x).toBe(x);
+        const now = emptyCar();
+        b.newest(5000, now);
+        expect(now.foot!.vx).toBe(0);
+    });
+
+    it('a car that went quiet stops its wheels', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        for (let i = 0; i < 20; i++) b.push(i * 50, { ...car(i, 20), speed: 20 }, i * 50);
+        b.sample(3000, out);
+        expect([out.vx, out.speed]).toEqual([0, 0]);
+    });
+
+    it('is followed again at once after they reload the page (their clock starts over)', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        run(b, out, 600_000, 600_000, 2000);
+        run(b, out, 5000, 610_000, 1000, 100);
+        expect(out.foot!.x).toBeGreaterThan(105);
+        expect(out.foot!.vx).toBe(6);
+    });
+
+    it('is followed smoothly again after their computer slept (their clock fell behind)', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        run(b, out, 0, 0, 2000);
+        run(b, out, 2100, 600_000, 4000, 12); // ten minutes later for us
+        expect(out.foot!.x).toBeLessThan(b.latest!.foot!.x); // between updates, not guessing ahead of them
+        expect(out.foot!.x).toBeGreaterThan(b.latest!.foot!.x - 1.5);
+    });
+
+    it('a stalled network that delivers everything at once does not leave them far behind', () => {
+        const b = new SnapshotBuffer(), out = emptyCar();
+        run(b, out, 0, 0, 2000);
+        for (let t = 2000; t < 5000; t += 100 / 3) b.push(t, runner(t * 0.006), 5040); // 3 s of updates in one go
+        run(b, out, 5000, 5000, 2000, 30);
+        expect(b.latest!.foot!.x - out.foot!.x).toBeLessThan(6 * 0.6);
+    });
+});

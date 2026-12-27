@@ -359,8 +359,7 @@ function updateBests(p: Progress, s: RunStats): BestKey[] {
 
 /**
  * Finalize a run: increment `runs` and update personal bests — at most once per `runId`.
- * Only saving banks coins (see saveRunAndBank): whatever was collected since the last save is
- * lost here, and doesn't count towards the coin record either.
+ * Only coins already credited (see recordPlay, saveRunAndBank) count towards the coin record.
  */
 export function finalizeRun(p: Progress, runId: string, s: RunStats): { records: BestKey[] } {
     if (!runId || p.finalized.includes(runId)) return { records: [] };
@@ -472,11 +471,13 @@ export function finalizeAndSaveRun(
     return { ok, progress: ok ? latest : loadProgress(store), records, earned };
 }
 
-/** Reload latest progress, count the XP, badges and career totals of a run still being played, and persist. */
+/** Reload latest progress, count the coins, XP, badges and career totals of a run still being played, and persist. */
 export function recordPlay(runId: string, s: RunStats, difficulty: DifficultyLevel, store: SaveService = saves): { ok: boolean; progress: Progress } {
     const latest = loadProgress(store);
+    creditRunCoins(latest, runId, s.coins);
     creditPlay(latest, runId, s, difficulty);
-    return { ok: saveProgress(latest, store), progress: latest };
+    const ok = saveProgress(latest, store);
+    return { ok, progress: ok ? latest : loadProgress(store) };
 }
 
 /** Reload latest progress, mark what a run starts with as already counted (see skipPlay), and persist. */

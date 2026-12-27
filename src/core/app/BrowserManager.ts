@@ -6,7 +6,10 @@ interface BrowserManagerOptions {
     onClick: () => void;
     onHidden: () => void;
     onBlur: () => void;
+    /** The page is really going away. */
     onFlushUnsaved: () => void;
+    /** The page is about to be reloaded or closed, and may still stay: true asks the player first. */
+    onLeaving: () => boolean;
     onStorageChange: (e: StorageEvent) => void;
     onPortrait: () => void;
 }
@@ -55,10 +58,13 @@ export class BrowserManager {
     }
 
     private registerFlushUnsaved(options: BrowserManagerOptions) {
-        const flushUnsaved = () => options.onFlushUnsaved();
-
-        window.addEventListener('pagehide', flushUnsaved);
-        window.addEventListener('beforeunload', flushUnsaved);
+        window.addEventListener('pagehide', () => options.onFlushUnsaved());
+        // Only ask here, don't end anything: they can press Cancel and play on.
+        window.addEventListener('beforeunload', (e) => {
+            if (!options.onLeaving()) return;
+            e.preventDefault(); // the browser shows its own question; the words can't be changed
+            e.returnValue = true; // older browsers
+        });
     }
 
     private registerStorageEvent(options: BrowserManagerOptions) {
