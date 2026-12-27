@@ -43,6 +43,8 @@
 .hud .player-health .fill { background: linear-gradient(#dc2b2b, #a81414); }
 .hud .stamina > .icon { color: #ffc02e; }
 .hud .stamina .fill { background: linear-gradient(#f7ad2c, #d08412); }
+.hud .breath > .icon { color: #6fd0f2; }
+.hud .breath .fill { background: linear-gradient(#6fd0f2, #2b8fc0); }
 .hud .fuel > .icon { color: #e8b93a; }
 .hud .fuel .fill { background: linear-gradient(#e0b23c, #ab7f1b); }
 .hud .health > .icon { color: #a9bccb; }

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { Sky as ThreeSky } from 'three/addons/objects/Sky.js';
 import type { DayNight } from '@/environment/DayNight';
 import { SkyProbe } from '@/environment/SkyProbe';
+import { isTouchDevice } from '@/input/InputManager';
+import { Clouds } from '@/environment/Clouds';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { SunShadow } from '@/environment/SunShadow';
 
@@ -18,7 +20,7 @@ export class Sky {
     readonly sky = new ThreeSky();
     /**
      * Dusk and night: a twilight that glows where the sun went down, deepening into a dark-blue gradient
-     * with stars, the moon and thin clouds. It takes over before the sun is down: the sky shader turns
+     * with stars and the moon. It takes over before the sun is down: the sky shader turns
      * black as soon as the sun is about 2° under the horizon.
      */
     private night: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
@@ -28,9 +30,9 @@ export class Sky {
     private scene: THREE.Scene;
     private renderer: THREE.WebGLRenderer;
     private skyGain = { value: 0.4 };
-    private cloudGain = { value: 0.5 };
     private moonColor = new THREE.Color(0.55, 0.65, 1);
     private probe: SkyProbe;
+    private clouds: Clouds;
     private lastElapsed = 0;
 
     constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
@@ -52,21 +54,15 @@ export class Sky {
         // buffer (a black dot in the sun) and floods the whole screen with bloom. Cap it: still
         // far brighter than white, so the sun and its halo keep a soft glare.
         // Its sky is also several times white, which tone-maps to a blank white sheet: brought down
-        // (uSky) and its blue deepened, with the clouds lit on their own (uClouds) so they stand out.
+        // (uSky) and its blue deepened.
         u['uSky'] = this.skyGain;
-        u['uClouds'] = this.cloudGain;
         this.sky.material.fragmentShader = this.sky.material.fragmentShader
-            .replace('void main() {', 'uniform float uSky, uClouds;\nvoid main() {')
+            .replace('void main() {', 'uniform float uSky;\nvoid main() {')
             .replace('vec3 texColor = ( Lin + L0 ) * 0.04 + sundiscColor', `vec3 air = ( Lin + L0 ) * 0.04 * uSky;
                 air = max( vec3( 0.0 ), mix( vec3( dot( air, vec3( 0.2126, 0.7152, 0.0722 ) ) ), air, 1.25 ) );
                 vec3 texColor = air + sundiscColor`)
-            .replace('cloudColor *= max( dayFactor, 0.03 );', 'cloudColor *= max( dayFactor, 0.03 ) * uClouds;')
             .replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( min( texColor, vec3( 16.0 ) ), 1.0 );');
-        // Fair-weather clouds: separate white heaps with blue between them.
-        u['cloudCoverage'].value = 0.46;
-        u['cloudScale'].value = 0.00055;
-        u['cloudDensity'].value = 0.8;
-        u['cloudElevation'].value = 0.35;
+        u['cloudCoverage'].value = 0; // its flat clouds: see Clouds
         this.sky.material.needsUpdate = true;
         this.scene.add(this.sky);
 
@@ -120,16 +116,9 @@ export class Sky {
                     float seas = 0.65 * soft(m * 2.2 + 7.0) + 0.35 * soft(m * 5.5 + 3.0);
                     float angle = away * 0.02;
                     float halo = front * (0.16 * exp(-angle * 28.0) + 0.05 * exp(-angle * 6.0));
-                    // Thin drifting clouds, lit by the moon behind them; they thin out at the horizon.
-                    vec2 uv = dir.xz / (0.22 + up) * 2.2 + uTime * 0.006;
-                    float puff = 0.5 * soft(uv) + 0.27 * soft(uv * 2.1 + 4.0) + 0.15 * soft(uv * 4.6 + 9.0) + 0.08 * soft(uv * 9.7);
-                    float cloud = smoothstep(0.48, 0.8, puff) * smoothstep(0.02, 0.2, dir.y);
-                    col += vec3(0.85, 0.9, 1.0) * star * (h - 0.9965) * 280.0 * (1.0 - disc) * (1.0 - cloud);
+                    col += vec3(0.85, 0.9, 1.0) * star * (h - 0.9965) * 280.0 * (1.0 - disc);
                     col += vec3(0.6, 0.72, 1.0) * halo;
                     col = mix(col, vec3(0.95, 0.97, 1.0) * mix(0.55, 1.5, smoothstep(0.2, 0.7, seas)), disc);
-                    vec3 lit = vec3(0.05, 0.062, 0.09) + vec3(0.6, 0.72, 0.95) * halo * 2.2;
-                    lit += uDusk * (vec3(0.045, 0.05, 0.075) + band * 0.8);
-                    col = mix(col, lit, cloud * mix(0.8, 0.3, disc));
                     gl_FragColor = vec4(col, uOpacity);
                     #include <colorspace_fragment>
                 }`,
@@ -180,6 +169,9 @@ export class Sky {
         this.overcast.visible = false;
         this.scene.add(this.overcast);
 
+        this.clouds = new Clouds(renderer, isTouchDevice());
+        this.scene.add(this.clouds.dome);
+
         this.sun.castShadow = true;
         this.shadow.autoUpdate = false; // see follow()
         this.setShadowMapSize(1024);
@@ -196,7 +188,6 @@ export class Sky {
         u['sunPosition'].value.copy(dn.sunDirection);
         u['rayleigh'].value = st.rayleigh;
         u['turbidity'].value = st.turbidity;
-        u['time'].value = elapsed; // drifting clouds
         this.overcast.material.uniforms.uTime.value = elapsed;
         // The dome is all there before the sky shader goes black (sun height −0.04); its twilight then
         // sinks into the night, and the stars and the moon come out of it.
@@ -275,11 +266,11 @@ export class Sky {
         u.uColor.value.copy(fog.color);
     }
 
-    /** Inside a tunnel (0..1): black air that swallows the headlights. Call after setRain. */
+    /** Inside a tunnel (0..1): dusty air. Call after setRain. */
     setGloom(gloom: number): void {
         this.gloom = gloom;
         const fog = this.scene.fog as THREE.FogExp2;
-        fog.density = THREE.MathUtils.lerp(fog.density, 0.014, gloom);
+        fog.density = THREE.MathUtils.lerp(fog.density, 0.0065, gloom);
     }
     private gloom = 0;
     private baseFog = 0.0022;
@@ -305,5 +296,21 @@ export class Sky {
         this.sky.position.copy(cameraPosition);
         this.night.position.copy(cameraPosition);
         this.overcast.position.copy(cameraPosition);
+        this.clouds.dome.position.copy(cameraPosition);
+    }
+
+    /** Draw a bit more of the clouds (after `apply`). (wx, wz): the camera in the WORLD, `dt`: real seconds. */
+    drawClouds(dn: DayNight, dt: number, wx: number, wz: number): void {
+        if (this.gloom > 0.5) return; // deep in a tunnel: there's no sky
+        const st = dn.state, h = st.sunHeight, up = THREE.MathUtils.smoothstep(h, -0.11, 0.14), storm = this.cloud;
+        // Up there the sun still shines a while after it has set for us, redder and redder.
+        _sun.copy(st.sunColor).lerp(_c.setRGB(1, 0.3, 0.12), 1 - THREE.MathUtils.smoothstep(h, -0.1, 0.08)).multiplyScalar(1.75 * up * (1 - 0.72 * storm));
+        const moon = 1 - THREE.MathUtils.smoothstep(h, -0.14, -0.08);
+        _sun.add(_c.copy(this.moonColor).multiplyScalar(0.12 * moon * (1 - 0.7 * storm)));
+        _air.copy(st.hemiSky).multiplyScalar((0.13 + 0.85 * st.daylight) * (1 - 0.45 * storm));
+        const light = h > -0.11 ? dn.sunDirection : this.night.material.uniforms.uMoonDir.value as THREE.Vector3;
+        this.clouds.update(dt, wx, wz, light, storm, _sun, _air, (this.scene.fog as THREE.FogExp2).color);
     }
 }
+
+const _sun = new THREE.Color(), _air = new THREE.Color(), _c = new THREE.Color();

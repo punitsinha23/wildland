@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /**
- * Lake water: a standard material (so it picks up the sun, hemisphere light, fog, weather tint
+ * The water of lakes and rivers (`aFlow`: which way it runs, 0 for still water): a standard material (so it picks up the sun, hemisphere light, fog, weather tint
  * and tone mapping exactly like the terrain), with:
  *  - depth-aware colour and clarity: every vertex carries how deep the bed is below it
  *    (`aDepth`, metres), so the shallows are clear and pale and the middle dark and opaque,
@@ -90,6 +90,8 @@ export class WaterMaterial {
                 .replace('#include <common>', `#include <common>
                     uniform vec2 uOrigin;
                     attribute float aDepth;
+                    attribute vec2 aFlow;
+                    varying vec2 vFlow;
                     varying vec3 vWaterWorld;
                     varying vec3 vWaterRender;
                     varying float vWaterDepth;`)
@@ -97,13 +99,15 @@ export class WaterMaterial {
                     // Render space + the floating-origin offset = stable world coordinates.
                     vWaterRender = (modelMatrix * vec4(transformed, 1.0)).xyz;
                     vWaterWorld = vWaterRender + vec3(uOrigin.x, 0.0, uOrigin.y);
-                    vWaterDepth = aDepth;`);
+                    vWaterDepth = aDepth;
+                    vFlow = aFlow;`);
             shader.fragmentShader = shader.fragmentShader
                 .replace('#include <common>', `#include <common>
                     uniform float uTime;
                     varying vec3 vWaterWorld;
                     varying vec3 vWaterRender;
                     varying float vWaterDepth;
+                    varying vec2 vFlow;
                     ${noiseHelpers}
                     ${slopeFunction}`)
                 .replace('#include <color_fragment>', `#include <color_fragment>
@@ -127,7 +131,18 @@ export class WaterMaterial {
                         // Far water calms down: fine ripples would only alias into shimmer.
                         float dist = length(vViewPosition);
                         float calm = clamp(1.0 - dist / 260.0, 0.25, 1.0);
-                        vec2 s = wSlope(vWaterWorld.xz, uTime, calm) * mix(0.35, 1.0, calm);
+                        vec2 s;
+                        float running = length(vFlow);
+                        if (running < 0.05) s = wSlope(vWaterWorld.xz, uTime, calm);
+                        else {
+                            // A river: the waves ride along with it. Two copies take turns, each starting
+                            // over while the other shows, so the pattern never gets stretched.
+                            vec2 way = vFlow / running * 1.5;
+                            float p0 = fract(uTime / 5.0), p1 = fract(uTime / 5.0 + 0.5);
+                            s = mix(wSlope(vWaterWorld.xz - way * p0 * 5.0, uTime * 0.6, calm), wSlope(vWaterWorld.xz - way * p1 * 5.0 + 37.0, uTime * 0.6, calm), abs(p0 * 2.0 - 1.0));
+                            s *= 1.15;
+                        }
+                        s *= mix(0.35, 1.0, calm);
                         // Shallows are a little flatter (waves feel the bottom).
                         s *= mix(0.55, 1.0, smoothstep(0.0, 1.2, vWaterDepth));
                         wNormal = normalize(vec3(-s.x, 1.0, -s.y));

@@ -296,8 +296,14 @@ export const OnFootConfig = {
      * their clawing gets through. You must be moving at `from` m/s to start one.
      */
     slide: { height: 0.95, eye: 0.72, boost: 1.25, fastest: 11, slows: 0.7, seconds: 0.95, rest: 0.6, wind: 0.04, harm: 0.3, from: 2, tilt: 0.07 },
-    /** Deepest water you can wade into (m above the feet). */
-    wadeDepth: 1.1,
+    /**
+     * Lakes and rivers. Deeper than `swimDepth` (m) you float with your eyes `eyes` m above the water and swim
+     * at `speed` (`fast` with the run key) m/s; you can stand again below `standDepth`. Wading slows you to
+     * `wade` of your pace. `breathSeconds`: how long you last out of your depth (`hardCost` times as fast
+     * swimming hard); after that the water kills a healthy player in `drownSeconds`. Out of it, your breath
+     * is back in `restSeconds`. Below `warn` (0..1) you're told to get out.
+     */
+    water: { swimDepth: 1.38, standDepth: 1.25, eyes: 0.22, speed: 2.1, fast: 3.1, wade: 0.5, breathSeconds: 30, hardCost: 1.35, drownSeconds: 9, restSeconds: 6, warn: 0.35 },
     fov: 70,
     /**
      * First person: how the head moves on top of where you look (radians; see HeadMotion). Turning, it

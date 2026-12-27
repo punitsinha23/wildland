@@ -1,3 +1,4 @@
+import { RiverConfig } from '@/world/RiverPlacement';
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { HighwayConfig, TerrainGenerator, TownConfig } from '@/world/TerrainGenerator';
@@ -192,6 +193,7 @@ describe('plains', () => {
                 const s = gen.sample(x, z);
                 // Not where something else shapes the ground: the town, tracks, rivers and lake bowls.
                 if (s.town > 0 || s.trail > 0.1 || s.valley > 0.3 || gen.lakesNear(x, z).length) continue;
+                if (s.riverHalf > 0 && s.river < s.riverHalf + RiverConfig.reach) continue; // the sides of its valley
                 (s.plains > 0.9 ? flat : s.plains < 0.1 ? rest : []).push(gen.slope(x, z));
             }
         }

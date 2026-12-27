@@ -12,6 +12,8 @@ export interface LakeSpot {
     level: number;
     /** How far the deepest point of the bed is below `level` (m). */
     depth: number;
+    /** A river runs through it (or right past): the two share a level. */
+    onRiver?: boolean;
 }
 
 /** Samples the terrain *before* lake carving (so placement never re-enters itself). */
@@ -104,13 +106,16 @@ export function lakesInCell(seedHash: number, sampleAt: BaseSampleAt, cx: number
 
         // Sample the shore AND the edge of the carve blend: both must end up above the water,
         // otherwise a dry depression would sit outside the visible disc.
-        let minRing = Infinity, maxTrail = 0;
+        const wet = (s: TerrainSample) => s.riverHalf > 0 && s.river - s.riverHalf < 14;
+        const riverLevel = centre.riverLevel;
+        let minRing = Infinity, maxTrail = 0, onRiver = wet(centre) || (centre.riverHalf > 0 && centre.river - centre.riverHalf < radius);
         for (const ring of [radius, radius * LAKE_CARVE_REACH]) {
             for (let n = 0; n < cfg.ringSamples; n++) {
                 const a = (n / cfg.ringSamples) * Math.PI * 2;
                 const s = sampleAt(x + Math.cos(a) * ring, z + Math.sin(a) * ring);
                 minRing = Math.min(minRing, s.height);
                 maxTrail = Math.max(maxTrail, s.trail);
+                if (wet(s)) onRiver = true;
             }
         }
         if (centre.height - minRing > size.maxDrop) continue;
@@ -119,8 +124,10 @@ export function lakesInCell(seedHash: number, sampleAt: BaseSampleAt, cx: number
         const depth = size.depth[0] + r(40 + k) * (size.depth[1] - size.depth[0]);
         // Below the lowest point of the rim: the disc edge is always buried, never floating.
         const lip = Math.min(cfg.lip, depth * 0.4);
-        const level = Math.min(centre.height, minRing) - lip;
-        return [{ id: `lake:${cx}:${cz}`, x, z, radius, level, depth }];
+        // On a river: the river's level, if the shore can hold that.
+        if (onRiver && Math.min(centre.height, minRing) < riverLevel + 0.6) continue;
+        const level = onRiver ? riverLevel : Math.min(centre.height, minRing) - lip;
+        return [{ id: `lake:${cx}:${cz}`, x, z, radius, level, depth, ...(onRiver ? { onRiver } : {}) }];
     }
     return [];
 }

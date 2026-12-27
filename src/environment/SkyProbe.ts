@@ -103,13 +103,13 @@ export class SkyProbe {
 
     /**
      * Follow the current light (`dt`: real seconds since the last call; `gloom`: 0..1 inside a
-     * tunnel, where hardly any sky light gets in). Returns true when the texture was redrawn.
+     * tunnel, where only the lamps give light). Returns true when the texture was redrawn.
      */
     update(dn: DayNight, sunDirection: THREE.Vector3, dt: number, gloom = 0): boolean {
         this.since += dt;
         const st = dn.state, u = this.uniforms;
         // At night the sky gives less light, but enough that shadows keep some shape.
-        const dark = 1 - 0.85 * gloom;
+        const dark = 1 - 0.5 * gloom;
         const sky = st.hemiIntensity * (0.8 + 0.2 * st.daylight) * dark;
         // Light reaching the ground: the sun (only above the horizon) and the sky itself.
         const sunLight = st.sunIntensity * (0.25 + Math.max(0, sunDirection.y)) * dark;

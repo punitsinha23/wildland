@@ -33,6 +33,7 @@ const RULES: Rule[] = [
     { icon: 'ammo', title: 'Arm yourself', text: 'Gold glow is a new gun, red grenades. Ammo glows in its colour: blue rifle, white pistol, pink shotgun shells, purple sniper — the same colour as the counter on your gun.' },
     { icon: 'heart', title: 'Protect yourself', text: 'Green glow is a first-aid kit: they heal you, not the car. Get away from zombies and you slowly heal too.' },
     { icon: 'stamina', title: 'Mind your breath', text: 'On foot, running uses up stamina. Run dry and you can only walk until you\'ve rested.' },
+    { icon: 'breath', title: 'Water keeps them off', text: 'Zombies won\'t go into lakes or rivers, but you can\'t shoot while swimming, and you drown if you stay in too long. Watch your breath.' },
     { icon: 'car', title: 'Find another car', text: 'The car cannot be repaired. When it is wrecked, get out, holster your weapon and head to town for another one.' },
     { icon: 'road', title: 'Fear the tunnels', text: 'It\'s always night in there, even at noon.' },
 ];

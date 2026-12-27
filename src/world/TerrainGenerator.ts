@@ -1,6 +1,7 @@
 import { createNoise2D, type NoiseFunction2D } from 'simplex-noise';
 import alea from 'alea';
 import { dominantSurface, type SurfaceType, type SurfaceWeights } from '@/world/Surface';
+import { RiverConfig } from '@/world/RiverPlacement';
 import { LakeConfig, LAKE_CARVE_REACH, lakesInCell, type LakeSpot } from '@/world/LakePlacement';
 import { TunnelConfig, coverAt, floorAt, tunnelsInCell, type TunnelSpot } from '@/world/TunnelPlacement';
 import { HouseConfig, placeHousesInCell, type HouseGround, type HouseSpot } from '@/world/HousePlacement';
@@ -46,10 +47,16 @@ export interface TerrainSample {
     plains: number;
     /** 0..1 — how much this point is on the town pad (1: the flat core, then the blend back to the land). */
     town: number;
+    /** Distance (m) to the middle of the nearest river (Infinity: none about), half its width (0: no river here), and the height of its water. */
+    river: number;
+    riverHalf: number;
+    riverLevel: number;
+    /** 0..1: the solid ground that carries a road over a river. */
+    deck: number;
 }
 
 export function newTerrainSample(): TerrainSample {
-    return { height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, roadWidth: 0, roadSide: 1, tunnelFloor: NaN, plains: 0, town: 0 };
+    return { river: Infinity, riverHalf: 0, riverLevel: 0, deck: 0, height: 0, trail: 0, valley: 0, mountain: 0, road: 0, roadDistance: 0, roadPhaseSin: 0, roadPhaseCos: 1, roadTangentX: 0, roadTangentZ: 1, roadWidth: 0, roadSide: 1, tunnelFloor: NaN, plains: 0, town: 0 };
 }
 
 /**
@@ -121,6 +128,7 @@ export interface TunnelHit { spot: TunnelSpot; u: number; v: number; floor: numb
  *   mountain = ridged(5 octaves, 1/2500) × mask       peaks and ridges, up to ~450 m
  *   mask     = smoothstep(fbm(1/6000))                where mountain ranges appear
  *   valleys  = carved along |noise| ≈ 0               wide river valleys, −55 m
+ *   rivers   = winding along the bottom of those valleys (RiverPlacement), into the lakes on their way
  *   lakes    = seeded bowls in the flattest parts of those valleys, with a flat water level
  *   trails   = thin lines along another |noise| ≈ 0  flattened dirt paths between hills
  * Domain warping bends everything so nothing looks grid-aligned.
@@ -131,6 +139,10 @@ const TRAIL_HALF_WIDTH = 3.5;
 const TRAIL_EDGE = 3;
 /** Width (m) beyond the flat track over which the ground's bumps fade back in. */
 const TRAIL_VERGE = 14;
+/** Scale (m) of the noise whose zero lines are the river valleys. */
+const VALLEY_SCALE = 3200;
+/** A river comes level with a lake it runs into over this distance (m) from its shore. */
+const LAKE_JOIN = 150;
 /** Major paved routes use a broader, independent network than the dirt trails. */
 const ROAD_SCALE = 2400;
 const ROAD_HALF_WIDTH = 4.2;
@@ -221,6 +233,7 @@ export class TerrainGenerator {
             sample: (x, z, out) => {
                 this.baseSample(x, z, out);
                 this.carveLakes(x, z, out);
+                this.carveRiver(x, z, out);
                 this.levelTown(x, z, out);
                 return out;
             },
@@ -292,7 +305,8 @@ export class TerrainGenerator {
         }
 
         // River valleys: a trench where a low-frequency noise crosses zero.
-        const valley = 1 - smoothstep(0.0, 0.3, Math.abs(this.valleyN(wx / 3200, wz / 3200)));
+        const valleyValue = this.valleyN(wx / VALLEY_SCALE, wz / VALLEY_SCALE);
+        const valley = 1 - smoothstep(0.0, 0.3, Math.abs(valleyValue));
 
         // Trails: lines where another noise crosses zero; not up mountains or in rivers.
         // Thresholding the raw noise would make width depend on how steep the noise is there
@@ -377,8 +391,32 @@ export class TerrainGenerator {
             h = lerp(h, roadBed, roadCleared);
         }
 
+        // Rivers: the valley floor along one is levelled, whatever hills were there (the bed is cut
+        // in later, see carveRiver). None in the mountains, nor near the town.
+        const rc = RiverConfig;
+        out.river = Infinity;
+        out.riverHalf = out.deck = 0;
+        const floor = lerp(rc.wildFloor, rc.plainFloor, plains) + rc.drift * this.mudNoise(x / rc.driftScale + 40, z / rc.driftScale);
+        out.riverLevel = floor - rc.bank;
+        let dry = 1; // no trails into the water
+        if (Math.abs(valleyValue) / NOISE_MAX_GRADIENT * VALLEY_SCALE < rc.half + rc.vary + rc.reach + rc.meander * 1.4) {
+            const strength = (1 - smoothstep(rc.mountain[0], rc.mountain[1], mountain)) * this.riverOffTown(x, z);
+            if (strength > 0) {
+                const d = this.riverDistance(x, z);
+                // (The second part: small bites out of the banks, so they're never ruler-straight.)
+                const half = strength * (rc.half + rc.vary * this.tintNoise(x / rc.varyScale, z / rc.varyScale) + rc.bites * (this.mudNoise(x / 17, z / 17) + 0.5 * this.mudNoise(x / 7, z / 7)));
+                h = lerp(h, floor + bumps * 0.1, strength * (1 - smoothstep(half + 14, half + rc.reach, d)));
+                out.river = d;
+                out.riverHalf = half > rc.least ? half : 0;
+                out.deck = Math.max(
+                    1 - smoothstep(ROAD_HALF_WIDTH + rc.deck[0], ROAD_HALF_WIDTH + rc.deck[1], roadDistance),
+                    1 - smoothstep(hc.halfWidth + rc.deck[0], hc.halfWidth + rc.deck[1], hwyDistance));
+                if (out.riverHalf > 0) dry = smoothstep(half + 6, half + 20, d);
+            }
+        }
+
         out.height = h;
-        out.trail = Math.max(trail, road); // keep roads clear of lakes, houses and vegetation
+        out.trail = Math.max(trail * dry, road); // keep roads clear of lakes, houses and vegetation
         out.valley = valley;
         out.mountain = mountain;
         out.road = road;
@@ -406,6 +444,7 @@ export class TerrainGenerator {
     private preHouseSample(x: number, z: number, out: TerrainSample): TerrainSample {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
+        this.carveRiver(x, z, out);
         this.levelTown(x, z, out);
         this.levelColonies(x, z, out);
         this.carveTunnels(x, z, out);
@@ -416,9 +455,83 @@ export class TerrainGenerator {
     private preTunnelSample(x: number, z: number, out: TerrainSample = newTerrainSample()): TerrainSample {
         this.baseSample(x, z, out);
         this.carveLakes(x, z, out);
+        this.carveRiver(x, z, out);
         this.levelTown(x, z, out);
         this.levelColonies(x, z, out);
         return out;
+    }
+
+    // --- rivers ----------------------------------------------------------------
+
+    /** The river field: the valley noise with a smaller meander on it. A river is where it is 0. */
+    private riverField(x: number, z: number): number {
+        const c = RiverConfig, m = c.meanderScale;
+        const wx = x + 140 * this.warpX(x / 1400, z / 1400) + c.meander * this.warpX(x / m + 31.7, z / m);
+        const wz = z + 140 * this.warpZ(x / 1400, z / 1400) + c.meander * this.warpZ(x / m, z / m + 17.3);
+        return this.valleyN(wx / VALLEY_SCALE, wz / VALLEY_SCALE);
+    }
+
+    /** Distance (m) to the middle of the river, from the field and its slope (good near it, rough far off). */
+    private riverDistance(x: number, z: number): number {
+        const e = 2, f = this.riverField(x, z);
+        const gx = (this.riverField(x + e, z) - f) / e, gz = (this.riverField(x, z + e) - f) / e;
+        return Math.abs(f) / Math.max(Math.hypot(gx, gz), 0.2 / VALLEY_SCALE);
+    }
+
+    /** Surely no river within `range` m of (x, z)? Cheap: no slopes, no terrain. */
+    riverFurther(x: number, z: number, range: number): boolean {
+        const f = this.valleyN((x + 140 * this.warpX(x / 1400, z / 1400)) / VALLEY_SCALE, (z + 140 * this.warpZ(x / 1400, z / 1400)) / VALLEY_SCALE);
+        return Math.abs(f) / NOISE_MAX_GRADIENT * VALLEY_SCALE > range * 1.6 + RiverConfig.meander * 1.4;
+    }
+
+    /** 0 on and round the town, 1 away from it. */
+    private riverOffTown(x: number, z: number): number {
+        if (this.townPending) return 0;
+        const t = this.town, r = TownConfig.core + TownConfig.blend + RiverConfig.townGap;
+        return smoothstep(r, r + RiverConfig.townFade, Math.hypot(x - t.x, z - t.z));
+    }
+
+    /** Which way the river runs at (x, z): a unit vector along its line. */
+    riverFlow(x: number, z: number): { x: number; z: number } {
+        const e = 2;
+        const gx = this.riverField(x + e, z) - this.riverField(x - e, z), gz = this.riverField(x, z + e) - this.riverField(x, z - e);
+        const l = Math.hypot(gx, gz) || 1;
+        return { x: -gz / l, z: gx / l };
+    }
+
+    /** The point in the middle of the river nearest (x, z), if it's within `within` m. */
+    toRiver(x: number, z: number, within: number): { x: number; z: number } | null {
+        const e = 2;
+        let px = x, pz = z;
+        for (let i = 0; i < 6; i++) {
+            const f = this.riverField(px, pz);
+            const gx = (this.riverField(px + e, pz) - f) / e, gz = (this.riverField(px, pz + e) - f) / e, g2 = gx * gx + gz * gz;
+            if (g2 < 1e-12) return null;
+            px -= f * gx / g2; pz -= f * gz / g2;
+            if (Math.hypot(px - x, pz - z) > within * 1.5) return null;
+            if (Math.abs(f) / Math.sqrt(g2) < 0.05) break;
+        }
+        return Math.hypot(px - x, pz - z) <= within ? { x: px, z: pz } : null;
+    }
+
+    /** Height of a river's water at (x, z): its own level, taking on that of a lake it runs into. `s`: the base sample there. */
+    waterSurface(x: number, z: number, s: TerrainSample): number {
+        let level = s.riverLevel, most = 0;
+        this.forEachLake(x, z, LakeConfig.radiusMax + LAKE_JOIN, (lake) => {
+            if (!lake.onRiver) return;
+            const k = 1 - smoothstep(lake.radius, lake.radius + LAKE_JOIN, Math.hypot(x - lake.x, z - lake.z));
+            if (k > most) { most = k; level = lerp(s.riverLevel, lake.level, k); }
+        });
+        return level;
+    }
+
+    /** Cut the river's bed into the valley floor, except under a road (that's a bridge). Only ever lowers ground. */
+    private carveRiver(x: number, z: number, out: TerrainSample): void {
+        const c = RiverConfig, half = out.riverHalf;
+        if (half <= 0 || out.river > half + c.bankWidth || out.deck >= 1) return;
+        const level = this.waterSurface(x, z, out), t = out.river / half;
+        const bed = t < 1 ? level - c.depth * Math.min(1, half / c.half) * (1 - t ** 2.4) : level + c.bank * smoothstep(half, half + c.bankWidth, out.river);
+        if (bed < out.height) out.height = lerp(bed, out.height, out.deck);
     }
 
     // --- the town --------------------------------------------------------------
@@ -453,6 +566,7 @@ export class TerrainGenerator {
             this._town = { x: at.x, z: at.z, y: sum / n, yaw: Math.atan2(ax, az), ax, az };
         } finally {
             this.townPending = false;
+            this.lakeCache.clear(); // found without the rivers, which keep clear of the town
         }
         return this._town;
     }
@@ -757,16 +871,17 @@ export class TerrainGenerator {
             const floor = floorAt(t, u);
             const centre = coverAt(t, u);
             const bored = cfg.height + cfg.collar;
-            // Open cut: down to the floor where there's too little rock to bore, then a steep
-            // face up to the mountain at the portal. Cut walls slope out as they get deeper.
-            const open = 1 - smoothstep(bored, bored + 6, centre);
+            // Open cut: down to the floor up to the portal, where the mountain rises in one steep face
+            // round the stone front (TunnelPortals). Cut walls slope out as they get deeper.
+            const inside = Math.min(u - t.u0, t.u1 - u);
+            const open = 1 - smoothstep(-0.6, 2.4, inside);
             const local = out.height - floor;
             if (local > 0 && open > 0) {
                 const side = 1 - smoothstep(cfg.halfWidth, cfg.halfWidth + 3 + local * 0.9, v);
                 out.height -= local * open * side;
             }
             // Keep trees, grass and houses out of the approach and off the portal face.
-            const clear = (1 - smoothstep(cfg.halfWidth + 2, cfg.halfWidth + 8, v)) * (1 - smoothstep(bored + 6, bored + 14, centre));
+            const clear = (1 - smoothstep(cfg.halfWidth + 2, cfg.halfWidth + 8, v)) * Math.max(1 - smoothstep(4, 8, inside), 1 - smoothstep(bored + 2, bored + 8, centre));
             if (clear > out.trail) out.trail = clear;
             // The open cut carries the road on into the portal.
             this.pave(out, (1 - smoothstep(cfg.roadHalfWidth, cfg.roadHalfWidth + cfg.roadEdge, v)) * open, signedV, u, t.dx, t.dz, cfg.roadHalfWidth);
@@ -913,7 +1028,7 @@ export class TerrainGenerator {
 
     /** Water surface height at (x, z), or −Infinity on dry land. */
     waterLevel(x: number, z: number): number {
-        let level = -Infinity;
+        let level = this.riverWater(x, z);
         const reach = LakeConfig.radiusMax * LAKE_CARVE_REACH;
         this.forEachLake(x, z, reach, (lake) => {
             if (lake.level > level && Math.hypot(x - lake.x, z - lake.z) <= lake.radius) level = lake.level;
@@ -921,7 +1036,14 @@ export class TerrainGenerator {
         return level;
     }
 
-    /** Whether (x, z) is below the water surface of a lake. */
+    private riverWater(x: number, z: number): number {
+        if (this.townPending || this.riverFurther(x, z, RiverConfig.half + RiverConfig.vary + 2)) return -Infinity;
+        const s = this.baseSample(x, z, this._w);
+        return s.riverHalf > 0 && s.river <= s.riverHalf + 2 && s.deck < 0.5 ? this.waterSurface(x, z, s) : -Infinity;
+    }
+    private _w = newTerrainSample();
+
+    /** Whether (x, z) is below the water surface of a lake or a river. */
     isUnderwater(x: number, z: number): boolean {
         return this.waterLevel(x, z) > this.height(x, z);
     }
@@ -1006,7 +1128,9 @@ export class TerrainGenerator {
         out: SurfaceWeights = { grass: 0, dirt: 0, rock: 0, mud: 0 }): SurfaceWeights {
         const slope = 1 - normalY; // 0 = flat
         const rock = Math.max(smoothstep(0.22, 0.35, slope), smoothstep(0.35, 0.6, s.mountain) * 0.8);
-        const dirt = Math.max(smoothstep(0.08, 0.18, slope), s.trail) * (1 - rock);
+        // The bed and the banks of a river: bare earth and gravel.
+        const shore = s.riverHalf > 0 ? 0.9 * (1 - smoothstep(s.riverHalf - 1, s.riverHalf + 5, s.river)) : 0;
+        const dirt = Math.max(smoothstep(0.08, 0.18, slope), s.trail, shore) * (1 - rock);
         const flat = 1 - smoothstep(0.03, 0.1, slope);
         const patchy = smoothstep(-0.1, 0.35, this.mudNoise(x / 70, z / 70));
         const mud = smoothstep(0.55, 0.9, s.valley) * flat * patchy * Math.max(0, 1 - rock - dirt);

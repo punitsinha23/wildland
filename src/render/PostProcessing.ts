@@ -241,12 +241,12 @@ export class PostProcessing {
         tint.setRGB(1.0, 1.0, 0.98)
             .lerp(_c.setRGB(1.06, 0.95, 0.85), golden)
             .lerp(_c.setRGB(0.86, 0.93, 1.05), 1 - daylight)
-            .lerp(_c.setRGB(0.9, 0.98, 0.88), gloom);
-        // In a tunnel: sickly, drained colours, and the dark closing in from the edges.
-        this.grade.uSaturation.value = (0.88 + 0.16 * daylight) * (1 - 0.22 * gloom) * (1 - 0.6 * this.fading);
+            .lerp(_c.setRGB(1.03, 0.99, 0.92), gloom);
+        // In a tunnel: a little drained, and the dark closing in from the edges.
+        this.grade.uSaturation.value = (0.88 + 0.16 * daylight) * (1 - 0.1 * gloom) * (1 - 0.6 * this.fading);
         // Contrast darkens what's already dark until it's plain black: none of that at night.
         this.grade.uContrast.value = 1 + 0.06 * daylight;
-        this.grade.uVignette.value = 0.08 + 0.08 * daylight + 0.3 * gloom + 0.35 * this.fading;
+        this.grade.uVignette.value = 0.08 + 0.08 * daylight + 0.12 * gloom + 0.35 * this.fading;
         // The sky is very bright in HDR (up to ≈ 4× white towards the sun; the disc is capped at 16),
         // the ground ≈ 0.25. By day only the sun and its tight halo bloom — a soft glow round it,
         // not a white-out (the high-pass blooms only the excess, capped); at night headlights,

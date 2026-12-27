@@ -5,7 +5,7 @@ import type { Action } from '@/input/InputManager';
  * happens (see Game.tips), once per player, never again; Settings can show them all again.
  * Texts take the device into account: keys on a keyboard, buttons on a phone.
  */
-export type TipId = 'beams' | 'lowFuel' | 'storedCan' | 'firstKill' | 'coins' | 'grabbed' | 'night' | 'save' | 'getOut' | 'deadCar' | 'sprint' | 'stranded' | 'dogs' | 'boss';
+export type TipId = 'beams' | 'lowFuel' | 'storedCan' | 'firstKill' | 'coins' | 'grabbed' | 'night' | 'save' | 'getOut' | 'deadCar' | 'sprint' | 'stranded' | 'dogs' | 'boss' | 'swim';
 
 export interface TipContext { touch: boolean; key: (a: Action) => string }
 
@@ -49,6 +49,10 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     sprint: {
         title: 'Empty hands, fast legs',
         text: (c) => `${c.touch ? 'Push the stick all the way forward' : `Hold ${c.key('boost')} and run straight ahead`}: you get faster and faster, until your stamina runs out. ${c.touch ? 'The hand button' : `${c.key('holster')} or a click`} brings the gun back out.`,
+    },
+    swim: {
+        title: 'You can swim',
+        text: () => 'Zombies won\'t follow you into the water. But you can\'t shoot in it, and when your breath runs out you drown, so get back to the shore in time.',
     },
     dogs: {
         title: 'Dogs!',

@@ -1232,12 +1232,27 @@ export class ZombieManager {
             return;
         }
         // Stop at the water's edge (they don't swim).
-        if (this.water(ctx.toWorldX(z.x), ctx.toWorldZ(z.z))) { z.x = ox; z.z = oz; z.speed *= 0.5; }
+        if (this.water(ctx.toWorldX(z.x), ctx.toWorldZ(z.z))) {
+            z.x = ox; z.z = oz; z.speed *= 0.5;
+            // Shoved in (by a shot, a car, the crowd): straight back out, whichever way is nearest.
+            if (this.water(ctx.toWorldX(ox), ctx.toWorldZ(oz))) this.climbOut(z, ctx, dt);
+        }
         this.keepOut(z, this.obstacles);
         for (const o of this.towers) { _ramp[0] = o.ramp; this.keepOut(z, _ramp); }
         this.keepOut(z, nearby);
         this.keepInTunnel(z, ctx);
         z.y = this.height(ctx.toWorldX(z.x), ctx.toWorldZ(z.z), z.y);
+    }
+
+    /** In a lake or a river: towards the nearest dry ground, quickly. */
+    private climbOut(z: Zombie, ctx: ZombieContext, dt: number): void {
+        for (let r = 1; r <= 24; r *= 1.6) for (let i = 0; i < 12; i++) {
+            const a = i * Math.PI / 6, dx = Math.sin(a), dz = Math.cos(a);
+            if (this.water(ctx.toWorldX(z.x + dx * r), ctx.toWorldZ(z.z + dz * r))) continue;
+            const step = Math.min(r, 4 * dt);
+            z.x += dx * step; z.z += dz * step;
+            return;
+        }
     }
 
     /**

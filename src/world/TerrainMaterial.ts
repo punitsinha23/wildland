@@ -146,7 +146,8 @@ export class TerrainMaterial {
                         vec4 ta = uTunnelA[i], tb = uTunnelB[i];
                         vec2 r = vTerrainPos.xz - ta.xz;
                         float u = dot(r, tb.xy);
-                        if (u < uTunnelC[i].x || u > uTunnelC[i].y) continue;
+                        // (And a little way out in front: from far off the coarse ground there would stand in the mouth.)
+                        if (u < max(0.0, uTunnelC[i].x - 14.0) || u > min(ta.w, uTunnelC[i].y + 14.0)) continue;
                         float v = abs(r.y * tb.x - r.x * tb.y) / ${TunnelConfig.halfWidth.toFixed(1)};
                         if (v > 1.0) continue;
                         float y = vTerrainPos.y - mix(ta.y, tb.z, clamp(u / ta.w, 0.0, 1.0));

@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { OnFootConfig as C, type GunRecoil } from '@/config/OnFootConfig';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 
-export interface WalkInput { forward: number; right: number; run: boolean; jump: boolean; /** No gun in the hands: running builds up to a sprint. */ free?: boolean; /** The body turns the way it goes (third person), so it can sprint any way, not just ahead. */ turns?: boolean; /** Times the usual speed (1 if left out). */ quick?: number }
+export interface WalkInput { forward: number; right: number; run: boolean; jump: boolean; /** No gun in the hands: running builds up to a sprint. */ free?: boolean; /** The body turns the way it goes (third person), so it can sprint any way, not just ahead. */ turns?: boolean; /** Times the usual speed (1 if left out). */ quick?: number; /** Dead: in the water the body floats at the surface. */ limp?: boolean }
 
 /** What the walker needs to know about the ground (RENDER space). */
 export interface WalkGround {
@@ -61,6 +61,9 @@ export class Walker {
     private slideSpeed = 0;
     private slideWay = new THREE.Vector2();
     private slideRest = 0;
+    /** Out of our depth, floating: height of the water's surface, or null; and how long we've been in, for the bobbing. */
+    private afloat: number | null = null;
+    private swum = 0;
 
     /** Standing at (x, z) with feet at height `feet`. */
     constructor(physics: PhysicsWorld, env: WalkGround, x: number, feet: number, z: number, yaw: number) {
@@ -85,6 +88,15 @@ export class Walker {
     }
 
     get stance(): Stance { return this._stance; }
+
+    /** Swimming: the height of the water's surface (m), or null. */
+    get swimming(): number | null { return this.afloat; }
+
+    /** Water above the feet and the bed (m; 0 on dry land). */
+    private wet(x: number, y: number, z: number): { level: number; depth: number } {
+        const level = this.env.water(x, z), depth = level === -Infinity ? 0 : level - this.env.ground(x, y, z);
+        return { level, depth: level > y - this.centre ? Math.max(0, depth) : 0 }; // (on a bridge, or a car's roof, it's below us)
+    }
 
     /**
      * Crouch, lie down or get up. Getting taller needs room above (not under a car or a low roof):
@@ -135,6 +147,7 @@ export class Walker {
         this.vel.set(0, 0, 0);
         this.moved = 0;
         this.grounded = true;
+        this.afloat = null;
     }
 
     /** Is there room for a person standing at (x, z) with feet at height `feet`? `ignore`: nothing is left out if absent. */
@@ -192,6 +205,14 @@ export class Walker {
 
     /** Before the physics step. */
     fixedUpdate(input: WalkInput, dt: number): void {
+        const at = this.body.translation(), W = C.water, { level, depth } = this.wet(at.x, at.y, at.z);
+        // Out of our depth and in the water (not still falling towards it): swimming, until we can stand.
+        this.afloat = depth > (this.afloat === null ? W.swimDepth : W.standDepth) && at.y - this.centre < level - 0.9 ? level : null;
+        const swim = this.afloat !== null, float = swim || (!!input.limp && depth > 0.5);
+        // No crouching with your head under water.
+        if (swim) this.setStance('stand', true);
+        else if (depth > EYE[this._stance] - 0.15 && this._stance !== 'stand') this.setStance('stand');
+        this.swum = swim ? this.swum + dt : 0;
         if (this._stance === 'slide') {
             this.slid += dt;
             // Done, or stopped by something (a seam in the ground can catch him for a step or two: that's not it).
@@ -207,11 +228,12 @@ export class Walker {
         if (!sliding) this._sprint = THREE.MathUtils.clamp(this._sprint + (sprinting ? dt / C.sprintBuild : -dt / C.sprintFade), 0, 1);
         // Crouching or lying down: slow, and no running.
         const pace = low ? C[this._stance === 'prone' ? 'prone' : 'crouch'].speed : input.run ? C.runSpeed + (C.sprintSpeed - C.runSpeed) * this._sprint : C.walkSpeed;
-        const speed = pace / len * (input.quick ?? 1);
+        const wading = 1 - (1 - W.wade) * Math.min(1, depth / W.swimDepth);
+        const speed = (swim ? (input.run ? W.fast : W.speed) : pace * wading) / len * (input.quick ?? 1);
         const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
         const wantX = (s * input.forward - c * input.right) * speed, wantZ = (c * input.forward + s * input.right) * speed;
         const still = !sliding && input.forward === 0 && input.right === 0 && !input.jump;
-        const k = 1 - Math.exp(-(this.grounded ? (still ? C.stopping : C.acceleration) : C.acceleration * 0.25) * dt);
+        const k = 1 - Math.exp(-(swim ? 3 : this.grounded ? (still ? C.stopping : C.acceleration) : C.acceleration * 0.25) * dt);
         if (sliding) {
             const v = this.slideSpeed * (1 - C.slide.slows * (this.slid / C.slide.seconds) ** 1.5);
             this.vel.x = this.slideWay.x * v;
@@ -223,8 +245,15 @@ export class Walker {
         this.push.multiplyScalar(Math.exp(-3 * dt));
         if (input.jump && this.grounded && !low) this.vel.y = C.jumpSpeed;
         else if (this.grounded && this.vel.y < 0) this.vel.y = -1; // pressed to the ground
-        this.vel.y -= C.gravity * dt;
+        if (float) {
+            // Held up: the eyes just over the water, rising and sinking a little (a body lies on it). The water also breaks a fall.
+            const want = input.limp ? level - 0.3 : level + W.eyes - C.eyeHeight + 0.05 * Math.sin(this.swum * 2.2);
+            const rise = THREE.MathUtils.clamp((want - (at.y - this.centre)) * 3, -2, 1.6);
+            this.vel.y += (rise - this.vel.y) * (1 - Math.exp(-6 * dt));
+        } else this.vel.y -= C.gravity * dt;
 
+        // (Snapping to the ground would hold a swimmer down on the bed.)
+        if (float) this.controller.disableSnapToGround(); else this.controller.enableSnapToGround(0.35);
         const from = this.body.translation();
         this.controller.computeColliderMovement(this.collider, {
             x: (this.vel.x + this.push.x) * dt, y: this.vel.y * dt, z: (this.vel.z + this.push.z) * dt,
@@ -232,17 +261,13 @@ export class Walker {
         const m = this.controller.computedMovement(), stood = this.grounded;
         this.grounded = this.controller.computedGrounded();
         // Standing, you stand: the controller would creep down any slope, and slide down a steep one.
-        if (still && stood && this.grounded && Math.hypot(this.vel.x + this.push.x, this.vel.z + this.push.z) < 0.25) {
+        if (still && stood && this.grounded && !float && Math.hypot(this.vel.x + this.push.x, this.vel.z + this.push.z) < 0.25) {
             this.vel.x = this.vel.z = 0;
             m.x = m.y = m.z = 0;
         }
         if (this.vel.y > 0 && m.y < this.vel.y * dt * 0.5) this.vel.y = 0; // bumped the head
-        let x = from.x + m.x, y = from.y + m.y, z = from.z + m.z;
-        // Too deep to wade: stay where we were.
-        if (this.env.water(x, z) > y - CENTRE + C.wadeDepth && this.env.water(x, z) - this.env.ground(x, y, z) > C.wadeDepth) {
-            x = from.x; z = from.z;
-            this.vel.x = this.vel.z = 0;
-        }
+        const x = from.x + m.x, z = from.z + m.z;
+        let y = from.y + m.y;
         // Ground not built yet, or slipped through it: never fall out of the world.
         const ground = this.env.ground(x, y, z) + this.centre;
         if (y < ground - 0.5) { y = ground; this.vel.y = 0; this.grounded = true; }

@@ -1,4 +1,4 @@
-import type { OpticKind } from '@/config/OnFootConfig';
+import { OnFootConfig, type OpticKind } from '@/config/OnFootConfig';
 import { h } from '@/ui/dom';
 import { fullscreenButton } from '@/ui/Screen';
 import { icon, type IconName } from '@/ui/Icons';
@@ -23,6 +23,8 @@ export interface HudState {
     playerHealth: number;
     /** 0..1 on foot; null (hidden) at the wheel. `winded`: ran dry, can't run yet. */
     stamina: number | null;
+    /** Breath left (0..1) in deep water, or null when there's nothing to say about it. */
+    breath: number | null;
     winded: boolean;
     coins: number;
     /** XP earned in this run. */
@@ -109,6 +111,7 @@ export class HUD {
     private boostFill = h('div');
     private playerMeter = new Meter('player-health', 'plus', 'Your health');
     private staminaMeter = new Meter('stamina', 'stamina', 'Stamina');
+    private breathMeter = new Meter('breath', 'breath', 'Breath');
     private fuelMeter = new Meter('fuel', 'fuel', 'Fuel');
     private healthMeter = new Meter('health', 'shield', 'Vehicle health');
     private coinCount = h('span', {}, '0');
@@ -217,7 +220,7 @@ export class HUD {
     private helpTimer = 0;
 
     constructor() {
-        this.staminaMeter.el.hidden = true;
+        this.staminaMeter.el.hidden = this.breathMeter.el.hidden = true;
         this.compass.append(this.strip);
         this.refuelBar.hidden = true;
         this.spectateEl.hidden = true;
@@ -240,7 +243,7 @@ export class HUD {
             this.clock,
             this.zoneEl,
             h('div', { class: 'hud-left' },
-                h('div', { class: 'vitals plate' }, this.playerMeter.el, this.staminaMeter.el, this.fuelMeter.el, this.healthMeter.el),
+                h('div', { class: 'vitals plate' }, this.playerMeter.el, this.breathMeter.el, this.staminaMeter.el, this.fuelMeter.el, this.healthMeter.el),
                 this.goal,
                 this.tipEl),
             this.feedEl,
@@ -359,6 +362,11 @@ export class HUD {
         this.set('stamina', s.stamina === null ? -1 : Math.round(s.stamina * 100), (v) => {
             this.staminaMeter.el.hidden = v === -1;
             if (v !== -1) this.staminaMeter.set(v as number);
+        });
+        this.set('breath', s.breath === null ? -1 : Math.round(s.breath * 100), (v) => {
+            this.breathMeter.el.hidden = v === -1;
+            if (v !== -1) this.breathMeter.set(v as number);
+            this.breathMeter.el.classList.toggle('low', (v as number) < OnFootConfig.water.warn * 100);
         });
         this.set('winded', s.winded ? 1 : 0, (v) => { this.staminaMeter.el.classList.toggle('low', v === 1); });
         this.set('medkits', `${s.repairKits}|${s.repairKey}`, () => this.slot(this.medkitSlot, 'medkit', s.repairKits, s.repairKey));

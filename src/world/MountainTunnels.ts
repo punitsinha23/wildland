@@ -5,6 +5,8 @@ import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { TerrainMaterial, ShaderTunnel } from '@/world/TerrainMaterial';
 import { MAX_SHADER_TUNNELS, RoadColors, RoadPaint } from '@/world/TerrainMaterial';
+import { NOISE_GLSL } from '@/world/StoneMaterial';
+import { portalGeometry, PORTAL_STONE } from '@/world/TunnelPortals';
 import { TunnelConfig, archHeight, floorAt, type TunnelSpot } from '@/world/TunnelPlacement';
 
 /** Draw a tunnel's tube within this distance (m) of the car: the portals are visible from far off. */
@@ -16,14 +18,14 @@ const HYSTERESIS = 200;
 /** Metres between tube rings, and how far the tube sticks out past each portal face. */
 const RING_STEP = 4;
 const LIP = 1.5;
-/** Concrete thickness of the portal collar, and how far back from each end it runs. */
-const SHELL = 0.8;
-const SHELL_LENGTH = 7;
 /** Daylight reaches this far in from a portal (m). */
 const DAYLIGHT_REACH = 22;
-/** You can't see further than this along a bore (m): the far end only fades in, over SIGHT_FADE, as you near it. */
-const SIGHT = 80;
-const SIGHT_FADE = 40;
+/** A raised walkway along both walls: its width and height (m). */
+const WALK = 1.25, KERB = 0.16;
+/** Ceiling lamps: a pair every LAMP_STEP m from LAMP_INSET past the portal, this far either side of the middle. */
+export const LAMP_STEP = 12, LAMP_INSET = 6, LAMP_V = 2.6;
+/** Emergency doors with a lit sign, on alternate walls. */
+const DOOR_STEP = 48;
 /** Over the bore the mountain surface is copied onto a "roof" collider on this grid. */
 const ROOF_STEP_U = 4;
 const ROOF_HALF_WIDTH = TunnelConfig.halfWidth + 6;
@@ -34,9 +36,12 @@ const asphalt = new THREE.Color().fromArray(RoadColors.asphalt).multiplyScalar(0
 const paint = (c: readonly number[], amount: number) => asphalt.clone().lerp(new THREE.Color().fromArray(c), amount);
 
 const COLORS = {
-    concrete: new THREE.Color(0x9c978c),
-    lining: new THREE.Color(0x5c564b),
-    grime: new THREE.Color(0x231f1a),
+    lining: new THREE.Color(0x8d8778),
+    walk: new THREE.Color(0x77726a),
+    pipe: new THREE.Color(0x5d3a26),
+    cable: new THREE.Color(0x1b1b1c),
+    door: new THREE.Color(0x2e4a3c),
+    frame: new THREE.Color(0x55524b),
     asphalt,
     white: paint(RoadColors.white, RoadPaint.white),
     yellow: paint(RoadColors.yellow, RoadPaint.yellow),
@@ -90,6 +95,9 @@ class MeshBuilder {
     /** How much daylight reaches the vertices being added: 1 outdoors, 0 deep inside. */
     day = 1;
     private days: number[] = [];
+    /** Where in the bore: along from the first lamp's portal, sideways, height above the floor, distance round the lining. */
+    at: [number, number, number, number] = [0, 0, 0, 0];
+    private bore: number[] = [];
     indices: number[] = [];
 
     vertex(x: number, y: number, z: number, nx: number, ny: number, nz: number, c: THREE.Color): number {
@@ -97,6 +105,7 @@ class MeshBuilder {
         this.normals.push(nx, ny, nz);
         this.colors.push(c.r, c.g, c.b);
         this.days.push(this.day);
+        this.bore.push(...this.at);
         return this.positions.length / 3 - 1;
     }
 
@@ -110,6 +119,7 @@ class MeshBuilder {
         g.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3));
         g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
         g.setAttribute('daylight', new THREE.Float32BufferAttribute(this.days, 1));
+        g.setAttribute('bore', new THREE.Float32BufferAttribute(this.bore, 4));
         g.setIndex(this.indices);
         g.computeBoundingSphere();
         return g;
@@ -117,77 +127,99 @@ class MeshBuilder {
 }
 
 /**
- * Render geometry for one tunnel, relative to its end A (x, z) with world Y:
- * the lined bore (walls, arch, a marked road) and a thick concrete collar at both portals.
+ * Render geometry for one tunnel, relative to its end A (x, z) with world Y: the lined bore, a marked
+ * road with a walkway on both sides, pipes along the walls and emergency doors. Material 0 is the
+ * lining, 1 the road, 2 plain painted things. (The stone fronts are TunnelPortals.)
  */
 export function buildTubeGeometry(t: TunnelSpot): THREE.BufferGeometry {
     const m = new MeshBuilder();
     const { start, end } = tubeRange(t);
     const us = rings(start, end);
-    // Local position of (u, v, height above floor).
     const at = (u: number, v: number, y: number): [number, number, number] =>
         [u * t.dx - v * t.dz, floorAt(t, u) + y, u * t.dz + v * t.dx];
-    // Normal from the profile's (nv, ny) and an along-tunnel part.
     const dir = (nv: number, ny: number, nu = 0): [number, number, number] =>
         [nu * t.dx - nv * t.dz, ny, nu * t.dz + nv * t.dx];
 
-    // A strip of the profile swept along `us`, one colour per segment.
-    const sweep = (pts: ProfilePoint[], colorOf: (k: number) => THREE.Color, along = us, indoors = true) => {
+    // A strip of the profile swept along `along`, one colour per segment.
+    const sweep = (pts: ProfilePoint[], colorOf: (k: number) => THREE.Color, along = us) => {
+        let s = 0;
         for (let k = 0; k + 1 < pts.length; k++) {
-            const c = colorOf(k);
+            const c = colorOf(k), p0 = pts[k], p1 = pts[k + 1], s1 = s + Math.hypot(p1.v - p0.v, p1.y - p0.y);
             let prev: [number, number] | null = null;
             for (const u of along) {
-                m.day = indoors ? daylightAt(u - start, end - u) : 1;
-                const p0 = pts[k], p1 = pts[k + 1];
+                m.day = daylightAt(u - start, end - u);
+                m.at = [u - t.u0, p0.v, p0.y, s];
                 const a = m.vertex(...at(u, p0.v, p0.y), ...dir(p0.nv, p0.ny), c);
+                m.at = [u - t.u0, p1.v, p1.y, s1];
                 const b = m.vertex(...at(u, p1.v, p1.y), ...dir(p1.nv, p1.ny), c);
                 if (prev) m.quad(prev[0], a, b, prev[1]);
                 prev = [a, b];
             }
+            s = s1;
         }
     };
-
-    const inner = innerProfile();
-    // The bottom 1.1 m of each wall is darker (road grime); the rest is dingy concrete.
-    sweep(inner, (k) => (k === 0 || k === inner.length - 2 ? COLORS.grime : COLORS.lining));
+    sweep(innerProfile(), () => COLORS.lining);
 
     const roadStart = m.indices.length;
     // Road surface: a few centimetres over the physics floor so the cut's ground never shows through.
-    const hw = TunnelConfig.halfWidth;
+    const hw = TunnelConfig.halfWidth - WALK;
     // Lane lines where the main roads have them (edge lines 3.3–3.75 m out), shoulders beyond.
     const e0 = 3.3, e1 = 3.75;
     const bands: [number, number, THREE.Color][] = [
         [hw, e1, COLORS.asphalt], [e1, e0, COLORS.white], [e0, 0.1, COLORS.asphalt],
         [0.1, -0.1, COLORS.yellow], [-0.1, -e0, COLORS.asphalt], [-e0, -e1, COLORS.white], [-e1, -hw, COLORS.asphalt],
     ];
-    for (const [v0, v1, c] of bands) {
-        sweep([{ v: v0, y: 0.04, nv: 0, ny: 1 }, { v: v1, y: 0.04, nv: 0, ny: 1 }], () => c);
-    }
+    for (const [v0, v1, c] of bands) sweep([{ v: v0, y: 0.04, nv: 0, ny: 1 }, { v: v1, y: 0.04, nv: 0, ny: 1 }], () => c);
 
-    const roadEnd = m.indices.length;
-
-    // Portal collars: an outer shell for the first and last few metres, and a face joining it to the lining.
-    const outer = innerProfile(SHELL).map((p) => ({ ...p, nv: -p.nv, ny: -p.ny }));
-    const shellLen = Math.min(SHELL_LENGTH, (end - start) / 2);
-    sweep(outer, () => COLORS.concrete, [start, start + shellLen], false);
-    sweep(outer, () => COLORS.concrete, [end - shellLen, end], false);
-    m.day = 1;
-    for (const [u, nu] of [[start, -1], [end, 1]] as const) {
-        const n = dir(0, 0, nu);
-        for (let k = 0; k + 1 < inner.length; k++) {
-            const a = m.vertex(...at(u, inner[k].v, inner[k].y), ...n, COLORS.concrete);
-            const b = m.vertex(...at(u, inner[k + 1].v, inner[k + 1].y), ...n, COLORS.concrete);
-            const c = m.vertex(...at(u, outer[k + 1].v, outer[k + 1].y), ...n, COLORS.concrete);
-            const d = m.vertex(...at(u, outer[k].v, outer[k].y), ...n, COLORS.concrete);
-            m.quad(a, b, c, d);
+    const thingsStart = m.indices.length, wall = TunnelConfig.halfWidth;
+    for (const side of [1, -1]) {
+        // Walkway: the top, then the kerb's face.
+        sweep([{ v: side * wall, y: KERB, nv: 0, ny: 1 }, { v: side * hw, y: KERB, nv: 0, ny: 1 }], () => COLORS.walk);
+        sweep([{ v: side * hw, y: KERB, nv: -side, ny: 0 }, { v: side * hw, y: 0, nv: -side, ny: 0 }], () => COLORS.walk);
+        // A rusty water main and cables under the springing of the arch.
+        for (const [y, r, c] of [[3.95, 0.13, COLORS.pipe], [3.6, 0.06, COLORS.cable], [3.45, 0.06, COLORS.cable]] as const) {
+            const round: ProfilePoint[] = [];
+            for (let k = 0; k <= 6; k++) {
+                const a = k / 6 * Math.PI * 2, nv = Math.cos(a), ny = Math.sin(a);
+                round.push({ v: side * (wall - 0.2) + nv * r, y: y + ny * r, nv, ny });
+            }
+            sweep(round, () => c);
         }
     }
-    // Material 0: concrete. Material 1: the road.
+    // Emergency doors, flat against the wall in a frame.
+    for (const { u, side } of doors(t)) {
+        m.day = daylightAt(u - start, end - u);
+        for (const [w, h, out, c] of [[0.8, 2.45, 0.05, COLORS.frame], [0.6, 2.25, 0.09, COLORS.door]] as const) {
+            const v = side * (wall - out), id = [[-w, KERB], [w, KERB], [w, h], [-w, h]].map(([du, y]) => {
+                m.at = [u + du - t.u0, v, y, 0];
+                return m.vertex(...at(u + du, v, y), ...dir(-side, 0), c);
+            });
+            m.quad(id[0], id[1], id[2], id[3]);
+        }
+    }
     const g = m.geometry();
     g.addGroup(0, roadStart, 0);
-    g.addGroup(roadStart, roadEnd - roadStart, 1);
-    g.addGroup(roadEnd, m.indices.length - roadEnd, 0);
+    g.addGroup(roadStart, thingsStart - roadStart, 1);
+    g.addGroup(thingsStart, m.indices.length - thingsStart, 2);
     return g;
+}
+
+/** Where the emergency doors are: along the tunnel, and on which wall. */
+function doors(t: TunnelSpot): { u: number; side: number }[] {
+    const out: { u: number; side: number }[] = [];
+    for (let u = t.u0 + 30, i = 0; u < t.u1 - 20; u += DOOR_STEP, i++) out.push({ u, side: i % 2 ? 1 : -1 });
+    return out;
+}
+
+/** What the lamp at place `k`, row `row` (0 or 1) does: 0 dead, 1 flickers, 2 burns. The shader works it out the same way. */
+export function lampKind(k: number, row: number): 0 | 1 | 2 {
+    const h = (k * 7 + row * 5 + k * k * 3) % 11;
+    return h === 0 || h === 6 ? 0 : h === 3 ? 1 : 2;
+}
+/** How bright a flickering lamp is at `time` (s). */
+function stutter(k: number, row: number, time: number): number {
+    const t = time + k * 1.73 + row * 0.9;
+    return Math.sin(t * 23) * Math.sin(t * 7.3) > -0.25 && Math.sin(t * 0.9) < 0.75 ? 1 : 0.06;
 }
 
 /** Walls and arch of the bore as a collision mesh (relative to A). The floor is the terrain heightfield. */
@@ -212,7 +244,17 @@ export function buildTubeCollider(t: TunnelSpot): { vertices: Float32Array; indi
             idx.push(a, b, c, a, c, d);
         }
     }
-    return { vertices, indices: new Uint32Array(idx) };
+    // The walkways: a kerb a car can climb.
+    const all = [...vertices], hw = TunnelConfig.halfWidth;
+    for (const side of [1, -1]) {
+        const base = all.length / 3, strip = [[hw, KERB], [hw - WALK, KERB], [hw - WALK - 0.12, -0.1]];
+        for (const u of us) for (const [v, y] of strip) all.push(u * t.dx - side * v * t.dz, floorAt(t, u) + y, u * t.dz + side * v * t.dx);
+        for (let r = 0; r + 1 < us.length; r++) for (let k = 0; k < 2; k++) {
+            const a = base + r * 3 + k;
+            idx.push(a, a + 1, a + 4, a, a + 4, a + 3);
+        }
+    }
+    return { vertices: new Float32Array(all), indices: new Uint32Array(idx) };
 }
 
 /**
@@ -251,49 +293,135 @@ export function buildRoofCollider(t: TunnelSpot, height: (x: number, z: number) 
     return idx.length ? { vertices, indices: new Uint32Array(idx) } : null;
 }
 
-type Curtain = THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>;
+type Glow = THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>;
 
 interface Built {
     spot: TunnelSpot;
     group: THREE.Group;
     lamps: THREE.InstancedMesh;
-    /** Walls of darkness up and down the bore from the camera. */
-    curtains: Curtain[];
+    /** The daylight in the two mouths, seen from inside. */
+    glows: Glow[];
+    portals: { vertices: Float32Array; indices: Uint32Array };
     body?: RAPIER.RigidBody;
 }
 
-const tubeMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide,
-});
+const tubeMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
 // The road has the terrain's roughness, to match the road outside.
 const roadMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
-/** Inside the rock there's no sun and hardly any sky light, only headlights. */
-function shutOutDaylight(material: THREE.MeshStandardMaterial): void {
+const thingMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0, side: THREE.DoubleSide });
+/** Seconds, for the lamps that flicker. */
+const uLampTime = { value: 0 };
+/** The lamps' colour, as light on the walls, and how strong it is. */
+const LAMP_POWER = 9;
+const LAMP_LIGHT = new THREE.Color(1.0, 0.7, 0.4);
+
+/** The old lining: cast panels with sunk joints, a band of dirty tiles along the walls, damp running down, soot over the road. */
+const LINING = /* glsl */ `
+    {
+        float u = vBore.x, y = vBore.z, s = vBore.w;
+        vec2 p = vec2(u, s);
+        float blur = max(fwidth(u), fwidth(s)), close = 1.0 - smoothstep(0.03, 0.16, blur), mid = 1.0 - smoothstep(0.08, 0.5, blur);
+        float grain = 0.6 * sNoise(p * 5.0) + 0.4 * sNoise(p * 21.0);
+        vec3 c = diffuseColor.rgb * (0.78 + 0.4 * grain) * (0.75 + 0.45 * sNoise(p * 0.23));
+        // Panels, 4 m long, each its own shade; every second joint is a rib.
+        float pu = mod(u, 4.0), panel = floor(u / 4.0);
+        float joint = min(pu, 4.0 - pu);
+        c *= 0.88 + 0.22 * sHash(vec2(panel, floor(s / 3.3)));
+        float seam = smoothstep(0.02, 0.07, joint);
+        float ring = abs(mod(u + 4.0, 8.0) - 4.0);
+        float rib = 1.0 - smoothstep(0.26, 0.34, ring);
+        // Tiles up to 2.7 m, some gone, some cracked and grey.
+        float tiled = step(y, 2.7) * step(0.35, y) * (1.0 - rib);
+        vec2 tp = vec2(u, y) / vec2(0.3, 0.15); tp.x += 0.5 * mod(floor(tp.y), 2.0);
+        vec2 tf = fract(tp) * vec2(0.3, 0.15);
+        float grout = smoothstep(0.004, 0.014, min(min(tf.x, 0.3 - tf.x), min(tf.y, 0.15 - tf.y)));
+        float lost = step(0.72, sNoise(floor(tp) * 0.13 + 4.0) + 0.35 * sHash(floor(tp)));
+        vec3 tile = vec3(0.42, 0.41, 0.35) * (0.82 + 0.28 * sHash(floor(tp) + 9.0));
+        if (y > 2.4) tile = vec3(0.05, 0.14, 0.1) * (0.8 + 0.4 * sHash(floor(tp)));   // a green line along the top
+        tile *= mix(0.9, mix(0.45, 1.0, grout), close);
+        c = mix(c, tile, tiled * (1.0 - lost));
+        // Dirt: splashed up from the road, damp streaks under the joints, soot in the crown.
+        c *= mix(0.42, 1.0, smoothstep(0.0, 1.3, y + 0.7 * (sNoise(p * vec2(0.8, 2.0)) - 0.5)));
+        float damp = smoothstep(0.52, 0.85, sNoise(vec2(u * 1.9, s * 0.13 + 2.0))) + 0.6 * (1.0 - smoothstep(0.0, 0.5, joint)) * smoothstep(0.45, 0.7, sNoise(vec2(panel * 3.1, s * 0.5)));
+        c *= 1.0 - 0.5 * min(1.0, damp);
+        c = mix(c, vec3(0.3, 0.29, 0.24), 0.35 * smoothstep(0.74, 0.92, sNoise(vec2(u * 2.6 + 7.0, s * 0.2))));  // lime
+        c *= 1.0 - 0.45 * smoothstep(6.5, 10.0, y) * sNoise(p * vec2(0.2, 0.9));
+        c *= mix(1.0, mix(0.4, 1.0, seam), mid);
+        diffuseColor.rgb = c;
+        boreH = (seam * 0.03 + grain * 0.01 * (1.0 - tiled) + tiled * (1.0 - lost) * (0.012 + 0.006 * grout)) * close + rib * 0.12 * mid;
+    }`;
+const ROAD = /* glsl */ `
+    {
+        vec2 p = vBore.xy;
+        float blur = max(fwidth(p.x), fwidth(p.y));
+        diffuseColor.rgb *= 0.8 + 0.35 * mix(0.5, sNoise(p * 14.0), 1.0 - smoothstep(0.03, 0.12, blur)) + 0.2 * (sNoise(p * vec2(0.25, 0.9)) - 0.5);
+        diffuseColor.rgb *= 1.0 - 0.45 * smoothstep(0.62, 0.8, sNoise(p * vec2(0.35, 0.6) + 5.0)); // oil and damp
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.04, 0.034), smoothstep(4.2, 6.6, abs(p.y)) * 0.6);
+    }`;
+
+/**
+ * Inside the rock there's no sun and little sky light. What lights it is the row of lamps: their light is
+ * worked out here for every pixel from the nearest few, so they cost no lights in the scene.
+ */
+function boreLight(material: THREE.MeshStandardMaterial, surface: string, key: string): void {
     material.onBeforeCompile = (shader) => {
+        shader.uniforms.uLampTime = uLampTime;
         shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nattribute float daylight;\nvarying float vDaylight;')
-            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDaylight = daylight;');
+            .replace('#include <common>', '#include <common>\nattribute float daylight;\nattribute vec4 bore;\nvarying float vDaylight;\nvarying vec4 vBore;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDaylight = daylight;\nvBore = bore;');
         const sun = 'getSunLightInfo( sunLight, directLight );';
         shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\nvarying float vDaylight;')
+            .replace('#include <common>', `#include <common>
+                varying float vDaylight; varying vec4 vBore; uniform float uLampTime; float boreH = 0.0;
+                ${NOISE_GLSL}
+                float lampOn(int k, int row) {
+                    int h = (k * 7 + row * 5 + k * k * 3) % 11;
+                    if (h == 0 || h == 6) return 0.0;
+                    if (h != 3) return 1.0;
+                    float t = uLampTime + float(k) * 1.73 + float(row) * 0.9;
+                    return sin(t * 23.0) * sin(t * 7.3) > -0.25 && sin(t * 0.9) < 0.75 ? 1.0 : 0.06;
+                }
+                float lampLight() {
+                    float sum = 0.0;
+                    int near = int(floor((vBore.x - ${LAMP_INSET.toFixed(1)}) / ${LAMP_STEP.toFixed(1)} + 0.5));
+                    // Which way this bit of the bore faces: the walls in, the arch down and in, the road up.
+                    vec3 n = vBore.z < 0.3 ? vec3(0.0, 0.0, 1.0) : normalize(vec3(0.0, -vBore.y, vBore.z > ${TunnelConfig.wallHeight.toFixed(1)} ? (${TunnelConfig.wallHeight.toFixed(1)} - vBore.z) * 1.6 : 0.0));
+                    for (int i = -2; i <= 2; i++) {
+                        int k = near + i;
+                        if (k < 0) continue;
+                        for (int row = 0; row < 2; row++) {
+                            float v = row == 0 ? ${LAMP_V.toFixed(1)} : -${LAMP_V.toFixed(1)};
+                            vec3 d = vec3(float(k) * ${LAMP_STEP.toFixed(1)} + ${LAMP_INSET.toFixed(1)}, v, ${(archHeight(LAMP_V) - 0.25).toFixed(2)}) - vBore.xyz;
+                            float r2 = dot(d, d);
+                            // (Never quite 0: light bounces about in here.)
+                            sum += lampOn(k, row) * (0.3 + max(0.0, dot(n, d) / sqrt(r2))) / (r2 + 3.5);
+                        }
+                    }
+                    return sum;
+                }`)
+            .replace('#include <color_fragment>', `#include <color_fragment>\n${surface}`)
+            .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = sBump(-vViewPosition, normal, boreH);')
             .replace('#include <lights_fragment_begin>',
                 THREE.ShaderChunk.lights_fragment_begin.replace(sun, `${sun}\ndirectLight.color *= vDaylight;`))
-            .replace('#include <lights_fragment_end>',
-                '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= mix(0.28, 1.0, vDaylight);');
+            .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+                reflectedLight.indirectDiffuse *= mix(0.5, 1.0, vDaylight);
+                reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(${LAMP_LIGHT.toArray().join(', ')}) * lampLight() * ${LAMP_POWER.toFixed(1)};`);
     };
-    material.customProgramCacheKey = () => 'tunnel-dark';
+    material.customProgramCacheKey = () => key;
 }
-shutOutDaylight(tubeMaterial);
-shutOutDaylight(roadMaterial);
-// White: each lamp's own colour is set per instance (most are dead, a few flicker).
+boreLight(tubeMaterial, LINING, 'tunnel-lining');
+boreLight(roadMaterial, ROAD, 'tunnel-road');
+boreLight(thingMaterial, '', 'tunnel-things');
+// White: each lamp's own colour is set per instance.
 const lampMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
-const LAMP_DEAD = new THREE.Color(0x0b0b0a);
-const LAMP_SICKLY = new THREE.Color(0xffe27a);
-const LAMP_RED = new THREE.Color(0xff2a10);
+const signMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.12, 1.1, 0.42) });
+const LAMP_DEAD = new THREE.Color(0x14130f);
+const LAMP_GLOW = new THREE.Color(2.4, 1.75, 1.05);
 const _lamp = new THREE.Color();
-/** The bore's cross-section (x = v, y = height; a hair bigger so no light leaks round it): hides the far end. */
-const curtainGeometry = new THREE.ShapeGeometry(new THREE.Shape(innerProfile(0.1).map((p) => new THREE.Vector2(p.v, p.y - 0.1))));
-const lampGeometry = new THREE.BoxGeometry(0.3, 0.08, 2.2);
+/** The bore's cross-section (x = v, y = height; a hair bigger so no light leaks round it): the bright mouth. */
+const glowGeometry = new THREE.ShapeGeometry(new THREE.Shape(innerProfile(0.1).map((p) => new THREE.Vector2(p.v, p.y - 0.1))));
+const lampGeometry = new THREE.BoxGeometry(0.34, 0.1, 2.2);
+const signGeometry = new THREE.BoxGeometry(0.06, 0.24, 0.62);
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _p = new THREE.Vector3();
@@ -316,6 +444,8 @@ export class MountainTunnels {
     private origin: FloatingOrigin;
     private terrainMaterial: TerrainMaterial;
     private shaderList: ShaderTunnel[] = [];
+    /** Colour and strength of the light outside, for the mouths. */
+    private outside = new THREE.Color();
 
     constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, terrainMaterial: TerrainMaterial) {
         this.scene = scene;
@@ -340,32 +470,22 @@ export class MountainTunnels {
         for (const b of this.built.values()) {
             if (distanceTo(b.spot, wx, wz) > MESH_RANGE + HYSTERESIS) this.remove(b);
         }
+        uLampTime.value = time;
+        const gloom = this.darkness(camera.x, camera.y, camera.z);
         for (const b of this.built.values()) {
             this.flicker(b.lamps, time);
-            this.drawCurtains(b, camera);
+            for (const g of b.glows) {
+                g.visible = gloom > 0.02;
+                g.material.opacity = gloom;
+                g.material.color.copy(this.outside);
+            }
         }
         this.updateShader(wx, wz);
     }
 
-    /**
-     * Black out everything more than SIGHT along the bore, both ways, so the far portal's
-     * daylight doesn't show through. Each curtain keeps its distance from the camera and
-     * has faded away by the time it reaches its portal.
-     */
-    private drawCurtains(b: Built, camera: THREE.Vector3): void {
-        const t = b.spot, { start, end } = tubeRange(t);
-        const along = (camera.x - b.group.position.x) * t.dx + (camera.z - b.group.position.z) * t.dz;
-        const from = THREE.MathUtils.clamp(along, start, end);
-        // Short bores: scaled down so that from either mouth the other end is still hidden.
-        const sight = Math.min(SIGHT, (end - start) * 0.55), fade = Math.min(SIGHT_FADE, (end - start) * 0.3);
-        b.curtains.forEach((c, i) => {
-            const way = i === 0 ? 1 : -1;
-            const left = way > 0 ? end - from : from - start;
-            c.material.opacity = THREE.MathUtils.smoothstep(left, sight, sight + fade);
-            c.visible = c.material.opacity > 0;
-            const u = from + way * sight;
-            c.position.set(u * t.dx, floorAt(t, u), u * t.dz);
-        });
+    /** The light outside (before DayNight.darken): what the mouths look like from the inside. */
+    setOutside(color: THREE.Color, daylight: number): void {
+        this.outside.copy(color).multiplyScalar(0.5 + 1.1 * daylight);
     }
 
     /** How dark it is at a RENDER-space point: 0 outside (or on the mountain above), 1 deep in a tunnel. */
@@ -375,15 +495,16 @@ export class MountainTunnels {
         return 1 - daylightAt(hit.u - hit.spot.u0, hit.spot.u1 - hit.u);
     }
 
-    /** One lamp in six still works, stuttering on its own rhythm; every other one of those is an emergency red. */
+    /** Most lamps still burn; some stutter, some are dead. */
     private flicker(lamps: THREE.InstancedMesh, time: number): void {
-        for (let i = 0; i < lamps.count; i += 6) {
-            const t = time + i * 1.73;
-            const stutter = Math.sin(t * 23) * Math.sin(t * 7.3) > -0.25 ? 1 : 0.05;
-            const out = Math.sin(t * 0.9) > 0.75 ? 0.03 : 1; // now and then dark for a second
-            lamps.setColorAt(i, _lamp.copy(i % 12 === 0 ? LAMP_RED : LAMP_SICKLY).multiplyScalar(stutter * out));
+        let changed = false;
+        for (let i = 0; i < lamps.count; i++) {
+            const k = i >> 1, row = i & 1;
+            if (lampKind(k, row) !== 1) continue;
+            lamps.setColorAt(i, _lamp.copy(LAMP_GLOW).multiplyScalar(stutter(k, row, time)));
+            changed = true;
         }
-        if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
+        if (changed && lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
     }
 
     /** Floating-origin shift: move meshes and bodies with the world. */
@@ -433,42 +554,51 @@ export class MountainTunnels {
     private addMesh(spot: TunnelSpot): Built {
         const group = new THREE.Group();
         group.position.set(this.origin.toRenderX(spot.ax), 0, this.origin.toRenderZ(spot.az));
-        const tube = new THREE.Mesh(buildTubeGeometry(spot), [tubeMaterial, roadMaterial]);
+        const tube = new THREE.Mesh(buildTubeGeometry(spot), [tubeMaterial, roadMaterial, thingMaterial]);
         // Not a shadow caster: a double-sided tube shadowing itself shows stripy acne on the walls.
         // It still receives the mountain's shadow.
         tube.receiveShadow = true;
         group.add(tube);
         const lamps = this.makeLamps(spot);
         group.add(lamps);
-        const curtains = [0, 1].map(() => {
-            const c: Curtain = new THREE.Mesh(curtainGeometry, new THREE.MeshBasicMaterial({
-                color: 0x000000, fog: false, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-            }));
-            c.rotation.y = Math.atan2(-spot.dx, -spot.dz); // local x → the bore's sideways (v) axis
-            group.add(c);
-            return c;
+        const front = portalGeometry(spot);
+        const stone = new THREE.Mesh(front, PORTAL_STONE);
+        stone.castShadow = stone.receiveShadow = true;
+        group.add(stone);
+        const { start, end } = tubeRange(spot);
+        const turn = Math.atan2(-spot.dx, -spot.dz); // local x → the bore's sideways (v) axis
+        const glows = [start + 0.3, end - 0.3].map((u) => {
+            const g: Glow = new THREE.Mesh(glowGeometry, new THREE.MeshBasicMaterial({ fog: false, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+            g.rotation.y = turn;
+            g.position.set(u * spot.dx, floorAt(spot, u), u * spot.dz);
+            g.visible = false;
+            group.add(g);
+            return g;
         });
+        for (const { u, side } of doors(spot)) {
+            const sign = new THREE.Mesh(signGeometry, signMaterial), v = side * (TunnelConfig.halfWidth - 0.12);
+            sign.position.set(u * spot.dx - v * spot.dz, floorAt(spot, u) + 2.72, u * spot.dz + v * spot.dx);
+            sign.rotation.y = turn;
+            group.add(sign);
+        }
         this.scene.add(group);
-        const b: Built = { spot, group, lamps, curtains };
+        const b: Built = { spot, group, lamps, glows, portals: { vertices: front.getAttribute('position').array as Float32Array, indices: Uint32Array.from({ length: front.getAttribute('position').count }, (_, i) => i) } };
         this.built.set(spot.id, b);
         return b;
     }
 
-    /** Two rows of strip lights along the ceiling , nearly all dead (see `flicker`). */
+    /** Two rows of strip lights along the ceiling (see `lampKind`). */
     private makeLamps(t: TunnelSpot): THREE.InstancedMesh {
-        const spacing = 12, inset = 6, rowV = 2.6;
-        const count = Math.max(0, Math.floor((t.u1 - t.u0 - 2 * inset) / spacing) + 1) * 2;
+        const count = Math.max(0, Math.floor((t.u1 - t.u0 - 2 * LAMP_INSET) / LAMP_STEP) + 1) * 2;
         const lamps = new THREE.InstancedMesh(lampGeometry, lampMaterial, Math.max(1, count));
         _q.setFromAxisAngle(UP, Math.atan2(t.dx, t.dz));
-        let i = 0;
-        for (let u = t.u0 + inset; u <= t.u1 - inset && i < count; u += spacing) {
-            for (const v of [rowV, -rowV]) {
-                _p.set(u * t.dx - v * t.dz, floorAt(t, u) + archHeight(v) - 0.06, u * t.dz + v * t.dx);
-                lamps.setColorAt(i, LAMP_DEAD);
-                lamps.setMatrixAt(i++, _m.compose(_p, _q, _s));
-            }
+        for (let i = 0; i < count; i++) {
+            const k = i >> 1, row = i & 1, u = t.u0 + LAMP_INSET + k * LAMP_STEP, v = row ? -LAMP_V : LAMP_V;
+            _p.set(u * t.dx - v * t.dz, floorAt(t, u) + archHeight(v) - 0.12, u * t.dz + v * t.dx);
+            lamps.setColorAt(i, lampKind(k, row) ? LAMP_GLOW : LAMP_DEAD);
+            lamps.setMatrixAt(i, _m.compose(_p, _q, _s));
         }
-        lamps.count = i;
+        lamps.count = count;
         lamps.computeBoundingSphere();
         return lamps;
     }
@@ -479,6 +609,7 @@ export class MountainTunnels {
             RAPIER.RigidBodyDesc.fixed().setTranslation(b.group.position.x, 0, b.group.position.z));
         const tube = buildTubeCollider(t);
         this.physics.world.createCollider(RAPIER.ColliderDesc.trimesh(tube.vertices, tube.indices).setFriction(0.6), body);
+        this.physics.world.createCollider(RAPIER.ColliderDesc.trimesh(b.portals.vertices, b.portals.indices).setFriction(0.6), body);
         const roof = buildRoofCollider(t, (x, z) => this.gen.height(x, z));
         if (roof) this.physics.world.createCollider(RAPIER.ColliderDesc.trimesh(roof.vertices, roof.indices).setFriction(0.9), body);
         b.body = body;
@@ -492,9 +623,9 @@ export class MountainTunnels {
     private remove(b: Built): void {
         this.removeBody(b);
         this.scene.remove(b.group);
-        for (const c of b.curtains) c.material.dispose();
+        for (const g of b.glows) g.material.dispose();
         for (const child of b.group.children) {
-            if (child instanceof THREE.Mesh && child.geometry !== lampGeometry && child.geometry !== curtainGeometry) child.geometry.dispose();
+            if (child instanceof THREE.Mesh && ![lampGeometry, glowGeometry, signGeometry].includes(child.geometry)) child.geometry.dispose();
             if (child instanceof THREE.InstancedMesh) child.dispose();
         }
         this.built.delete(b.spot.id);

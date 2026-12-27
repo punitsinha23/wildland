@@ -139,6 +139,7 @@ export class Grass {
             const patch = this.gen.grassPatch(x, z);
             if (patch <= 0 || r(2) > patch || this.gen.kerbAt(x, z) > 0) continue;
             this.gen.sample(x, z, s);
+            if (s.riverHalf > 0 && s.river < s.riverHalf + 9 && s.deck > 0) continue; // nothing grows through a bridge
             if (s.height < this.gen.waterLevel(x, z)) continue; // no grass on a lake bed
             this.gen.normal(x, z, n);
             this.gen.surfaceWeightsFrom(s, n.y, x, z, w);

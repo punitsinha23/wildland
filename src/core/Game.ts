@@ -87,6 +87,7 @@ import { BagScreen } from '@/ui/BagScreen';
 import { Hands, flashTexture } from '@/onfoot/Hands';
 import { LookControls } from '@/onfoot/LookControls';
 import { Stamina } from '@/onfoot/Stamina';
+import { Breath } from '@/onfoot/Breath';
 import { NearDeath } from '@/onfoot/NearDeath';
 import { FreeLook } from '@/onfoot/FreeLook';
 import { TorchBeam, TorchConfig, torchLight } from '@/onfoot/TorchBeam';
@@ -380,6 +381,9 @@ export class Game {
     /** Killed on foot: seconds since, while the body falls; then the run ends. */
     private falling = 0;
     private stamina = new Stamina();
+    private breath = new Breath();
+    /** Swimming: the gun was in our hands when we went in. */
+    private swim = { on: false, armed: false, warned: false, stroke: 0 };
     /** Slow motion when you're nearly dead. */
     private nearDeath = new NearDeath();
     /** Harm to you not yet shown (it comes in tiny amounts every frame), when the last bite was, how many have hold of you, and seconds to the next heartbeat. */
@@ -477,7 +481,7 @@ export class Game {
         this.grass = new Grass(this.scene, this.world.generator, this.world.origin, this.settings.grassRadius);
         this.plants = new GroundPlants(this.scene, this.world.generator, this.world.origin, this.settings.grassRadius);
         this.water = new Water(this.scene, this.world.generator, this.world.origin,
-            this.settings.viewRadius * WorldConfig.chunkSize);
+            this.settings.viewRadius * WorldConfig.chunkSize, this.physics);
         this.dust = new Dust(this.scene);
         this.birds = new Birds(this.scene, (x, z) => this.world.heightAt(x, z));
         this.post = new PostProcessing(this.renderer, this.scene, this.camera);
@@ -678,11 +682,11 @@ export class Game {
         if (!w) return null;
         const o = this.world.origin, guns = this.firearms, v = w.going(new THREE.Vector3());
         return {
-            x: o.toWorldX(w.position.x), y: w.feet, z: o.toWorldZ(w.position.z), yaw: w.yaw, pitch: w.pitch, vx: v.x, vz: v.z,
-            grounded: w.grounded, aiming: this.footAiming, dead: this.down, safe: this.shielded || this.riding !== null, // a passenger: they go for the car
+            x: o.toWorldX(w.position.x), y: this.drawnFeet(w), z: o.toWorldZ(w.position.z), yaw: w.yaw, pitch: w.pitch, vx: v.x, vz: v.z,
+            grounded: w.grounded || w.swimming !== null, aiming: this.footAiming, dead: this.down, safe: this.shielded || this.riding !== null, // a passenger: they go for the car
             ...(this.riding !== null ? { ride: this.riding } : {}),
             gun: guns.holstered ? 0 : FOOT_GUN_IDS.indexOf(guns.gun.id) + 1, reload: guns.reloadProgress ?? -1, shots: this.footShots, throws: this.footThrows,
-            ...(w.stance !== 'stand' ? { stance: w.stance } : {}),
+            ...(this.swimming ? { stance: 'prone' as const } : w.stance !== 'stand' ? { stance: w.stance } : {}),
             ...(this.towerOpen ? { doorOpen: true } : {}),
         };
     }
@@ -1194,6 +1198,7 @@ export class Game {
         this.falling = 0;
         this.calmDown();
         this.stamina.reset();
+        this.breath.reset();
         this.strandedTold = false;
         this.found.reset(saved?.cars);
         this.freshRun = true;
@@ -1645,6 +1650,7 @@ export class Game {
         this.falling = 0;
         this.calmDown();
         this.stamina.reset();
+        this.breath.reset();
         this.horde = [];
         this.netGrabs = [];
         this.netAttackers = 0;
@@ -2574,6 +2580,8 @@ export class Game {
         if (!this.down) this.burning = heat > 0;
         this.hurtPlayer(heat * OnFootConfig.firePerSecond * dt);
 
+        this.updateBreath(dt);
+
         // How a run ends.
         if (this.footHealth <= 0) {
             if (this.riding !== null) this.leaveRide(true);
@@ -2581,7 +2589,7 @@ export class Game {
             // On foot you see yourself go down first.
             this.falling += dt;
             if (this.walker && this.soldier.ready && this.falling < SoldierConfig.fallSeconds + 0.6) return;
-            this.wreck(this.burning ? 'You burned to death' : 'You did not survive');
+            this.wreck(this.burning ? 'You burned to death' : this.breath.drowning ? 'You drowned' : 'You did not survive');
             return;
         }
         if (this.walker) {
@@ -2972,6 +2980,7 @@ export class Game {
         const strike = this.weather.lightning(playing ? dt : 0);
         if (strike !== null) this.audio?.thunder(strike);
         this.weather.tint(this.dayNight.state);
+        this.mountainTunnels.setOutside(this.dayNight.state.fogColor, light);
         this.dayNight.darken(gloom);
         this.sky.setRain(this.weather.rain, this.weather.cloud);
         this.sky.setGloom(gloom);
@@ -3008,6 +3017,7 @@ export class Game {
         this.hands.setTorch(lights);
         this.sky.follow(this.me, this.fastAbout(ride));
         this.sky.centerOn(this.camera.position);
+        this.sky.drawClouds(this.dayNight, this.time.realDt, this.world.origin.toWorldX(this.camera.position.x), this.world.origin.toWorldZ(this.camera.position.z));
         if (this.worldProps) this.lamps.set('poles', this.worldProps.lamps);
         this.lamps.update(dt, this.time.elapsedReal, this.me, 1 - THREE.MathUtils.smoothstep(light, 0.3, 0.6), this.scene.fog as THREE.FogExp2);
         this.camera.getWorldDirection(this.bearingDir);
@@ -3067,6 +3077,7 @@ export class Game {
                 playerHealth: this.footHealth,
                 stamina: afoot ? this.stamina.level : null,
                 winded: this.stamina.winded,
+                breath: this.breath.level < 1 || this.swimming ? this.breath.level : null,
                 coins: this.stats.coins,
                 xp: runXp(this.stats, this.difficulty) + this.stats.badgeXp,
                 kills: this.stats.kills,
@@ -3304,8 +3315,8 @@ export class Game {
         if (dead) w.pitch += ((this.soldier.fellBack ? -1.25 : -0.5) - w.pitch) * (1 - Math.exp(-3 * dt)); // look down at yourself (further, when he falls towards the camera)
         w.going(_to);
         this.soldier.update(dt, {
-            x: w.position.x, y: w.feet, z: w.position.z, yaw: w.yaw, pitch: w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded,
-            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOut, stance: w.stance,
+            x: w.position.x, y: this.drawnFeet(w), z: w.position.z, yaw: w.yaw, pitch: w.pitch, vx: _to.x, vz: _to.z, grounded: w.grounded || w.swimming !== null,
+            gun: guns.holstered ? null : guns.gun.id, aiming, reload: guns.reloadProgress, dead, torch: this.torchOut, stance: w.swimming !== null ? 'prone' : w.stance,
         });
     }
 
@@ -3359,7 +3370,7 @@ export class Game {
      * Jumping gets you up, and so does breaking into a run from a crouch. Running, X (or the button) is a slide.
      */
     private stanceKeys(w: Walker): void {
-        if (this.down || this.riding !== null) return;
+        if (this.down || this.riding !== null || w.swimming !== null) return;
         const i = this.input, now = w.stance;
         let next: Stance | null = null;
         const rush = now === 'stand' && this.wantsRun && w.speed > 1, stick = i.consumePressed('stance');
@@ -3462,6 +3473,7 @@ export class Game {
     /** Guns away (run faster), or out again. */
     private toggleHolster(): void {
         const guns = this.firearms;
+        if (this.swimming) { this.hud.toast('No shooting while you swim', 1.4, 'breath'); return; }
         if (guns.holstered) {
             guns.draw(this.reserve);
             this.hands.equip(guns.gun.id);
@@ -3522,9 +3534,12 @@ export class Game {
         for (const [across, lz] of spots) {
             const lx = across * firstSide;
             const x = c.x + lx * c.cos + lz * c.sin, z = c.z - lx * c.sin + lz * c.cos;
-            const feet = this.world.groundAt(x, y + 1, z);
-            const deep = this.world.generator.waterLevel(this.world.origin.toWorldX(x), this.world.origin.toWorldZ(z)) - feet;
-            if (Math.abs(feet - y) > 2.5 || deep > OnFootConfig.wadeDepth || !Walker.fits(this.physics, x, feet, z)) continue;
+            let feet = this.world.groundAt(x, y + 1, z);
+            const level = this.world.generator.waterLevel(this.world.origin.toWorldX(x), this.world.origin.toWorldZ(z));
+            // In deep water: up to the surface.
+            const deep = level - feet > OnFootConfig.water.swimDepth;
+            if (deep) feet = level + OnFootConfig.water.eyes - OnFootConfig.eyeHeight;
+            if ((!deep && Math.abs(feet - y) > 2.5) || !Walker.fits(this.physics, x, feet, z)) continue;
             return { x, feet, z };
         }
         return null;
@@ -3781,9 +3796,9 @@ export class Game {
     /** One physics step on foot: the car stands still, everything else goes on. */
     private walkStep(w: Walker, dt: number): void {
         if (this.riding !== null) { this.physics.step(); this.vehicle.postPhysics(); return; }
-        if (this.down) { w.fixedUpdate({ forward: 0, right: 0, run: false, jump: false }, dt); return; }
+        if (this.down) { w.fixedUpdate({ forward: 0, right: 0, run: false, jump: false, limp: true }, dt); return; }
         const i = this.input, on = (a: Parameters<InputManager['isDown']>[0]) => (i.isDown(a) ? 1 : 0);
-        const wasGrounded = w.grounded;
+        const wasGrounded = w.grounded, swam = this.swimming;
         const { stick } = i;
         w.fixedUpdate({ forward: on('forward') - on('back') + stick.y, right: on('right') - on('left') + stick.x, run: this.wantsRun, jump: i.isDown('handbrake'), free: this.firearms.holstered, turns: this.settings.footView === 'third', quick: this.nearDeath.quick * (this.scoping ? OnFootConfig.scope.walk : 1) * this.heldBack() }, dt);
         // In the air counts too, so hopping along doesn't rest you.
@@ -3810,8 +3825,48 @@ export class Game {
         this.physics.step();
         this.vehicle.postPhysics();
         w.postPhysics();
-        if (!wasGrounded && w.grounded) this.audio?.landing();
+        if (!wasGrounded && w.grounded && !swam) this.audio?.landing();
         this.rivals.postPhysics();
+    }
+
+    /** On foot and out of our depth. */
+    private get swimming(): boolean { return this.riding === null && this.walker?.swimming != null; }
+
+    /** Where the body's feet are drawn: a swimmer lies along the surface. */
+    private drawnFeet(w: Walker): number { return w.swimming !== null && !this.down ? w.swimming - 0.2 : w.feet; }
+
+    /** Deep water: into it and out again (the gun goes away meanwhile), the breath it costs, and drowning. */
+    private updateBreath(dt: number): void {
+        const w = this.walker, s = this.swim, guns = this.firearms, on = this.swimming;
+        if (this.down) return;
+        if (on !== s.on) {
+            if (on) {
+                s.armed = !guns.holstered;
+                if (s.armed) { guns.holster(); this.hands.bare(); }
+                this.scoping = false;
+                this.audio?.splash(0.35);
+                this.tip('swim');
+            } else if (s.armed) {
+                s.armed = false;
+                if (w && this.riding === null) { guns.draw(this.reserve); this.hands.equip(guns.gun.id); }
+            }
+            s.on = on;
+            s.stroke = 1;
+        }
+        if (on && w!.speed > 0.8 && (s.stroke -= dt * w!.speed / OnFootConfig.water.speed) <= 0) {
+            s.stroke = 1.25;
+            this.audio?.splash(0.08);
+        }
+        // At the wheel (or beside it) of a car that's gone under.
+        const car = w ? this.riding !== null ? this.ridden?.car?.root.position : undefined : this.vehicle.root.position, o = this.world.origin;
+        const under = !!car && this.world.generator.waterLevel(o.toWorldX(car.x), o.toWorldZ(car.z)) > car.y + 1.1;
+        const harm = this.breath.update(dt, on || under, on && this.input.isDown('boost'));
+        if (this.breath.level > OnFootConfig.water.warn) s.warned = false;
+        else if ((on || under) && !s.warned) {
+            s.warned = true;
+            this.hud.toast(on ? 'Running out of breath: get to the shore!' : 'The car is under water: get out!', 2.6, 'breath');
+        }
+        this.hurtPlayer(harm);
     }
 
     /** Every frame while playing (real seconds): the near-death moment, your heart, and how hard they're pulling at you. */

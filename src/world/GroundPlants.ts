@@ -111,6 +111,7 @@ export class GroundPlants {
             if (roll > 0.6) continue; // never denser than this: skip the sampling
             const x = tx * TILE + (i + r(0)) * SPACING, z = tz * TILE + (j + r(1)) * SPACING;
             gen.sample(x, z, s);
+            if (s.riverHalf > 0 && s.river < s.riverHalf + 9 && s.deck > 0) continue; // nothing grows through a bridge
             if (s.road > 0.25 || s.trail > 0.6 || s.height < gen.waterLevel(x, z) || gen.kerbAt(x, z) > 0) continue;
             gen.normal(x, z, n);
             if (n.y < 0.85) continue;
