@@ -47,11 +47,11 @@ describe('pickup placement', () => {
         expect(far).toBeLessThan(near);
     });
 
-    it('puts at most one pickup in a cell (and maybe a box of ammo besides), fuel and repair kits about equally often, weapons a third', () => {
+    it('puts at most one pickup in a cell (and maybe a box of ammo and a melee weapon besides), fuel and repair kits about equally often, weapons a third', () => {
         const gen = new TerrainGenerator('alpha');
         const n: Record<string, number> = { fuel: 0, repair: 0, gun: 0, grenade: 0 };
         for (let cz = -20; cz < 20; cz++) for (let cx = -20; cx < 20; cx++) {
-            const ps = pickupsInCell(gen, cx, cz, 0, 0).filter((p) => !p.id.startsWith('ammo:'));
+            const ps = pickupsInCell(gen, cx, cz, 0, 0).filter((p) => !/^(ammo|melee|house):/.test(p.id));
             expect(ps.length).toBeLessThanOrEqual(1);
             for (const p of ps) n[isFoundGun(p.type) ? 'gun' : p.type]++; // a found gun lies where ammo would
         }

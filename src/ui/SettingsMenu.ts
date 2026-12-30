@@ -102,6 +102,7 @@ export class SettingsMenu extends Layer {
         page.append(
             this.range('Brightness', 0.4, 2, 0.05, () => s.brightness, (v) => { s.brightness = v; applyBrightness(s); },
                 (v) => `${Math.round(v * 100)}%`, false),
+            this.select_('Gore', [['full', 'Full'], ['low', 'Low (little blood, no parts lying about)']], () => s.gore, (v) => { s.gore = v as 'full' | 'low'; this.changed(); }),
             this.check('Vehicle headlights and flashlight', () => s.lightsEnabled, (v) => { s.lightsEnabled = v; this.changed(); }),
             this.check('Automatic (best for this device)', () => s.qualityAuto, (v) => {
                 s.qualityAuto = v;

@@ -53,6 +53,8 @@ const PATHS = {
              <rect x="9.1" y="6.6" width="4.8" height="1.9" rx="0.6" fill="currentColor"/>
              <rect x="12.6" y="13.7" width="2.2" height="4.1" rx="0.7" fill="currentColor"/>
              <path d="M5 12h9" stroke="${SHADE}" stroke-width="1.2"/>`,
+    // A bone.
+    bone: `<path d="M7.2 14.6l7.4-7.4" stroke="currentColor" stroke-width="3.6"/><g fill="currentColor"><circle cx="4.6" cy="15.2" r="2.9"/><circle cx="8.8" cy="19.4" r="2.9"/><circle cx="15.2" cy="4.6" r="2.9"/><circle cx="19.4" cy="8.8" r="2.9"/><path d="M5.6 13.4l8-8 5 5-8 8z"/></g>`,
     // Hand grenade.
     grenade: `<ellipse cx="11" cy="14.5" rx="6.6" ry="7.2" fill="currentColor"/>
               <rect x="8.3" y="4.6" width="5.4" height="3.4" rx="0.9" fill="currentColor"/>
@@ -75,6 +77,8 @@ const PATHS = {
     kneel: `<circle cx="15.4" cy="6.4" r="2.4" fill="currentColor"/><path d="M12.6 8.6l-3.4 6.2 5.6 4.4H5.4M12.8 9.8l1.4 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
     sit: `<circle cx="8" cy="5.4" r="2.4" fill="currentColor"/><path d="M7.4 9.4L6 18.6l6.8-6 4.2 6.2h2.2M8.4 11.4l4.4 1.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
     chevrons: `<path d="M5 9.5l7-5 7 5M5 14.5l7-5 7 5M5 19.5l7-5 7 5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+    // A machete and a hammer's worth of trouble: crossed blade and axe.
+    melee: `<path d="M3.2 3.2c5 .6 9.400 3.600 12.300 8.300l-2 2C9.600 10.700 5.800 7.600 3.200 3.200zM14.300 14.500l1.700-1.700 4.800 5.400-2.200 2.300z" fill="currentColor"/><path d="M4.600 20.200L16.500 7.200" stroke="currentColor" stroke-width="2.300" stroke-linecap="round"/><path d="M13.800 5.600l3.400-2.800c2.600.6 4 2.300 4.200 5l-3 3.200z" fill="currentColor"/>`,
     crouch: `<circle cx="13.5" cy="4.6" r="2.4" fill="currentColor"/><path d="M11.2 8.2l-2.6 5.6 4.3 1.6-1.4 5.8M13 9.5l4.2 2.4M9.6 11.4l-3.2 1.5M12.9 15.4l4.4.6v4.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
     play: `<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>`,
     gear: `<circle cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" stroke-width="3.6" stroke-dasharray="3.1 2.08"/>

@@ -40,6 +40,8 @@ export class BloodFX {
     private dropLook: THREE.InstancedBufferAttribute;
     private markLook: THREE.InstancedBufferAttribute;
     private groundY: (x: number, z: number) => number;
+    /** How much there is of it: 1 all, less with the gore turned down (then no flesh, trails or fountains either). */
+    level = 1;
 
     /** `groundY`: terrain height at a RENDER-space point. */
     constructor(scene: THREE.Scene, groundY: (x: number, z: number) => number) {
@@ -78,9 +80,9 @@ export class BloodFX {
     hit(x: number, y: number, z: number, vx: number, vz: number): void {
         const speed = Math.hypot(vx, vz), fx = speed ? vx / speed : 0, fz = speed ? vz / speed : 0;
         const force = speed ? Math.min(1, Math.max(0.3, speed / 16)) : 1;
-        this.burst(x, y + 1.1, z, fx, fz, { drops: 70 * force, push: Math.max(2, speed * 0.6), wide: 1.5 + 2 * force, up: 1 + 3.2 * force, height: 0.45, size: 0.034 });
+        this.burst(x, y + 1.1, z, fx, fz, { drops: 95 * force, push: Math.max(2, speed * 0.6), wide: 1.5 + 2 * force, up: 1 + 3.2 * force, height: 0.45, size: 0.034 });
         this.mist(x, y + 1.1, z, fx * speed * 0.3, fz * speed * 0.3, Math.round(4 + 8 * force), 0.5);
-        this.bits(x, y + 0.9, z, fx, fz, Math.round(7 * force * force), speed * 0.6, 0.055, 0.15);
+        this.bits(x, y + 0.9, z, fx, fz, Math.round(10 * force * force), speed * 0.6, 0.055, 0.15);
         if (speed) this.mark('spray', x + fx * 1.1, z + fz * 1.1, 1 + force, 1.8 + 1.6 * force, Math.atan2(fx, fz));
         else this.mark('splat', x, z, 3, 3);
     }
@@ -92,9 +94,9 @@ export class BloodFX {
     wound(x: number, y: number, z: number, dx: number, dz: number): void {
         const k = this.drops.length > 450 ? 0.4 : 1; // buckshot, a long burst: each hit adds less
         const nx = x - dx * 0.08, nz = z - dz * 0.08;
-        this.burst(nx, y, nz, -dx, -dz, { drops: 26 * k, push: 2.2, wide: 1.3, up: 1.9, height: 0.06, size: 0.034 });
+        this.burst(nx, y, nz, -dx, -dz, { drops: 36 * k, push: 2.4, wide: 1.3, up: 1.9, height: 0.06, size: 0.034 });
         this.mist(nx - dx * 0.1, y, nz - dz * 0.1, -dx * 0.9, -dz * 0.9, Math.ceil(6 * k), 0.36);
-        this.burst(x + dx * 0.35, y, z + dz * 0.35, dx, dz, { drops: 28 * k, push: 4.8, wide: 1.2, up: 1.7, height: 0.08, size: 0.034 });
+        this.burst(x + dx * 0.35, y, z + dz * 0.35, dx, dz, { drops: 42 * k, push: 5, wide: 1.2, up: 1.7, height: 0.08, size: 0.034 });
         this.mist(x + dx * 0.4, y, z + dz * 0.4, dx * 1.8, dz * 1.8, Math.ceil(4 * k), 0.4);
         if (k === 1) this.bits(x + dx * 0.3, y, z + dz * 0.3, dx, dz, 2, 3, 0.03, 0.1);
         this.mark('spray', x + dx * 1.5, z + dz * 1.5, 0.7 + Math.random() * 0.4, 1.3 + Math.random() * 0.7, Math.atan2(dx, dz));
@@ -113,19 +115,43 @@ export class BloodFX {
     /** A neck pumping blood, for this frame: `force` 1 … 0. */
     spurt(x: number, y: number, z: number, force: number, dt: number): void {
         // In beats, like the heart behind it.
-        const beat = 0.35 + 0.65 * Math.max(0, Math.sin(force * 22)), n = 110 * dt * (0.3 + force) * beat;
+        if (this.level < 1) return;
+        const beat = 0.35 + 0.65 * Math.max(0, Math.sin(force * 22)), n = 170 * dt * (0.3 + force) * beat;
         for (let i = Math.random(); i < n; i++) {
             this.fly(x + (Math.random() - 0.5) * 0.05, y, z + (Math.random() - 0.5) * 0.05, (Math.random() - 0.5) * 0.9, (0.6 + 2.2 * force * beat) * (0.7 + Math.random() * 0.5), (Math.random() - 0.5) * 0.9, 0.014 + Math.random() * 0.016);
         }
     }
 
+    /** Where an arm, a leg or a head has just come off, at (x, y, z), and the way it went. */
+    stump(x: number, y: number, z: number, dx: number, dz: number): void {
+        this.burst(x, y, z, dx, dz, { drops: 90, push: 3.6, wide: 1.7, up: 3, height: 0.12, size: 0.038 });
+        this.burst(x, y, z, -dx, -dz, { drops: 20, push: 1.6, wide: 1.3, up: 1.6, height: 0.1, size: 0.026 });
+        this.mist(x, y, z, dx * 1.4, dz * 1.4, 8, 0.4);
+        this.bits(x, y, z, dx, dz, 9, 2.8, 0.036, 0.3);
+        this.mark('splat', x, z, 0.9 + Math.random() * 0.5);
+        this.mark('spray', x + dx * 1.2, z + dz * 1.2, 1, 1.9, Math.atan2(dx, dz));
+    }
+
+    /** A drop off something flying past. */
+    drip(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+        for (let i = 0; i < 2; i++) this.fly(x, y, z, vx + Math.random() - 0.5, vy + Math.random() - 0.5, vz + Math.random() - 0.5, 0.016 + Math.random() * 0.014);
+    }
+
+    /** A part came down here: `hard`, the first time. */
+    land(x: number, z: number, hard: boolean): void {
+        if (hard) this.mark('splat', x, z, 0.5 + Math.random() * 0.3);
+        else this.mark('pool', x, z, 0.4, 0.35, Math.random() * 6.28, 6);
+    }
+
     /** Blood running out of a body lying here: a pool that spreads slowly. */
-    pool(x: number, z: number, size = 1.1 + Math.random() * 0.6): void {
+    pool(x: number, z: number, size = 1.5 + Math.random() * 0.8): void {
+        size *= 0.4 + 0.6 * this.level;
         this.mark('pool', x, z, size, size * (0.75 + Math.random() * 0.4), Math.random() * 6.28, 9);
     }
 
     /** A long smear along `yaw` (0 = +Z): a body sliding, a bloody tyre. `length` and `width` in metres. */
     smear(x: number, z: number, yaw: number, length: number, width: number): void {
+        if (this.level < 1 && length > 1.3) return; // (a body's: a tyre's is shorter)
         this.mark('smear', x, z, width * 1.5, length * 1.25, yaw);
     }
 
@@ -133,7 +159,7 @@ export class BloodFX {
 
     private burst(x: number, y: number, z: number, fx: number, fz: number, o: { drops: number; push: number; wide: number; up: number; height: number; size: number }): void {
         const r = Math.random;
-        for (let i = 0; i < o.drops; i++) {
+        for (let i = 0; i < o.drops * this.level; i++) {
             const push = o.push * (0.15 + r() * 1.1), side = (r() + r() - 1) * 2 * o.wide;
             // Many fine drops, a few heavy ones.
             this.fly(x + (r() - 0.5) * 0.15, y + (r() - 0.5) * 2 * o.height, z + (r() - 0.5) * 0.15, fx * push + fz * side + (r() - 0.5), o.up * (r() * 1.3 - 0.25), fz * push - fx * side + (r() - 0.5), o.size * (0.3 + 0.9 * r() ** 3));
@@ -146,7 +172,7 @@ export class BloodFX {
     }
 
     private mist(x: number, y: number, z: number, vx: number, vz: number, count: number, size: number): void {
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < count * this.level; i++) {
             if (this.drops.length >= MAX_DROPS) this.drops.shift();
             const r = Math.random, life = 0.35 + r() * 0.5;
             this.drops.push({ x: x + (r() - 0.5) * size * 0.5, y: y + (r() - 0.5) * size * 0.6, z: z + (r() - 0.5) * size * 0.5, vx: vx * (0.3 + r()) + (r() - 0.5) * 1.2, vy: (r() - 0.2) * 1.1, vz: vz * (0.3 + r()) + (r() - 0.5) * 1.2,
@@ -156,6 +182,7 @@ export class BloodFX {
 
     /** Flesh, and a share `bony` of splintered bone. */
     private bits(x: number, y: number, z: number, fx: number, fz: number, count: number, push: number, size: number, bony: number): void {
+        if (this.level < 1) return;
         const r = Math.random;
         for (let i = 0; i < count; i++) {
             if (this.chunks.length >= MAX_CHUNKS) this.chunks.shift();

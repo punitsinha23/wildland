@@ -57,16 +57,21 @@ export interface HudState {
     /** Anything to shoot with? null: no gun yet. (For the crosshair.) */
     ammo: number | null;
     /** The gun in use (null hides the panel). `reserve`: rounds besides the loaded ones; null: none to show, Infinity: endless. */
-    gun: { art: GunArtId; name: string; loaded: number; reserve: number | null; /** The ammo it fires (null: none needed). */ ammo?: AmmoType | null } | null;
+    gun: { art: GunArtId; name: string; loaded: number; reserve: number | null; /** The ammo it fires (null: none needed). */ ammo?: AmmoType | null; /** Melee: how much of it is left (1 new … 0 broken). */ condition?: number } | null;
     /** On foot with the guns put away. */
     holstered: boolean;
     holsterKey: string;
     /** The gun you can switch to. */
     otherGun: { name: string; rounds: number } | null;
+    /** The melee weapon the melee key takes out (null: none, or it's in your hands). */
+    melee?: { name: string; key: string } | null;
     switchKey: string;
     grenades: number;
     fireKey: string;
     grenadeKey: string;
+    /** Bones to throw to the dogs (0 hides them). */
+    bones: number;
+    boneKey: string;
     /** Where the gun is aimed, in screen pixels (null hides the reticle); `manual` shows a centre crosshair. */
     reticle: { x: number; y: number } | null;
     manualAim: boolean;
@@ -79,9 +84,15 @@ export interface HudState {
 }
 
 /** `use`: tapping the prompt uses that item (touch screens, where there's no key to press). */
-export interface HudPrompt { icon: IconName; before: string; key?: string; after?: string; use?: 'fuel' | 'repair' }
+export interface HudPrompt { icon: IconName; before: string; key?: string; after?: string; use?: 'fuel' | 'repair' | 'swap' }
 
 const PX_PER_DEG = 2.6;
+
+/** How much of a melee weapon is left: green, then amber, red when it's about to break. */
+export function wearBar(condition: number): HTMLElement {
+    const left = Math.max(0, Math.min(1, condition));
+    return h('div', { class: `wear${left <= OnFootConfig.wear.warn ? ' low' : left <= 0.6 ? ' mid' : ''}`, title: `Condition ${Math.round(left * 100)}%` }, h('i', { style: `width:${Math.round(left * 100)}%` }));
+}
 
 /** One bar of the vitals: its icon, "80 / 100" and the bar itself. */
 class Meter {
@@ -132,7 +143,7 @@ export class HUD {
     private zoneText = h('span', {});
     private zoneEl = h('div', { class: 'zone-line plate', title: 'Battle zone: stay inside the blue circle' }, icon('zone'), this.zoneText);
     /** Called when a prompt with `use` is tapped. */
-    onUse?: (item: 'fuel' | 'repair') => void;
+    onUse?: (item: 'fuel' | 'repair' | 'swap') => void;
     /** Called when the on-screen pause button is clicked. */
     onPause?: () => void;
     private pauseBtn = h('button', {
@@ -174,6 +185,7 @@ export class HUD {
     private gun = h('div', { class: 'gun plate' });
     private medkitSlot = h('div', { class: 'slot plate medkit', title: 'First-aid kits' });
     private grenadeSlot = h('div', { class: 'slot plate grenade', title: 'Grenades' });
+    private boneSlot = h('div', { class: 'slot plate bone', title: 'Bones: bait for dogs' });
     private canSlot = h('div', { class: 'slot plate can', title: 'Fuel cans' });
     private compassHalf = 160;
     /** What the survivor says. */
@@ -187,6 +199,8 @@ export class HUD {
     private scopeEl = h('div', { class: 'scope' }, h('div', { class: 'scope-glass' }));
     private scopeLevel = 0;
     private scopeKind: OpticKind = 'x2';
+    /** The badge for two or three zombies with one shot. */
+    private multiEl = h('img', { class: 'headshot multi', src: badgeImage('double-kill'), alt: '', draggable: 'false' }) as HTMLImageElement;
     /** The small badge for a headshot. */
     private headshotEl = h('img', { class: 'headshot', src: badgeImage('headshot'), alt: 'Headshot', draggable: 'false' }) as HTMLImageElement;
     private prompts = h('div', { class: 'prompts' });
@@ -251,13 +265,13 @@ export class HUD {
             this.toastEl,
             this.bannerEl,
             this.bossEl,
-            this.headshotEl,
+            this.multiEl, this.headshotEl,
             // On touch screens these stack up between the thumbs; elsewhere each has its own place.
             h('div', { class: 'mid' }, this.prompts, this.refuelBar, this.subtitle),
             this.reticle,
             this.crosshair,
             h('div', { class: 'corner' },
-                h('div', { class: 'slots' }, this.medkitSlot, this.grenadeSlot, this.canSlot),
+                h('div', { class: 'slots' }, this.boneSlot, this.medkitSlot, this.grenadeSlot, this.canSlot),
                 h('div', { class: 'corner-row' },
                     h('div', { class: 'speedo plate' },
                         h('div', {}, this.speed, h('span', { class: 'unit' }, 'km/h')),
@@ -371,10 +385,11 @@ export class HUD {
         this.set('winded', s.winded ? 1 : 0, (v) => { this.staminaMeter.el.classList.toggle('low', v === 1); });
         this.set('medkits', `${s.repairKits}|${s.repairKey}`, () => this.slot(this.medkitSlot, 'medkit', s.repairKits, s.repairKey));
         this.set('grenades', `${s.grenades}|${s.grenadeKey}`, () => this.slot(this.grenadeSlot, 'grenade', s.grenades, s.grenadeKey));
+        this.set('bones', `${s.bones}|${s.boneKey}`, () => { this.boneSlot.hidden = s.bones <= 0; this.slot(this.boneSlot, 'bone', s.bones, s.boneKey); });
         this.set('cans', `${s.fuelCans}|${s.fuelKey}`, () => this.slot(this.canSlot, 'fuel', s.fuelCans, s.fuelKey));
         this.set('xp', s.xp, (v) => { this.xpCount.textContent = v.toLocaleString('en'); });
         this.set('coins', s.coins, (v) => { this.coinCount.textContent = String(v); });
-        this.set('gun', s.gun ? `${s.gun.art}|${s.gun.ammo}|${s.gun.loaded}|${s.gun.reserve}|${s.otherGun?.name}|${s.otherGun?.rounds}|${s.switchKey}` : s.holstered ? `away|${s.holsterKey}` : '', () => this.drawGun(s));
+        this.set('gun', s.gun ? `${s.gun.art}|${s.gun.ammo}|${s.gun.loaded}|${s.gun.reserve}|${Math.ceil((s.gun.condition ?? 1) * 50)}|${s.otherGun?.name}|${s.otherGun?.rounds}|${s.switchKey}|${s.melee?.name}|${s.melee?.key}` : s.holstered ? `away|${s.holsterKey}` : '', () => this.drawGun(s));
         this.set('kills', s.kills, (v) => { this.killCount.textContent = String(v); });
         this.set('distance', formatDistance(s.distance), (v) => { this.distanceCount.textContent = String(v); });
         this.set('nights', s.nights, (v) => { this.nightCount.textContent = String(v); });
@@ -465,11 +480,13 @@ export class HUD {
             // The ammo's colour and name, the same as its pickup's glow and box.
             const kind = s.gun.ammo ?? null, colour = kind ? ammoCss(kind) : undefined;
             this.gun.replaceChildren(gunArt(s.gun.art),
-                h('div', { class: 'gun-count' }, tinted(icon('ammo'), colour),
+                h('div', { class: 'gun-count' }, s.gun.loaded === Infinity && s.gun.reserve === null ? 'Melee' : tinted(icon('ammo'), colour),
                     kind ? h('span', { class: 'ammo-tag', style: `color:${colour};border-color:${colour}` }, Ammo[kind].tag) : '',
-                    h('b', {}, rounds(s.gun.loaded)), s.gun.reserve === null ? '' : `/ ${rounds(s.gun.reserve)}`),
+                    s.gun.loaded === Infinity && s.gun.reserve === null ? '' : h('b', {}, rounds(s.gun.loaded)), s.gun.reserve === null ? '' : `/ ${rounds(s.gun.reserve)}`),
+                s.gun.condition === undefined ? '' : wearBar(s.gun.condition),
                 h('div', { class: 'gun-foot' }, h('span', {}, s.gun.name),
-                    s.otherGun && h('span', {}, h('kbd', {}, s.switchKey), `${s.otherGun.name} ${rounds(s.otherGun.rounds)}`)));
+                    s.otherGun && h('span', {}, h('kbd', {}, s.switchKey), `${s.otherGun.name} ${rounds(s.otherGun.rounds)}`)),
+                ...(s.melee ? [h('div', { class: 'gun-foot' }, h('span', {}), h('span', {}, h('kbd', {}, s.melee.key), s.melee.name))] : []));
         } else if (s.holstered) {
             this.gun.replaceChildren(h('div', { class: 'gun-count' }, icon('hand'), 'Guns away'),
                 h('div', { class: 'gun-foot' }, h('span', {}), h('span', {}, h('kbd', {}, s.holsterKey), 'Take out')));
@@ -551,17 +568,26 @@ export class HUD {
     /** A big message is on the screen (badges wait for it to go). */
     get announcing(): boolean { return this.bannerTimer > 0; }
 
+    /** Two zombies, or three and more, with one shot: its badge pops up, every time. */
+    multiKill(kills: number): void {
+        this.multiEl.src = badgeImage(kills > 2 ? 'triple-kill' : 'double-kill');
+        this.multiEl.alt = kills > 2 ? 'Triple kill' : 'Double kill';
+        this.pop(this.multiEl, 1700);
+    }
+
     /** The headshot badge: pops up for a moment (again for every one). */
-    headshot(): void {
+    headshot(): void { this.pop(this.headshotEl, 1150); }
+
+    private pop(el: HTMLElement, duration: number): void {
         const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-        this.headshotEl.getAnimations().forEach((a) => a.cancel());
-        this.headshotEl.animate([
+        el.getAnimations().forEach((a) => a.cancel());
+        el.animate([
             { opacity: 0, transform: `scale(${still ? 1 : 1.9})` },
             { opacity: 1, transform: 'scale(0.94)', offset: 0.11, easing: 'ease-out' },
             { opacity: 1, transform: 'scale(1)', offset: 0.17 },
             { opacity: 1, transform: 'scale(1)', offset: 0.75 },
             { opacity: 0, transform: `scale(${still ? 1 : 0.92}) translateY(${still ? 0 : -8}px)` },
-        ], { duration: 1150 });
+        ], { duration });
     }
 
     /** How far the scope is up to the eye, 0 … 1. */
@@ -581,7 +607,7 @@ export class HUD {
 
     /** New run: drop any tips still waiting. */
     clearTips(): void {
-        this.headshotEl.getAnimations().forEach((a) => a.cancel());
+        for (const el of [this.headshotEl, this.multiEl]) el.getAnimations().forEach((a) => a.cancel());
         this.tipQueue = [];
         this.tipTimer = 0;
         this.tipEl.classList.remove('show');

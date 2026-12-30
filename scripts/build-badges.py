@@ -142,6 +142,10 @@ EMBLEMS = {
               f'<path fill="#8f8877" stroke="#141516" stroke-width="5" d="M-36 -50Q-34 -86 0 -88Q34 -86 36 -50L42 -14L30 26H-30L-42 -14Z"/><path fill="#686254" d="M-30 26L-38 -4H38L30 26Z"/>'
               f'<path fill="#141516" d="M-34 -48L-6 -34V-20H-30ZM34 -48L6 -34V-20H30ZM-6 -14L0 -22L6 -14ZM-26 0H26L20 18H-20Z"/><path fill="#ff3b24" d="M-26 -36L-9 -28V-23H-24ZM26 -36L9 -28V-23H24Z"/>'
               f'<path fill="{BONE}" d="M-27 16L-20 -14L-13 16ZM27 16L20 -14L13 16ZM-9 0H-2L-5 9ZM2 0H9L5 9Z"/><path fill="{RED}" d="M6 -88L16 -86L8 -66L18 -58L4 -40L8 -58L-2 -66Z"/>'),
+    'blades': (f'<path fill="{RED}" opacity=".7" d="M-70 -30L-30 -50L0 -30L40 -60L74 -20L50 10L78 46L30 40L0 74L-26 40L-72 50L-48 8Z"/>'
+               f'<g transform="rotate(40)"><path fill="{BONE}" d="M-13 30V-72L6 -94Q17 -60 14 30Z"/><path fill="{SHADE}" d="M-13 30V-72L-6 -80V30Z"/><path fill="{DARK}" d="M-19 28H19V37H-19Z"/><path fill="#6b4326" d="M-9 37H9L12 88H-10Z"/></g>'
+               f'<g transform="rotate(-40)"><path fill="#8a6238" d="M-6 -84H6V90H-6Z"/><path fill="{RED}" d="M-14 -80H16V-46H-14L-30 -40V-88Z"/><path fill="{BONE}" d="M-30 -90V-38Q-52 -40 -56 -30Q-62 -64 -54 -98Q-46 -88 -30 -90ZM16 -74L38 -63L16 -52Z"/></g>'),
+    'bullet': ''.join(f'<g transform="translate({x} {y}) rotate(18)"><path fill="{GOLD}" d="M-13 0H13V58H-13Z"/><path fill="{BONE}" d="M-13 -4Q-12 -44 0 -58Q12 -44 13 -4Z"/><path fill="#8e6118" d="M4 0H13V58H4ZM-16 58H16V66H-16Z"/></g>' for x, y in ((-34, 4), (34, -4))),
     'trophy': f'<path fill="none" stroke="{SHADE}" stroke-width="12" d="M-42 -58H-74Q-76 -12 -32 -2M42 -58H74Q76 -12 32 -2"/><path fill="{GOLD}" d="M-48 -74H48Q50 6 10 22V46H30V58H-30V46H-10V22Q-50 6 -48 -74Z"/><path fill="#8e6118" d="M18 -74H48Q50 6 10 22V46H2Q22 0 18 -74Z"/><path fill="{SHADE}" d="M-44 58H44V80H-44Z"/><g transform="translate(-4 -36) scale(.3)">{rose(5, 90, 38, BONE, "#fff3d6")}</g>',
 }
 
@@ -160,6 +164,8 @@ BADGES = {
     'drive-10': (200, ['10 KM'], 'DRIVEN', 'tyre'), 'drive-50': (500, ['50 KM'], 'DRIVEN', 'steering'),
     'career-drive-250': (1000, ['250 KM'], 'CAREER DRIVEN', 'fire-wheel'),
     'roadkill-50': (200, ['50'], 'ROADKILLS', 'bumper'), 'blast-10': (500, ['10'], 'KILLS IN ONE BLAST', 'grenade'),
+    'slasher': (200, ['SLASHER'], '10 BLADE KILLS', 'blades'), 'slasher-50': (500, ['50'], 'SLASHER KILLS', 'blades'), 'slasher-100': (1000, ['100'], 'SLASHER KILLS', 'blades'),
+    'double-kill': (200, ['DOUBLE', 'KILL'], 'WITH ONE SHOT', 'bullet'), 'triple-kill': (500, ['TRIPLE', 'KILL'], 'WITH ONE SHOT', 'bullet'),
     'rivals-5': (500, ['5'], 'RIVALS KILLED', 'burning-car'), 'career-rivals-50': (1000, ['50'], 'CAREER RIVALS KILLED', 'mask'),
     'found-car': (200, ['FINDERS', 'KEEPERS'], 'CAR CLAIMED', 'keys'), 'all-vehicles': (1000, ['FULL', 'GARAGE'], 'ALL VEHICLES OWNED', 'garage'),
     'all-weapons': (1000, ['FULL', 'ARMORY'], 'ALL WEAPONS OWNED', 'armory'), 'battle-1': (500, ['VICTORY'], 'BATTLE WON', 'flag'),

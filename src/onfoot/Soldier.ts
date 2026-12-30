@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneRigged } from 'three/addons/utils/SkeletonUtils.js';
-import { FootGuns, OnFootConfig, type FootGunId } from '@/config/OnFootConfig';
+import { FootGuns, type FootGunId } from '@/config/OnFootConfig';
 import { SoldierConfig as C } from '@/config/SoldierConfig';
 import { gait, footAt, type Foot } from '@/onfoot/Gait';
 import { SoldierFalls, type FallName } from '@/onfoot/SoldierFalls';
 import { emotePose, type EmoteHand, type EmoteId, type EmotePose } from '@/onfoot/Emotes';
-import { swingAt, type Grip, type HeldGun } from '@/onfoot/Hands';
+import type { Grip, HeldGun } from '@/onfoot/Hands';
+import { grasp } from '@/onfoot/Grasp';
+import { MeleeSwing, REST_TIP } from '@/onfoot/MeleeMoves';
 import { makeFlashlight, type Flashlight } from '@/onfoot/Flashlight';
 import { TorchConfig } from '@/onfoot/TorchBeam';
 import type { DriverSeat } from '@/config/Vehicles';
@@ -104,8 +106,8 @@ export class Soldier {
     private armed = 0;
     private kick = 0;
     private throwing = 0;
-    /** A melee swing: how far it's got (0 … 1; 1 = none). */
-    private swing = 1;
+    /** The melee swing, if any. */
+    private blow = new MeleeSwing();
     private flinch = 0;
     private flinchSide = 0;
     private deadFor = 0;
@@ -218,12 +220,16 @@ export class Soldier {
     }
 
     fire(): void {
-        if (this.held && FootGuns[this.held].melee) { this.swing = 0; return; }
+        const g = this.held && FootGuns[this.held];
+        if (g && g.swing) { this.blow.start(g.swing, g.fireRate); return; }
         this.kick = Math.min(1.5, this.kick + 1);
         this.flashTime = 0.045;
         this.flash.rotation.z = Math.random() * Math.PI;
         this.flash.scale.setScalar(0.8 + Math.random() * 0.5);
     }
+
+    /** The swing hit something: it sticks for a moment. */
+    hit(): void { this.blow.hit(); }
 
     throw(): void { this.throwing = 1; }
 
@@ -313,7 +319,7 @@ export class Soldier {
         this.kick *= Math.exp(-15 * dt);
         this.flinch *= Math.exp(-6 * dt);
         this.throwing = Math.max(0, this.throwing - dt / C.throwSeconds);
-        this.swing = Math.min(1, this.swing + dt / OnFootConfig.melee.seconds);
+        const blow = this.blow.update(dt);
         this.lean.x = ease(this.lean.x, THREE.MathUtils.clamp(ahead * (ahead > 0 ? C.lean : C.lean * 0.5), -0.12, 0.42), 7);
         this.lean.y = ease(this.lean.y, THREE.MathUtils.clamp(left * C.lean * 0.6, -0.12, 0.12), 7);
 
@@ -333,14 +339,14 @@ export class Soldier {
         // Standing, he shifts his weight from one leg to the other now and then (less with the gun up).
         const shift = THREE.MathUtils.clamp(Math.sin(this.time * 0.42) * 2.2, -1, 1) * (1 - moving) * (1 - 0.8 * this.aim) * (1 - this.air) * (1 - 0.7 * this.squat) * (1 - prone) * (1 - slide);
         const rifle = s.gun && FootGuns[s.gun].rig === 'm4' ? this.armed : 0;
-        const chestYaw = -C.rifleStance * rifle * (1 - this.run) + this.hipYaw * 0.12 + swing * moving * (0.07 + 0.17 * g.run) * (1 - 0.65 * this.aim) - shift * 0.05;
+        const chestYaw = -C.rifleStance * rifle * (1 - this.run) + this.hipYaw * 0.12 + swing * moving * (0.07 + 0.17 * g.run) * (1 - 0.65 * this.aim) - shift * 0.05 + blow.twist * (1 - prone);
         const hips = P.get('hips')!.copy(this.rest.get('hips')!);
         hips.y += (-0.022 - g.drop * moving - this.crouch + g.bob * moving * Math.cos(2 * tau * (this.phase - g.stance / 2))) * (1 - prone) + breath * 0.2 - C.squat * this.squat * (1 - prone);
         hips.x += 0.032 * shift; hips.y -= 0.008 * Math.abs(shift);
         hips.x += 0.012 * moving * (1 - running) * Math.sin(this.phase * tau);
         hips.z -= 0.25 * this.lean.x * 0.3;
         hips.y = THREE.MathUtils.lerp(hips.y, C.slideHips, slide);
-        const lean = THREE.MathUtils.lerp((this.lean.x + this.crouch * 1.4 + 0.1 * this.air - this.flinch * 0.1 + C.squatLean * this.squat) * (1 - prone), -C.slideLean * (1 - 0.5 * this.aim), slide), side = (-this.lean.y + this.flinch * this.flinchSide * 0.22) * (1 - prone);
+        const lean = THREE.MathUtils.lerp((this.lean.x + this.crouch * 1.4 + 0.1 * this.air - this.flinch * 0.1 + C.squatLean * this.squat + blow.bend) * (1 - prone), -C.slideLean * (1 - 0.5 * this.aim), slide), side = (-this.lean.y + this.flinch * this.flinchSide * 0.22) * (1 - prone);
         // Lying down, the body is tipped forward a quarter turn (see Down below), so the head and the gun
         // turn back up by as much to look ahead; the chest comes up off the ground on the elbows.
         const look = -s.pitch * front - prone * Math.PI / 2, bow = look * (0.3 + 0.7 * this.aim) * (1 - prone), see = this.lookYaw;
@@ -426,10 +432,11 @@ export class Soldier {
             if (prone > 0.01) free = blend(free, this.proneHand(k), prone);
             if (slide > 0.01) free = blend(free, this.slideHand(k), slide);
             let hand = free;
-            const twoHanded = gun && !FootGuns[s.gun!].melee;
+            // A long melee weapon too, unless the other hand has the flashlight.
+            const twoHanded = gun && (!FootGuns[s.gun!].melee || (this.bothHands(s.gun!) && this.throwing <= 0 && prone < 0.5));
             if (gun) {
                 hand = k === 'L' && !twoHanded ? free : this.gripped(gun, k); // one-handed
-                if (k === 'L' && torch && inHand && twoHanded) hand = this.underGrip(hand);
+                if (k === 'L' && torch && inHand && twoHanded && !FootGuns[s.gun!].melee) hand = this.underGrip(hand);
                 if (this.armed < 0.98) hand = blend(free, hand, this.armed);
                 if (k === 'L' && s.reload !== null) hand = this.reloading(hand, s.reload);
             }
@@ -561,6 +568,7 @@ export class Soldier {
         this.seated = true;
         if (this.pack) this.pack.visible = false;
         this.kick *= Math.exp(-15 * dt);
+        this.blow.update(dt);
         this.throwing = Math.max(0, this.throwing - dt / C.throwSeconds);
         this.run = 0;
         this.aim = passenger ? ease(this.aim, gun && (passenger.aiming || passenger.reload !== null) ? 1 : 0, passenger.aiming ? 16 : 6) : 0;
@@ -631,7 +639,7 @@ export class Soldier {
 
     /** Where the gun is: at the shoulder when aiming, low across the body otherwise, up across the chest on the run. */
     private holdGun(gun: HeldGun, s: Pick<SoldierState, 'gun' | 'reload'>, swing: number, moving: number, look: number): void {
-        const pose = C.hold[FootGuns[s.gun!].melee ? 'melee' : FootGuns[s.gun!].rig], shoulder = this.P.get('armR')!, steady = 1 - 0.75 * this.aim;
+        const pose = C.hold[FootGuns[s.gun!].melee ? (this.bothHands(s.gun!) ? 'twoHands' : 'melee') : FootGuns[s.gun!].rig], shoulder = this.P.get('armR')!, steady = 1 - 0.75 * this.aim;
         const sway = swing * moving * steady;
         const at = (p: { turn: readonly number[]; at: readonly number[] }, pitch: number, yaw = 0) => {
             const turn = new THREE.Quaternion().setFromEuler(_e.set(p.turn[0] + pitch, p.turn[1] + yaw, p.turn[2], 'YXZ'));
@@ -644,15 +652,20 @@ export class Soldier {
         low.turn.slerp(aim.turn, this.aim); low.at.lerp(aim.at, this.aim);
         low.at.x += sway * 0.02; low.at.y += Math.abs(sway) * 0.018 - 0.009 * moving;
         this.gunTurn.copy(low.turn).multiply(_q.setFromEuler(_e.set(-gun.tilt * this.kick, sway * 0.07, sway * 0.04 + (s.reload !== null ? Math.sin(Math.min(1, s.reload * 1.15) * Math.PI) * 0.35 : 0), 'YXZ')));
-        this.gunAt.copy(low.at).addScaledVector(_v.copy(FRONT).applyQuaternion(this.gunTurn), -gun.back * this.kick).sub(_w.copy(gun.butt).applyQuaternion(this.gunTurn));
-        if (this.swing < 1 && FootGuns[s.gun!].melee) {
-            const [back, cut] = swingAt(this.swing);
-            this.gunTurn.multiply(_q.setFromEuler(_e.set(1.5 * cut - 0.7 * back, 0.5 * cut, 0, 'YXZ')));
-            this.gunAt.add(_v.set(0.12 * cut - 0.05 * back, 0.22 * back - 0.1 * cut, 0.2 * cut - 0.12 * back));
+        const blow = this.blow.pose;
+        if (blow.on > 0 && FootGuns[s.gun!].melee) {
+            // Swung where he looks: the hand's way round, from the shoulder.
+            const ahead = _q2.setFromEuler(_e.set(look, this.gunYaw, 0, 'YXZ'));
+            low.at.lerp(_w.copy(blow.hand).applyQuaternion(ahead).add(shoulder), blow.on);
+            this.gunTurn.slerp(ahead.multiply(blow.turn), blow.on);
         }
+        this.gunAt.copy(low.at).addScaledVector(_v.copy(FRONT).applyQuaternion(this.gunTurn), -gun.back * this.kick).sub(_w.copy(gun.butt).applyQuaternion(this.gunTurn));
         gun.object.position.copy(this.gunAt);
         gun.object.quaternion.copy(this.gunTurn);
     }
+
+    /** Held in both hands, with nothing else in the left one. */
+    private bothHands(id: FootGunId): boolean { return FootGuns[id].swing?.left !== undefined && this.lit <= 0; }
 
     /**
      * Lying down, no gun in this hand: forearms on the ground ahead of the face, hands flat (in the
@@ -691,11 +704,21 @@ export class Soldier {
 
     private gripped(gun: HeldGun, k: Side): Hand {
         const grip: Grip = k === 'L' ? gun.left : gun.right, sign = k === 'L' ? 1 : -1;
-        const turn = basis(_v.copy(grip.along).applyQuaternion(this.gunTurn), _w.copy(grip.thumb).applyQuaternion(this.gunTurn), new THREE.Quaternion())
-            .multiply(basis(_v.set(sign, 0, 0), FRONT, _q).invert());
         // Lying down the elbows go to the ground (the body's +Z then).
         const pole = new THREE.Vector3(sign * (k === 'R' ? 0.75 : 0.35), -1, -0.15).applyAxisAngle(UP, this.gunYaw * this.aim).lerp(_v.set(sign * 0.55, -0.45, 1), this.prone);
-        return { at: grip.at.clone().applyQuaternion(this.gunTurn).add(this.gunAt), turn, curl: grip.curl, pole };
+        const at = grip.at.clone().applyQuaternion(this.gunTurn).add(this.gunAt), held = this.gunTurn.clone();
+        if (grip.hold) {
+            // A handle turns in the fist, so the hand stays in line with the arm; where the wrist is moves the elbow a little, so twice.
+            const hold = grip.hold.clone().applyQuaternion(this.gunTurn).add(this.gunAt), fore = new THREE.Vector3();
+            for (let i = 0; i < 3; i++) {
+                this.limb(`arm${k}`, `fore${k}`, `hand${k}`, at, pole, BACK);
+                fore.copy(hold).sub(this.P.get(`fore${k}`)!).normalize();
+                grasp(grip.along, REST_TIP as THREE.Vector3, this.gunTurn, fore, held);
+                at.copy(grip.at).sub(grip.hold).applyQuaternion(held).add(hold);
+            }
+        }
+        const turn = basis(_v.copy(grip.along).applyQuaternion(held), _w.copy(grip.thumb).applyQuaternion(held), new THREE.Quaternion()).multiply(basis(_v.set(sign, 0, 0), FRONT, _q).invert());
+        return { at, turn, curl: grip.curl, pole };
     }
 
     /**

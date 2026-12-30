@@ -12,6 +12,7 @@
  * Browsers only allow audio after a user gesture; the menu's Play click unlocks it,
  * then `begin()` starts the loops, silent; the engine is cranked once somebody's at the wheel.
  */
+import type { MeleeSound } from '@/config/MeleeConfig';
 import type { GunSound, ShotCut } from '@/config/OnFootConfig';
 
 export interface AudioState {
@@ -704,22 +705,76 @@ export class AudioManager {
 
     /** A friend's shot on foot, from where they are. */
     /** A blade or a bat through the air: ours, or a friend's at a place. */
-    swing(at?: { x: number; y: number; z: number }): void {
+    swing(at?: { x: number; y: number; z: number }, pitch = 1): void {
         if (this.ctx.state !== 'running') return;
         const t = this.ctx.currentTime, src = this.ctx.createBufferSource(), band = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
         const out = at ? this.panner(at.x, at.y, at.z, 5) : this.fxBus;
         src.buffer = this.noise;
         band.type = 'bandpass';
         band.Q.value = 1.4;
-        band.frequency.setValueAtTime(350, t);
-        band.frequency.exponentialRampToValueAtTime(1500 + Math.random() * 500, t + 0.11);
-        band.frequency.exponentialRampToValueAtTime(400, t + 0.26);
+        band.frequency.setValueAtTime(350 * pitch, t);
+        band.frequency.exponentialRampToValueAtTime((1500 + Math.random() * 500) * pitch, t + 0.11);
+        band.frequency.exponentialRampToValueAtTime(400 * pitch, t + 0.26);
         g.gain.setValueAtTime(0, t);
         g.gain.linearRampToValueAtTime(0.5, t + 0.1);
         g.gain.linearRampToValueAtTime(0, t + 0.26);
         src.connect(band).connect(g).connect(out);
         src.start(t, Math.random(), 0.3);
         if (at) src.onended = () => out.disconnect();
+    }
+
+    /**
+     * What a melee weapon sounds like going in, on top of hitZombie: a blade slices, an axe thuds and
+     * splits, a bat is a dull knock, a pan rings. `hard`: into a wall or a tree, a knock and no more.
+     */
+    meleeHit(kind: MeleeSound, x: number, y: number, z: number, hard = false): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime, out = this.panner(x, y, z, 6), vary = 0.92 + Math.random() * 0.16;
+        const burst = (type: BiquadFilterType, from: number, to: number, length: number, volume: number, q = 0.8, after = 0) => {
+            const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), at = t + after;
+            n.buffer = this.noise;
+            f.type = type;
+            f.Q.value = q;
+            f.frequency.setValueAtTime(from * vary, at);
+            f.frequency.exponentialRampToValueAtTime(to * vary, at + length);
+            g.gain.setValueAtTime(volume, at);
+            g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+            n.connect(f).connect(g).connect(out);
+            n.start(at, Math.random() * 1.5, length + 0.02);
+        };
+        const knock = (from: number, to: number, length: number, volume: number) => {
+            const o = ctx.createOscillator(), g = ctx.createGain();
+            o.frequency.setValueAtTime(from * vary, t);
+            o.frequency.exponentialRampToValueAtTime(to * vary, t + length);
+            g.gain.setValueAtTime(volume, t);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+            o.connect(g).connect(out);
+            o.start(t);
+            o.stop(t + length + 0.02);
+        };
+        if (hard) { knock(260, 110, 0.09, 0.5); burst('bandpass', 1400, 700, 0.06, 0.5); }
+        else if (kind === 'blade') { burst('bandpass', 5200, 1500, 0.16, 0.75, 1.6); burst('lowpass', 900, 250, 0.12, 0.5, 0.7, 0.03); }
+        else if (kind === 'chop') { knock(130, 42, 0.2, 1.1); burst('lowpass', 2600, 300, 0.12, 0.9); burst('bandpass', 1900, 600, 0.16, 0.45, 2, 0.05); }
+        else { knock(170, 55, 0.14, 1); burst('lowpass', 1200, 260, 0.08, 0.7); }
+        // Steel rings on, at pitches that don't belong together.
+        if (kind === 'pan') for (const [f, v] of [[610, 0.32], [1130, 0.2], [1790, 0.13], [2690, 0.08]] as const) this.blip(f * vary, t, hard ? 0.5 : 0.7, v, 'sine', out);
+        setTimeout(() => out.disconnect(), 1200);
+    }
+
+    /** A melee weapon breaking in your hands: a crack, and the pieces. */
+    weaponBreak(): void {
+        if (this.ctx.state !== 'running') return;
+        const ctx = this.ctx, t = ctx.currentTime;
+        for (const [after, pitch, volume, length] of [[0, 2600, 0.9, 0.07], [0.05, 1500, 0.7, 0.12], [0.22, 3400, 0.25, 0.05], [0.31, 2900, 0.18, 0.05]] as const) {
+            const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), at = t + after;
+            n.buffer = this.noise;
+            f.type = 'bandpass';
+            f.frequency.value = pitch;
+            g.gain.setValueAtTime(volume, at);
+            g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+            n.connect(f).connect(g).connect(this.fxBus);
+            n.start(at, Math.random() * 1.5, length + 0.02);
+        }
     }
 
     /** A shot on foot: ours, or a friend's at `at` (RENDER space). */

@@ -88,6 +88,8 @@ export interface PlayerSettings extends QualitySettings {
     cameraViews?: Partial<Record<'chase' | 'far', { distance: number; height: number; pitch: number }>>;
     /** First person on foot: how much the head sways and the sides blur (1 = default, 0 = a steady camera). */
     headMotion: number;
+    /** Blood: all of it, or little, with nothing left lying about. */
+    gore: 'full' | 'low';
     invertCameraY: boolean;
     /** Gun aiming: 'auto' picks the nearest zombie ahead; 'manual' shoots where the camera looks. */
     aimMode: 'auto' | 'manual';
@@ -119,7 +121,7 @@ const KEY = 'settings.v1';
 export function defaultSettings(level: QualityLevel = 'medium'): PlayerSettings {
     return {
         quality: level, ...QualityPresets[level], qualityAuto: true, qualityAutoTuned: false, timeOfDay: 7, timeScale: 1, brightness: 1, glare: 1, lightsEnabled: true, weather: true, tips: true, seenTips: [], playerName: '',
-        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'first', headMotion: 1, invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
+        seed: WorldConfig.seed, difficulty: 'medium', cameraMode: 'chase', footView: 'first', headMotion: 1, gore: 'full', invertCameraY: false, aimMode: 'auto', mouseSensitivity: 1, touchLayout: {}, touchSize: 1,
         masterVolume: 0.8, engineVolume: 1, effectsVolume: 1, musicVolume: 0.5, muted: false,
         keyBindings: {}, showDebug: false, seenGuide: false, seenTutorial: false,
     };

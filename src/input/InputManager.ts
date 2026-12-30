@@ -24,6 +24,10 @@ export const DefaultBindings = {
     aim: ['Mouse2', 'KeyZ'],
     switchWeapon: ['KeyQ'],
     holster: ['KeyH'],
+    /** On foot: the melee weapon out, then the next one, then the gun again. */
+    melee: ['Digit3'],
+    /** Hands full: leave one for the weapon at your feet. */
+    swap: ['KeyY'],
     torch: ['KeyL'],
     crouch: ['KeyX'],
     prone: ['KeyV'],
@@ -32,6 +36,8 @@ export const DefaultBindings = {
     /** Touch: stand → crouch → lie down → stand; running: slide. */
     stance: [],
     grenade: ['KeyG'],
+    /** On foot: throw a bone for the dogs. */
+    bone: ['Digit4'],
     useFuel: ['Digit1'],
     useRepair: ['Digit2'],
     bag: ['Tab', 'KeyI'],
@@ -64,12 +70,15 @@ export const RebindableActions: { action: Action; label: string }[] = [
     { action: 'fire', label: 'Shoot (hold)' },
     { action: 'aim', label: 'Scope, 2× (tap or hold, on foot)' },
     { action: 'switchWeapon', label: 'Switch weapon' },
+    { action: 'melee', label: 'Melee weapon / next one (on foot)' },
+    { action: 'swap', label: 'Swap for the weapon on the ground' },
     { action: 'holster', label: 'Guns away / out (on foot)' },
     { action: 'torch', label: 'Flashlight on / off (on foot)' },
     { action: 'crouch', label: 'Crouch / stand up; running: slide (on foot)' },
     { action: 'prone', label: 'Lie down / stand up (on foot)' },
     { action: 'emote', label: 'Emotes (on foot)' },
     { action: 'grenade', label: 'Throw grenade' },
+    { action: 'bone', label: 'Throw a bone (bait for dogs)' },
     { action: 'useFuel', label: 'Use fuel can' },
     { action: 'useRepair', label: 'Use first-aid kit' },
     { action: 'bag', label: 'Open the bag' },

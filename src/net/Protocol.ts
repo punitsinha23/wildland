@@ -7,7 +7,7 @@
  */
 
 /** Bumped when messages change shape: an old page and a new relay refuse each other. */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 export const MAX_PLAYERS = 4;
 /** Room codes: 4 letters, no look-alikes (I/O/0/1). */
 export const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -115,9 +115,9 @@ export type GameMsg =
      */
     | { k: 'zhurt'; dmg: number; slow: number; att: number; grabs: number[]; /** Health lost on foot (dog bites, the boss's blows). */ foot?: number }
     /** Host → the killer: a zombie they killed. */
-    | { k: 'kill'; type: string; x: number; y: number; z: number }
+    | { k: 'kill'; type: string; x: number; y: number; z: number; /** Shot in the head. */ head?: boolean; /** Killed by their shot number `s`. */ s?: number; /** With a melee weapon. */ melee?: boolean }
     /** Guest → host: bullets hit these zombies (slot, gen pairs), `n` each; fired from (x, z) WORLD. */
-    | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number; /** In the head. */ head?: boolean; /** The gun, by its place in FOOT_GUN_IDS (+1): how the hit throws them. */ g?: number }
+    | { k: 'zshoot'; ids: number[]; n: number; x: number; z: number; /** In the head. */ head?: boolean; /** In an arm or a leg (1 … 4, see Limbs). */ p?: number; /** The gun, by its place in FOOT_GUN_IDS (+1): how the hit throws them. */ g?: number; /** Which of the shooter's shots it was (told back in 'kill'). */ s?: number }
     /**
      * Guest → host: their car ran down these zombies (slot, gen, vx, vy, vz each: how they were
      * thrown). They're already flying on the guest's screen; the host kills them the same way.
@@ -128,6 +128,8 @@ export type GameMsg =
     // --- pickups ---
     /** Host → everyone: something dropped (by a zombie), with its id for everyone. */
     | { k: 'drop'; id: string; type: string; x: number; y: number; z: number; v: number; a: number }
+    /** Anyone → everyone: a bone thrown for the dogs, from (fx, fy, fz) to (x, z) WORLD. */
+    | { k: 'bait'; x: number; z: number; fx: number; fy: number; fz: number }
     /** Anyone → everyone: these pickups were taken (gone for all). */
     | { k: 'taken'; ids: string[] }
     // --- sharing cars (co-op) ---

@@ -3,7 +3,7 @@ import { saves, type SaveService } from '@/core/SaveService';
 import { isVehicleId, VEHICLE_IDS, type VehicleId } from '@/config/VehicleIds';
 import { isWeaponId, type WeaponId } from '@/config/WeaponIds';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
+import { FOUND_GUN_IDS, MELEE_IDS, type FoundGunId } from '@/config/OnFootConfig';
 import { toDifficultyLevel, type DifficultyLevel } from '@/gameplay/run/Difficulty';
 import { sanitizeFoundCars, type FoundCarsSave } from '@/gameplay/pickups/FoundCars';
 import { newRunStats, type RunStats } from '@/gameplay/run/RunStats';
@@ -27,7 +27,7 @@ import {
  */
 export interface RunSnapshot {
     stats: RunStats;
-    weapons: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; /** Rounds of each kind of ammo (missing in older saves). */ stock?: Partial<Record<AmmoType, number>>; equippedAmmo?: number; /** Guns found for your hands. */ found?: FoundGunId[]; /** What's in each box of the bag ('' empty). */ bag?: string[] };
+    weapons: { hasGun: boolean; ammo: number; grenades: number; bones?: number; rifleAmmo?: number; /** Rounds of each kind of ammo (missing in older saves). */ stock?: Partial<Record<AmmoType, number>>; equippedAmmo?: number; /** Guns found for your hands. */ found?: FoundGunId[]; /** How worn the melee weapons are (0 new … 1 broken; missing in older saves). */ worn?: Partial<Record<FoundGunId, number>>; /** The M4 was left behind. */ noM4?: boolean; /** What's in each box of the bag ('' empty). */ bag?: string[] };
     /** Hour of day (0–24). */
     timeOfDay: number;
     /** Truck position in WORLD coordinates and heading. */
@@ -84,6 +84,14 @@ function foundGuns(v: unknown): { found?: FoundGunId[] } {
     return found.length ? { found } : {};
 }
 
+function wornGuns(w: Record<string, unknown> | RunSnapshot['weapons']): { worn?: Partial<Record<FoundGunId, number>>; noM4?: boolean } {
+    const worn = isRecord(w.worn) ? w.worn : null;
+    return {
+        ...(worn ? { worn: Object.fromEntries(MELEE_IDS.filter((id) => typeof worn[id] === 'number').map((id) => [id, clamp01(worn[id], 0)])) } : {}),
+        ...(w.noM4 === true ? { noM4: true } : {}),
+    };
+}
+
 /** Validate and sanitize arbitrary stored JSON into a `SavedRun`, or return `null` if unusable. */
 export function sanitizeSavedRun(raw: unknown): SavedRun | null {
     if (!isRecord(raw) || raw.version !== 1) return null;
@@ -109,6 +117,9 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         headshots: nonNegInt(rs.headshots),
         roadkills: nonNegInt(rs.roadkills),
         bestBlast: nonNegInt(rs.bestBlast),
+        slashes: nonNegInt(rs.slashes),
+        doubles: nonNegInt(rs.doubles),
+        triples: nonNegInt(rs.triples),
         farthest: nonNegNum(rs.farthest),
         foundCars: nonNegInt(rs.foundCars),
         battles: nonNegInt(rs.battles),
@@ -128,10 +139,12 @@ export function sanitizeSavedRun(raw: unknown): SavedRun | null {
         hasGun: Boolean(rw.hasGun),
         ammo: nonNegInt(rw.ammo),
         grenades: nonNegInt(rw.grenades),
+        ...(rw.bones ? { bones: nonNegInt(rw.bones) } : {}),
         ...(rw.rifleAmmo !== undefined ? { rifleAmmo: nonNegInt(rw.rifleAmmo) } : {}),
         ...ammoStock(rw.stock),
         ...(rw.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(rw.equippedAmmo) } : {}),
         ...foundGuns(rw.found),
+        ...wornGuns(rw),
         ...bagBoxes(rw.bag),
     };
 
@@ -203,6 +216,9 @@ export function writeSavedRun(
         headshots: nonNegInt(snap.stats.headshots),
         roadkills: nonNegInt(snap.stats.roadkills),
         bestBlast: nonNegInt(snap.stats.bestBlast),
+        slashes: nonNegInt(snap.stats.slashes),
+        doubles: nonNegInt(snap.stats.doubles),
+        triples: nonNegInt(snap.stats.triples),
         farthest: nonNegNum(snap.stats.farthest),
         foundCars: nonNegInt(snap.stats.foundCars),
         battles: nonNegInt(snap.stats.battles),
@@ -223,10 +239,12 @@ export function writeSavedRun(
             hasGun: Boolean(snap.weapons.hasGun),
             ammo: nonNegInt(snap.weapons.ammo),
             grenades: nonNegInt(snap.weapons.grenades),
+            ...(snap.weapons.bones ? { bones: nonNegInt(snap.weapons.bones) } : {}),
             ...(snap.weapons.rifleAmmo !== undefined ? { rifleAmmo: nonNegInt(snap.weapons.rifleAmmo) } : {}),
             ...ammoStock(snap.weapons.stock),
             ...(snap.weapons.equippedAmmo !== undefined ? { equippedAmmo: nonNegInt(snap.weapons.equippedAmmo) } : {}),
             ...foundGuns(snap.weapons.found),
+            ...wornGuns(snap.weapons),
             ...bagBoxes(snap.weapons.bag),
         },
         collected: [...snap.collected],

@@ -31,6 +31,8 @@ export interface WeaponBoom { x: number; y: number; z: number; radius: number; k
 export class Weapons {
     hasGun = false;
     grenades = 0;
+    /** Bones to throw to the dogs. */
+    bones = 0;
     private def: WeaponDef = weaponDef('rifle');
     private activeDef: WeaponDef = weaponDef('rifle');
     /** Rounds carried of each kind (the car's rifle fires rifle rounds); the garage weapon's are its own. */
@@ -157,6 +159,8 @@ export class Weapons {
         this.grenades = Math.min(GameplayConfig.weapons.maxGrenades, this.grenades + n);
         return this.grenades - before;
     }
+
+    get canTakeBone(): boolean { return this.bones < GameplayConfig.bones.max; }
 
     /** Room for more of this kind? */
     canTake(type: AmmoType): boolean { return this.stock[type] < Ammo[type].max; }
@@ -291,7 +295,7 @@ export class Weapons {
         this.stock = startingAmmo();
         this.equippedAmmo = this.def.model ? this.def.ammo.start : 0;
         this.activeDef = this.def.model ? this.def : rifle;
-        this.grenades = 0;
+        this.grenades = this.bones = 0;
         this.cooldown = 0;
         this.placeMuzzle();
         for (const g of this.flying) this.scene.remove(g.mesh);
@@ -300,7 +304,7 @@ export class Weapons {
     }
 
     /** Loading a saved game: the gun, rounds and grenades it had. */
-    restore(w: { hasGun: boolean; ammo: number; grenades: number; rifleAmmo?: number; equippedAmmo?: number; activeWeaponId?: WeaponId; stock?: Partial<Record<AmmoType, number>> }): void {
+    restore(w: { hasGun: boolean; ammo: number; grenades: number; bones?: number; rifleAmmo?: number; equippedAmmo?: number; activeWeaponId?: WeaponId; stock?: Partial<Record<AmmoType, number>> }): void {
         this.hasGun = w.hasGun;
         const rifle = weaponDef('rifle');
         // (Saves from before the four kinds have only the rifle rounds: the rest start empty.)
@@ -311,6 +315,7 @@ export class Weapons {
             ? this.def
             : this.stock.rifle > 0 ? rifle : this.def.model && this.equippedAmmo > 0 ? this.def : rifle;
         this.grenades = w.grenades;
+        this.bones = Math.min(GameplayConfig.bones.max, w.bones ?? 0);
         this.placeMuzzle();
     }
 }

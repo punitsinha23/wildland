@@ -15,13 +15,27 @@ export const GameplayConfig = {
          */
         itemShares: { fuel: 0.34, repair: 0.34, gun: 0.24, grenade: 0.11 },
         /**
-         * Guns lying around (which one: see FoundWeapons; melee weapons not yet). In a town or a colony, a
+         * Guns lying around (which one: see FoundWeapons; melee weapons: see `melee`). In a town or a colony, a
          * cell nearly always has something, `armed` of those are ammo spots, and `share` of the ammo is a gun
          * instead. Out in the wild (and in what zombies drop) only `wildShare` of the ammo is.
+         * Besides those, `house`: the chance of a gun in the yard of a house out in the country.
          */
-        foundGuns: { share: 0.7, wildShare: 0.3, townChance: 0.9, armed: 0.55 },
+        foundGuns: { share: 0.7, wildShare: 0.42, townChance: 0.9, armed: 0.55, house: 0.45 },
         /** A box of ammo on top of whatever the cell has: this chance in a town or colony, and in the wild this share of the chance of an item. */
-        extraAmmo: { town: 0.35, wild: 0.24 },
+        extraAmmo: { town: 0.35, wild: 0.28 },
+        /**
+         * Melee weapons, besides all that: the chance of one per cell in the town, in a colony, beside a
+         * house out in the country (`yard` m from its middle) and in the wild, and which ones lie there (shares).
+         */
+        melee: {
+            town: 0.22, colony: 0.3, house: 0.7, wild: 0.035, yard: 11.5,
+            kinds: {
+                town: { baton: 4, bat: 4, machete: 3, kitchenknife: 2, hammer: 2, pan: 2, fireaxe: 3, katana: 2 },
+                colony: { fireaxe: 4, shovel: 4, pickaxe: 3, hammer: 3, machete: 2, bat: 1 },
+                house: { kitchenknife: 5, pan: 5, bat: 3, hammer: 3, shovel: 2, fireaxe: 1 },
+                wild: { fireaxe: 3, shovel: 3, machete: 3, pickaxe: 2, hammer: 1, katana: 1 },
+            },
+        },
         /** Which kind a box of ammo is (see Ammo): mostly rifle rounds out in the wild, more of the rarer kinds in towns. */
         ammoKinds: {
             wild: { rifle: 0.5, pistol: 0.25, shells: 0.13, sniper: 0.12 },
@@ -64,6 +78,11 @@ export const GameplayConfig = {
     zombies: {
         /** Most zombies alive at once (the pool size; only Hard and Impossible fill it). Lower on slow machines. */
         max: 90,
+        /**
+         * The dead lie there this long (s), then sink away. At most `most` of them, and always `room` places free for
+         * new zombies (the living and the dead share `max`): past that, the oldest go sooner.
+         */
+        bodies: { seconds: 60, most: 45, room: 8 },
         /**
          * How many zombies in the active spawn ring: by day a scattered few (slow, but enough to kill you if you stand still), at night a
          * horde of `nightCount` that grows by `growthPerMinute` per minute survived, up to
@@ -125,10 +144,17 @@ export const GameplayConfig = {
         /** …but a headshot kill leaves coins this often (worth aiming for). */
         headshotCoinChance: 0.35,
         coinsPerDrop: 10,
-        /** Bullets it takes to kill a man or woman (picked per zombie), and a crawler. */
-        bulletsMin: 2,
-        bulletsMax: 3,
-        crawlerBullets: 2,
+        /** What a man or woman can take (picked per zombie), and a crawler: 1 is a rifle bullet (M4) in the body. See FootGun.damage. */
+        bulletsMin: 4,
+        bulletsMax: 6,
+        crawlerBullets: 3,
+        /**
+         * Arms and legs come off men and women. `arm`, `leg`: what one can take (as above), from a hit that cuts
+         * `sever` × as well as it hurts (unless the weapon says otherwise: ZombieHit.sever). With `oneArm` they claw that
+         * share as hard; with none they `bite`, from `biteRange` × as close. Without a leg they crawl (m/s, day and night).
+         * A car faster than `tearSpeed` (m/s) tears bits off.
+         */
+        limbs: { arm: 2.2, leg: 3, sever: 0.8, oneArm: 0.6, bite: 0.35, biteRange: 0.6, crawlDay: 0.6, crawlNight: 0.95, tearSpeed: 13 },
         /**
          * Which kinds spawn, by share of new zombies: men and women alike, with a few crawlers at night.
          * `maxCrawlers` caps crawlers alive at once.
@@ -237,6 +263,11 @@ export const GameplayConfig = {
         },
     },
 
+    /**
+     * Zombies killed with a melee weapon leave a bone; you carry `max`. Thrown (up to `throwRange` m), it draws every dog within
+     * `smell` m: they leave you alone and gnaw it for `chew` s in all. Nobody comes: it's gone after `lies` s.
+     */
+    bones: { max: 8, throwRange: 18, smell: 45, chew: 10, lies: 40 },
     /** The roof gun and grenades. */
     weapons: {
         maxGrenades: 5,
@@ -250,6 +281,8 @@ export const GameplayConfig = {
         manualCone: 0.09,
         /** Grenades: seconds on the ground before going off; how far you can throw (m). */
         grenadeFuse: 0.55,
+        /** The gun in the car window: its damage × this, for zombies (1 = an M4 bullet). */
+        carDamage: 1.8,
         throwRange: 22,
         /** With this many zombies within 6 m of the truck, the grenade goes down right beside you. */
         surroundedCount: 3,

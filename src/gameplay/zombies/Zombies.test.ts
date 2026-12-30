@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { ZombieManager, emptyReport, type ZombieContext, type ZombieType } from '@/gameplay/zombies/ZombieManager';
 import type { TunnelSpot } from '@/world/TunnelPlacement';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { OnFootConfig } from '@/config/OnFootConfig';
+import { Baits } from '@/gameplay/zombies/Baits';
+import { FootGuns, MELEE_IDS, OnFootConfig } from '@/config/OnFootConfig';
 
 /** A manager on flat ground with no models (nothing is drawn), spawning off; zombies placed by hand. */
 function setup() {
@@ -47,6 +48,192 @@ describe('a player who just came back (multiplayer)', () => {
     });
 });
 
+describe('arms, legs and heads', () => {
+    const run = (s: ReturnType<typeof setup>, seconds: number, c = { ...s.ctx(), onFoot: true, night: 1 }) => {
+        const sum = { damage: 0, spurts: 0, smears: 0 };
+        for (let t = 0; t < seconds; t += 1 / 60) { const r = s.zm.update(1 / 60, c); sum.damage += r.damage; sum.spurts += r.spurts.length; sum.smears += r.smears.length; }
+        return sum;
+    };
+
+    it('a shot at an arm or a leg hits that, one at the chest the body', () => {
+        const { zm, put } = setup(), i = put('man', 0, 10), ahead = new THREE.Vector3(0, 0, 1);
+        const at = (x: number, y: number) => zm.rayTarget(new THREE.Vector3(x, y, 0), ahead, 50);
+        expect(at(0.28, 1.1)).toMatchObject({ handle: i, part: 1, head: false });
+        expect(at(-0.28, 1.1)).toMatchObject({ part: 2 });
+        expect(at(0.1, 0.4)).toMatchObject({ part: 3 });
+        expect(at(-0.1, 0.4)).toMatchObject({ part: 4 });
+        expect(at(0, 1.25)).toMatchObject({ part: 0, head: false });
+        expect(at(1.2, 1.1)).toBeNull();
+    });
+
+    it('an arm comes off after a few bullets, and it lives; the same arm only once', () => {
+        const { zm, pool, put, ctx } = setup(), i = put('woman', 0, 10, 'chase');
+        pool[i].hp = 5;
+        const r = emptyReport();
+        let shots = 0;
+        while (!r.parts.length && shots < 9) { zm.shoot(i, 0, 0, ctx(), r, false, undefined, undefined, 1, 1); shots++; }
+        expect(shots).toBeGreaterThan(1);
+        expect(shots).toBeLessThan(5);
+        expect(r.parts[0]).toMatchObject({ type: 'woman', part: 1 });
+        expect(pool[i]).toMatchObject({ lost: 2, state: 'chase', headless: false });
+        for (let k = 0; k < 3; k++) zm.shoot(i, 0, 0, ctx(), r, false, undefined, undefined, 0.2, 1);
+        expect(r.parts.length).toBe(1);
+    });
+
+    it('with an arm gone it claws half as hard; with none it only bites, from closer, and leaves cars alone', () => {
+        const harm = (lost: number, z: number, onFoot = true) => { const s = setup(); s.pool[s.put('man', 0, z, 'chase')].lost = lost; return run(s, 3, { ...s.ctx(), onFoot, night: 1 }).damage; };
+        const whole = harm(0, 1), one = harm(2, 1), none = harm(6, 0.7);
+        expect(one).toBeLessThan(whole * 0.75);
+        expect(none).toBeLessThan(one * 0.75);
+        expect(none).toBeGreaterThan(0);
+        expect(harm(6, 2.6, false)).toBe(0);
+    });
+
+    it('without a leg it goes down, then crawls after you, leaving a trail; it never runs again', () => {
+        const s = setup(), i = s.put('woman', 0, 14, 'chase'), z = s.pool[i], r = emptyReport();
+        z.hp = 9; z.reluctance = 0; // a runner
+        s.zm.shoot(i, 0, 0, s.ctx(), r, false, FootGuns.fireaxe.hit, undefined, 4.6, 3);
+        expect(r.parts.length).toBe(1);
+        expect(z).toMatchObject({ state: 'down', clip: 'fallForward' });
+        run(s, 2);
+        expect(z).toMatchObject({ state: 'chase', clip: 'crawl' });
+        const from = z.z as number, sum = run(s, 5);
+        expect(z.z as number).toBeLessThan(from - 1);
+        expect(from - (z.z as number)).toBeLessThan(5 * 1.5);
+        expect(sum.smears).toBeGreaterThan(1);
+        expect(z.clip).toBe('crawl');
+        // Aimed at where it is now: low. And shot there, it stays down.
+        expect(s.zm.targetPoint(i, new THREE.Vector3())!.y).toBeLessThan(0.5);
+        s.zm.shoot(i, 0, 0, s.ctx(), emptyReport(), false, undefined, undefined, 20);
+        expect(z).toMatchObject({ state: 'dying', clip: 'crawl' });
+    });
+
+    it('a bat knocks it flat and it gets up again; nothing comes off', () => {
+        const s = setup(), i = s.put('man', 0, 6, 'chase'), z = s.pool[i], bat = FootGuns.bat, r = emptyReport();
+        for (let k = 0; k < 20 && z.state !== 'down'; k++) { z.hp = 9; s.zm.shoot(i, 0, 0, s.ctx(), r, false, bat.hit, undefined, bat.damage, 1); }
+        expect(z).toMatchObject({ state: 'down', clip: 'fallBack', lost: 0 });
+        const lying = run(s, 1).damage;
+        expect(lying).toBe(0);
+        expect(z.state).toBe('down');
+        run(s, 3);
+        expect(z.state === 'chase' || z.state === 'attack').toBe(true);
+    });
+
+    it('blunt weapons never kill: they knock it out, it gets up, and anything sharp finishes it', () => {
+        const blunt = MELEE_IDS.filter((id) => FootGuns[id].hit!.blunt);
+        expect([...blunt].sort()).toEqual(['bat', 'baton', 'hammer', 'pan', 'shovel']);
+        for (const id of blunt) {
+            const s = setup(), g = FootGuns[id], i = s.put('man', 0, 6, 'chase'), z = s.pool[i], r = emptyReport();
+            z.hp = z.maxHp = 5;
+            for (let k = 0; k < 30; k++) s.zm.shoot(i, 0, 0, s.ctx(), r, k % 3 === 0, g.hit, undefined, g.damage, k % 5);
+            expect(r.kills.length, id).toBe(0);
+            expect(r.parts.length).toBe(0);
+            expect(z).toMatchObject({ state: 'down', out: true });
+            expect(r.knockouts).toBeGreaterThan(0);
+            run(s, 3);
+            expect(z.state).toBe('down'); // longer than from one knock
+            run(s, 5);
+            expect(z.state === 'chase' || z.state === 'attack', id).toBe(true);
+            s.zm.shoot(i, 0, 0, s.ctx(), r, false, FootGuns.knife.hit, undefined, FootGuns.knife.damage);
+            expect(r.kills.length).toBe(1);
+        }
+        // Nor the others: a dog, a crawler (which doesn't go off either), the Brute.
+        const s = setup(), r = emptyReport();
+        for (const type of ['dog', 'crawler', 'boss'] as const) { const i = s.put(type, 0, 5, 'chase'); for (let k = 0; k < 60; k++) s.zm.shoot(i, 0, 0, s.ctx(), r, false, FootGuns.shovel.hit, undefined, 2.7); }
+        expect([r.kills.length, r.explosions.length]).toEqual([0, 0]);
+    });
+
+    it('dogs go for a bone and leave you alone until it is gone; other zombies do not care', () => {
+        const dogs = (bone: boolean) => {
+            const s = setup(), baits = new Baits(new THREE.Scene()), at = [s.put('dog', 1, 8, 'chase'), s.put('dog', -1, 9, 'chase')];
+            s.zm.baits = baits.list;
+            if (bone) baits.throw(new THREE.Vector3(0, 1.6, 0), 14, 6);
+            let early = 0, late = 0, chewed = false;
+            for (let i = 0; i < 60 * 25; i++) {
+                const r = s.zm.update(1 / 60, { ...s.ctx(), night: 1 });
+                baits.update(1 / 60, () => 0, (b) => s.zm.chewing(b));
+                const bit = r.bites + r.damage;
+                if (i < 60 * 9) early += bit; else late += bit;
+                if (i === 60 * 6) chewed = at.every((k) => Math.hypot((s.pool[k].x as number) - 14, (s.pool[k].z as number) - 6) < 1.8);
+            }
+            return { early, late, chewed, left: baits.list.length };
+        };
+        expect(dogs(false).early).toBeGreaterThan(0);
+        const b = dogs(true);
+        expect(b).toMatchObject({ early: 0, chewed: true, left: 0 });
+        expect(b.late).toBeGreaterThan(0); // chewed up: back to you
+        const s = setup(), i = s.put('man', 0, 10, 'chase');
+        s.zm.baits = [{ x: 0, y: 0, z: 20, down: true }];
+        for (let k = 0; k < 120; k++) s.zm.update(1 / 60, { ...s.ctx(), night: 1 });
+        expect(s.pool[i].z as number).toBeLessThan(10);
+    });
+
+    it('bodies lie there for a minute, unless there are too many of them', () => {
+        const { seconds, most, room } = GameplayConfig.zombies.bodies;
+        expect(seconds).toBe(60);
+        const s = setup(), kill = (x: number) => { const i = s.put('man', x, 30, 'idle'); s.pool[i].hp = 0.1; s.zm.shoot(i, 0, 0, s.ctx(), emptyReport(), false); return s.pool[i]; };
+        const one = kill(0);
+        run(s, 57);
+        expect([one.alive, one.state]).toEqual([true, 'dying']);
+        const y = one.y as number;
+        expect(Math.abs(y)).toBeLessThan(0.05); // on the ground, not sinking yet
+        run(s, 7);
+        expect(one.alive).toBe(false);
+        // A whole field of them: the oldest make room.
+        for (let i = 0; i < 88; i++) kill((i - 44) * 0.8);
+        run(s, 20);
+        const left = s.pool.filter((z) => z.alive).length;
+        expect(left).toBeLessThanOrEqual(most);
+        expect(left).toBeGreaterThan(most - 5);
+        expect(s.pool.length - left).toBeGreaterThanOrEqual(room);
+    });
+
+    it('a blade in the head is no headshot, whatever it takes off; a bullet there is', () => {
+        for (const id of ['fireaxe', 'katana', 'knife', 'pickaxe'] as const) {
+            const { zm, pool, put, ctx } = setup(), g = FootGuns[id], i = put('man', 0, 2, 'chase');
+            pool[i].hp = 9;
+            const r = emptyReport();
+            zm.shoot(i, 0, 0, ctx(), r, true, g.hit, undefined, g.damage);
+            expect(pool[i].state, id).not.toBe('dying'); // no longer the end of it
+            for (let k = 0; k < 9 && pool[i].state !== 'dying'; k++) zm.shoot(i, 0, 0, ctx(), r, true, g.hit, undefined, g.damage);
+            expect(r.kills.length).toBe(1);
+            expect(r.kills[0].head).toBeUndefined();
+            expect(r.headshots.length).toBe(0);
+        }
+        const { zm, put, ctx } = setup(), r = emptyReport();
+        zm.shoot(put('man', 0, 9), 0, 0, ctx(), r, true, FootGuns.ak47.hit, undefined, 1.7);
+        expect(r.kills[0].head).toBe(true);
+        expect(r.headshots[0].shot).toBe(true);
+    });
+
+    it('the Brute keeps everything; a dog only ever loses its head', () => {
+        const { zm, pool, put, ctx } = setup(), boss = put('boss', 0, 5, 'chase'), dog = put('dog', 2, 5, 'chase'), r = emptyReport();
+        pool[boss].hp = 50;
+        for (let part = 1; part <= 4; part++) for (let k = 0; k < 3; k++) zm.shoot(boss, 0, 0, ctx(), r, false, FootGuns.fireaxe.hit, undefined, 2, part);
+        expect(r.parts.length).toBe(0);
+        zm.shoot(dog, 0, 0, ctx(), r, false, FootGuns.fireaxe.hit, undefined, 4.6, 1);
+        expect(r.parts.map((p) => p.part)).toEqual([5]);
+    });
+
+    it('friends see it: what is gone, who is down, who crawls', () => {
+        const host = setup(), guest = setup(), id = (v: number) => v, sync = () => guest.zm.applySnapshot(host.zm.snapshot(0, 0, 160, id, id), id, id, 0.1);
+        const i = host.put('man', 0, 10, 'chase');
+        host.pool[i].hp = 30;
+        sync();
+        host.zm.shoot(i, 0, 0, host.ctx(), emptyReport(), false, FootGuns.fireaxe.hit, undefined, 4.6, 4);
+        sync();
+        expect(guest.pool[i]).toMatchObject({ lost: 16, state: 'down' });
+        const r = guest.zm.mirror(1 / 60, new THREE.Vector3(), guest.ctx());
+        expect(r.parts.map((p) => p.part)).toEqual([4]);
+        run(host, 2); sync();
+        expect(guest.pool[i]).toMatchObject({ clip: 'crawl', state: 'chase' });
+        host.zm.shoot(i, 0, 0, host.ctx(), emptyReport(), false, undefined, undefined, 99);
+        sync();
+        expect(guest.pool[i].state).toBe('dying');
+        expect(guest.zm.mirror(1 / 60, new THREE.Vector3(), guest.ctx()).parts.length).toBe(0);
+    });
+});
+
 describe('zombie kinds, guns and blasts', () => {
     it('automatic aim picks the nearest zombie ahead, preferring crawlers, ignoring ones behind', () => {
         const { zm, put } = setup();
@@ -60,7 +247,7 @@ describe('zombie kinds, guns and blasts', () => {
         expect([near, crawler]).toContain(target);
     });
 
-    it('a zombie takes 2–3 bullets: it reels and bleeds until the last one kills it; a crawler takes 2', () => {
+    it('a zombie takes 4–6 bullets: it reels and bleeds until the last one kills it; a crawler takes 3', () => {
         const { zm, pool, put, ctx } = setup();
         const c = GameplayConfig.zombies;
         for (let n = 0; n < 20; n++) {
@@ -82,7 +269,7 @@ describe('zombie kinds, guns and blasts', () => {
         }
         const cr = put('crawler', 0, 10);
         pool[cr].hp = c.crawlerBullets;
-        const first = emptyReport(); zm.shoot(cr, 0, 0, ctx(), first);
+        const first = emptyReport(); for (let k = 1; k < c.crawlerBullets; k++) zm.shoot(cr, 0, 0, ctx(), first);
         expect(first.explosions.length).toBe(0);
         const second = emptyReport(); zm.shoot(cr, 0, 0, ctx(), second);
         expect(second.explosions.length).toBe(1);

@@ -4,10 +4,10 @@ import { Badges } from '@/config/Badges';
 import { levelOf, rankOf, Ranks, xpForLevel } from '@/config/RankConfig';
 
 describe('badges', () => {
-    it('are the 35 of BadgePlan.md, each with its own id', () => {
-        expect(Badges.length).toBe(35);
-        expect(new Set(Badges.map((b) => b.id)).size).toBe(35);
-        expect(Badges.reduce((n, b) => n + b.xp, 0)).toBe(27_600);
+    it('are the 35 of BadgePlan.md and the 5 for blades and multi-kills, each with its own id', () => {
+        expect(Badges.length).toBe(40);
+        expect(new Set(Badges.map((b) => b.id)).size).toBe(40);
+        expect(Badges.reduce((n, b) => n + b.xp, 0)).toBe(30_000);
     });
 
     it('have a picture exactly when they say so', () => {

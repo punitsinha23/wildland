@@ -31,7 +31,7 @@ function flatDetail(): THREE.DataTexture {
  * Draws every zombie in ONE instanced draw call (plus one for the shadow map).
  *
  * Each instance has its own transform (instanceMatrix), tint (instanceColor) and animation
- * state `aFrames = (rowA, rowB, mix, headless)`: the vertex shader reads the bone matrices for two
+ * state `aFrames = (rowA, rowB, mix, gone)` (`gone`: which parts are off, see goneMask, and after the point how badly it's hurt): the vertex shader reads the bone matrices for two
  * baked frames from the animation texture and blends them. rowA/rowB are consecutive
  * frames of one clip (smooth playback) or frames of two clips (a cross-fade).
  */
@@ -48,6 +48,7 @@ export class ZombieRenderer {
         const geometry = asset.geometry.clone();
         this.frames = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4);
         this.frames.setUsage(THREE.DynamicDrawUsage);
+        if (!geometry.getAttribute('aCut')) geometry.setAttribute('aCut', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 4).fill(-1), 4)); // keeps its limbs
         geometry.setAttribute('aFrames', this.frames);
 
         const material = new THREE.MeshStandardMaterial({
@@ -83,16 +84,17 @@ export class ZombieRenderer {
 
     /** Write one instance. `time` in seconds into `clip`, done the way that goes with its `gait`; optional cross-fade from another clip. */
     set(i: number, matrix: THREE.Matrix4, tint: THREE.Color, clip: ClipName, time: number, gait: number,
-        fromClip?: ClipName, fromTime = 0, fade = 1, headless = false): void {
+        fromClip?: ClipName, fromTime = 0, fade = 1, gone = 0, hurt = 0): void {
+        gone += Math.min(0.95, Math.max(0, hurt * 0.95));
         this.mesh.setMatrixAt(i, matrix);
         this.mesh.setColorAt(i, tint);
         const a = this.frameOf(clip, time, gait);
         if (fromClip && fade < 1) {
             // Cross-fade: previous clip's current frame → new clip's current frame.
             const b = this.frameOf(fromClip, fromTime, gait);
-            this.frames.setXYZW(i, b.row, a.row, fade, headless ? 1 : 0);
+            this.frames.setXYZW(i, b.row, a.row, fade, gone);
         } else {
-            this.frames.setXYZW(i, a.row, a.next, a.t, headless ? 1 : 0);
+            this.frames.setXYZW(i, a.row, a.next, a.t, gone);
         }
     }
 
@@ -106,13 +108,21 @@ export class ZombieRenderer {
 
     /** The middle of its skull at this moment (or of the cut neck), in the zombie's own space. */
     headAt(clip: ClipName, time: number, gait: number, out: THREE.Vector3, neck = false): THREE.Vector3 {
-        const { head, animTexture } = this.asset;
-        const data = animTexture.image.data as unknown as Uint16Array;
-        const o = (this.frameOf(clip, time, gait).row * animTexture.image.width + head.bone * 3) * 4;
-        const m = (k: number) => THREE.DataUtils.fromHalfFloat(data[o + k]);
-        const { x, y, z } = neck ? head.neck : head.centre;
-        return out.set(m(0) * x + m(1) * y + m(2) * z + m(3), m(4) * x + m(5) * y + m(6) * z + m(7), m(8) * x + m(9) * y + m(10) * z + m(11));
+        const { head } = this.asset;
+        return out.copy(neck ? head.neck : head.centre).applyMatrix4(this.boneAt(head.bone, clip, time, gait, _bone));
     }
+
+    /** What a bone does at this moment: from the rest pose to where it is, in the zombie's own space. */
+    boneAt(bone: number, clip: ClipName, time: number, gait: number, out: THREE.Matrix4): THREE.Matrix4 {
+        const { animTexture } = this.asset, data = animTexture.image.data as unknown as Uint16Array;
+        const o = (this.frameOf(clip, time, gait).row * animTexture.image.width + bone * 3) * 4;
+        const m = (k: number) => THREE.DataUtils.fromHalfFloat(data[o + k]);
+        return out.set(m(0), m(1), m(2), m(3), m(4), m(5), m(6), m(7), m(8), m(9), m(10), m(11), 0, 0, 0, 1);
+    }
+
+    /** Its arms and legs in the rest pose (see Limbs), if it can lose them; and its head's bone. */
+    get limbs() { return this.asset.limbs; }
+    get headBone(): number { return this.asset.head.bone; }
 
     duration(clip: ClipName, gait: number): number {
         return variant(this.asset, clip, gait).duration;
@@ -140,16 +150,19 @@ export class ZombieRenderer {
     }
 }
 
+const _bone = new THREE.Matrix4();
+
 /**
  * Patch a built-in material so it skins vertices from the baked animation texture.
- * Our attributes: aBone (4 bone slots), aWeight (4 weights), aFrames (rowA, rowB, mix, headless)
- * and aHead (see Neck.ts): with its head shot off, the head's skin is dropped, the torn neck
+ * Our attributes: aBone (4 bone slots), aWeight (4 weights), aFrames (rowA, rowB, mix, gone), aHead
+ * (see Neck.ts) and aCut (see Limbs.ts): a part that's gone has its skin dropped, the torn stump
  * shows, and blood runs down from it.
  */
 function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: boolean): void {
     material.onBeforeCompile = (shader) => {
         shader.uniforms.uAnim = { value: asset.animTexture };
         shader.uniforms.uNeck = { value: asset.head.neck };
+        shader.uniforms.uStumps = { value: Array.from({ length: 4 }, (_, i) => asset.limbs?.[i]?.cut ?? new THREE.Vector3()) };
         shader.uniforms.uMouth = { value: new THREE.Vector4(asset.mouth.x, asset.mouth.y, asset.mouth.z, asset.gore) };
         shader.uniforms.uNoise = { value: noise() };
         shader.vertexShader = shader.vertexShader
@@ -160,6 +173,10 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
                 attribute vec4 aWeight;
                 attribute vec4 aFrames;
                 attribute float aHead;
+                attribute vec4 aCut;
+                varying vec4 vCut;
+                flat varying int vGone;
+                flat varying float vHurt;
                 varying vec3 vRest;
                 varying vec2 vHead;
                 flat varying float vSeed;
@@ -190,13 +207,20 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
                 #ifdef USE_INSTANCING_COLOR
                     vSeed = fract(dot(instanceColor.rgb, vec3(37.0, 71.0, 113.0))); // its tint never changes, so neither do its stains
                 #endif
-                vHead = vec2(aHead, aFrames.w);
+                vGone = int(aFrames.w);
+                vHurt = fract(aFrames.w);
+                vHead = vec2(aHead, float(vGone & 1));
+                vCut = aCut;
                 transformed = (zSkin * vec4(transformed, 1.0)).xyz;
-                if (aHead < 0.0 && aFrames.w < 0.5) transformed = vec3(0.0); // the torn neck: nothing to see yet`);
+                if (aHead < 0.0 && ((vGone >> int(-aHead - 0.5)) & 1) == 0) transformed = vec3(0.0); // a torn neck (-1) or stump (-2 ... -5): nothing to see yet`);
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', /* glsl */ `
                 #include <common>
                 uniform vec3 uNeck;
+                uniform vec3 uStumps[4];
+                flat varying float vHurt;
+                varying vec4 vCut;
+                flat varying int vGone;
                 #ifdef USE_NORMALMAP
                     uniform mediump sampler3D uNoise;
                     uniform vec4 uMouth;
@@ -214,6 +238,13 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
             .replace('#include <map_fragment>', /* glsl */ `
                 #include <map_fragment>
                 float zBlood = 0.0;
+                if (vHurt > 0.1 && vHead.x > -0.5) {
+                    // Every wound leaves it bloodier: soaked patches, with runs down from them.
+                    vec3 p = vRest + vSeed * 31.0;
+                    float n = zNoise(p * 7.0) * 0.55 + zNoise(p * 19.0) * 0.2 + zNoise(vec3(p.x * 42.0, p.y * 3.5, p.z * 42.0)) * 0.25;
+                    zBlood = smoothstep(0.0, 0.09, n - 0.72 + vHurt * 0.3) * 0.9;
+                    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.006, 0.005) * (0.6 + 0.8 * zNoise(p * 60.0)), zBlood);
+                }
                 #ifdef USE_NORMALMAP
                     vec3 zDetail = texture2D(normalMap, vNormalMapUv).xyz; // read once, for the bumps and the roughness
                     float zWet = 0.0;
@@ -234,7 +265,21 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
                         diffuseColor.rgb = mix(diffuseColor.rgb, blood, zWet * 0.85);
                     }
                 #endif
-                if (vHead.y > 0.5) {
+                if (vGone > 1) {
+                    if (vHead.x < -1.5) {
+                        // Raw flesh, with the pale end of the bone in the middle.
+                        float n = zNoise(vRest * 160.0), bone = 1.0 - smoothstep(0.012, 0.018, length(vRest - uStumps[clamp(int(-vHead.x - 1.5), 0, 3)]) - 0.028);
+                        diffuseColor = vec4(mix(mix(vec3(0.10, 0.004, 0.004), vec3(0.30, 0.02, 0.018), n), vec3(0.45, 0.30, 0.22), bone * (0.4 + 0.6 * n)), 1.0);
+                        zBlood = 1.0;
+                    } else for (int i = 0; i < 4; i++) {
+                        if (((vGone >> (i + 1)) & 1) == 0) continue;
+                        if (vCut[i] > 0.012 * (zNoise(vRest * 90.0) - 0.5)) discard; // a ragged edge
+                        float near = smoothstep(0.05 + 0.13 * zNoise(vRest * 40.0), 0.01, -vCut[i]) * step(length(vRest - uStumps[i]), 0.24);
+                        zBlood = max(zBlood, near);
+                        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.006, 0.005), near * 0.93);
+                    }
+                }
+                if (vHead.y > 0.5 && vHead.x > -1.5) {
                     if (vHead.x > 0.5 + 0.35 * (zNoise(vRest * 90.0) - 0.5)) discard; // a ragged edge
                     if (vHead.x < 0.0) {
                         // Raw flesh, with the spine's pale stump in the middle.
@@ -246,8 +291,9 @@ function skinWithTexture(material: THREE.Material, asset: ZombieAsset, normals: 
                         // Runs down the neck and chest in streaks, thinner further down.
                         float below = uNeck.y - vRest.y;
                         float reach = 0.07 + 0.3 * pow(zNoise(vec3(vRest.x * 55.0, vRest.y * 2.5, vRest.z * 55.0)), 2.0);
-                        zBlood = smoothstep(reach, reach * 0.65, below) * step(length(vRest.xz - uNeck.xz), 0.2);
-                        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.006, 0.005), zBlood * 0.93);
+                        float down = smoothstep(reach, reach * 0.65, below) * step(length(vRest.xz - uNeck.xz), 0.2);
+                        zBlood = max(zBlood, down);
+                        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.006, 0.005), down * 0.93);
                     }
                 }`)
             .replace('#include <roughnessmap_fragment>', /* glsl */ `

@@ -1,7 +1,8 @@
-import type { TerrainGenerator } from '@/world/TerrainGenerator';
+import { TownConfig, type TerrainGenerator } from '@/world/TerrainGenerator';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { FoundWeapons } from '@/config/FoundWeapons';
-import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
+import { FOUND_GUN_IDS, type FoundGunId, type LooseGunId } from '@/config/OnFootConfig';
+import { housesNear } from '@/world/HousePlacement';
 import { AMMO_TYPES, type AmmoType } from '@/config/Ammo';
 
 /**
@@ -9,7 +10,7 @@ import { AMMO_TYPES, type AmmoType } from '@/config/Ammo';
  * A box of ammo is one of four kinds: `gun` is rifle rounds (its old name, kept so saved games and
  * rivals still know it), then pistol rounds, shotgun shells and sniper rounds.
  */
-export type PickupType = 'fuel' | 'repair' | 'gun' | 'pistolAmmo' | 'shells' | 'sniperAmmo' | 'grenade' | FoundGunId;
+export type PickupType = 'fuel' | 'repair' | 'gun' | 'pistolAmmo' | 'shells' | 'sniperAmmo' | 'grenade' | 'bone' | LooseGunId;
 
 /** The pickup for each kind of ammo, and back. */
 export const AMMO_PICKUP: Record<AmmoType, 'gun' | 'pistolAmmo' | 'shells' | 'sniperAmmo'> = { rifle: 'gun', pistol: 'pistolAmmo', shells: 'shells', sniper: 'sniperAmmo' };
@@ -29,7 +30,7 @@ export function ammoKind(which: number, town: boolean, cfg = GameplayConfig.pick
     return AMMO_TYPES.find((t) => (pick -= shares[t]) < 0) ?? 'rifle';
 }
 
-/** The guns lying in the world (no melee weapons yet). */
+/** The guns lying in the world where ammo would be (melee weapons have their own places: see meleeItem). */
 const WORLD_GUNS = FOUND_GUN_IDS.filter((id) => FoundWeapons[id].kind !== 'melee');
 
 /** Ammo, or a gun in its place: `chance` and `which` are random numbers 0..1; `town`: in a town or colony. */
@@ -68,7 +69,58 @@ export function pickupsInCell(gen: TerrainGenerator, cx: number, cz: number, spa
     const item = cellItem(gen, cx, cz, spawnX, spawnZ, cfg, abundance), ammo = extraAmmo(gen, cx, cz, spawnX, spawnZ, cfg, abundance);
     if (item) out.push(item);
     if (ammo) out.push(ammo);
+    const melee = meleeItem(gen, cx, cz, cfg, abundance);
+    if (melee) out.push(melee);
+    const gun = houseGun(gen, cx, cz, cfg, abundance);
+    if (gun) out.push(gun);
     return out;
+}
+
+/** Which melee weapon lies in this kind of place (`which`: random 0..1). */
+export function meleeKind(which: number, place: keyof Config['melee']['kinds'], cfg: Config['melee'] = GameplayConfig.pickups.melee): FoundGunId {
+    const shares = Object.entries(cfg.kinds[place]) as [FoundGunId, number][];
+    let pick = which * shares.reduce((sum, [, w]) => sum + w, 0);
+    return (shares.find(([, w]) => (pick -= w) < 0) ?? shares[0])[0];
+}
+
+/** A gun behind a house out in the country (its own id and spot, so nothing else in the world changes for it). */
+function houseGun(gen: TerrainGenerator, cx: number, cz: number, cfg: Config, abundance: number): PickupSpot | null {
+    const seed = gen.seedHash, size = cfg.cellSize, mx = (cx + 0.5) * size, mz = (cz + 0.5) * size;
+    if (hash01(cx, cz, 81, seed) >= cfg.foundGuns.house * abundance || gen.sample(mx, mz).town > 0.3) return null;
+    const house = housesNear(gen, mx, mz, size * 0.75).find((h) => Math.floor(h.x / size) === cx && Math.floor(h.z / size) === cz);
+    if (!house) return null;
+    const a = house.yaw + Math.PI + (hash01(cx, cz, 85, seed) - 0.5) * 1.6, x = house.x + Math.sin(a) * cfg.melee.yard, z = house.z + Math.cos(a) * cfg.melee.yard;
+    const y = gen.sample(x, z).height;
+    if (y < gen.waterLevel(x, z) || gen.slope(x, z) > cfg.maxSlope) return null;
+    return { id: `house:${cx}:${cz}`, type: ammoOrGun(0, hash01(cx, cz, 83, seed), false, cfg.foundGuns), x, z, y };
+}
+
+/**
+ * A melee weapon, where you'd expect one: kitchen things beside a house, tools in a colony, a bit of
+ * everything in town. Its own id and spot, so nothing else in the world changes for it.
+ */
+function meleeItem(gen: TerrainGenerator, cx: number, cz: number, cfg: Config, abundance: number): PickupSpot | null {
+    const seed = gen.seedHash, m = cfg.melee, roll = hash01(cx, cz, 61, seed), which = hash01(cx, cz, 63, seed);
+    if (roll >= Math.max(m.town, m.colony, m.house, m.wild) * abundance) return null;
+    const size = cfg.cellSize, mx = (cx + 0.5) * size, mz = (cz + 0.5) * size;
+    const id = `melee:${cx}:${cz}`;
+    if (gen.sample(mx, mz).town > 0.3) {
+        const place = Math.hypot(mx - gen.town.x, mz - gen.town.z) < TownConfig.core + TownConfig.blend ? 'town' : 'colony';
+        if (roll >= m[place] * abundance) return null;
+        const at = bestSpot(gen, cx, cz, true, cfg, 70);
+        return at && { id, type: meleeKind(which, place, m), ...at };
+    }
+    if (roll < m.house * abundance) {
+        // Beside a house of this cell: out in the yard, on the side of its front.
+        const house = housesNear(gen, mx, mz, size * 0.75).find((h) => Math.floor(h.x / size) === cx && Math.floor(h.z / size) === cz);
+        if (house) {
+            const a = house.yaw + (hash01(cx, cz, 65, seed) - 0.5) * 1.6, x = house.x + Math.sin(a) * m.yard, z = house.z + Math.cos(a) * m.yard, y = gen.sample(x, z).height;
+            if (y >= gen.waterLevel(x, z) && gen.slope(x, z) <= cfg.maxSlope) return { id, type: meleeKind(which, 'house', m), x, z, y };
+        }
+    }
+    if (roll >= m.wild * abundance) return null;
+    const at = bestSpot(gen, cx, cz, false, cfg, 70);
+    return at && { id, type: meleeKind(which, 'wild', m), ...at };
 }
 
 /** How likely a cell has an item, and whether it's in a town or colony. */

@@ -4,6 +4,9 @@ import { VehicleConfig } from '@/config/VehicleConfig';
 import { DEFAULT_HIT, type ZombieHit } from '@/config/OnFootConfig';
 import type { ClipName, ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 import { ZombieRenderer } from '@/gameplay/zombies/ZombieRenderer';
+import type { Bait } from '@/gameplay/zombies/Baits';
+import { ARMS, goneMask, LEGS, Part } from '@/gameplay/zombies/Limbs';
+import type { LoosePart } from '@/gameplay/zombies/SeveredParts';
 import type { HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { OnFootConfig } from '@/config/OnFootConfig';
 import { climbHeight, DOORSTEP, holdOn, inRoom, isUp, roundStairs, STAIR_FOOT, STAIR_X, toLocal, toRender, towerLegs, type ClimbTower, type Local } from '@/world/TowerClimb';
@@ -13,7 +16,8 @@ import { TunnelConfig, floorAt, tunnelPoint, type TunnelSpot } from '@/world/Tun
 
 export type ZombieType = 'woman' | 'man' | 'crawler' | 'dog' | 'boss';
 export const ZOMBIE_TYPES: ZombieType[] = ['woman', 'man', 'crawler', 'dog', 'boss']; // sent by index: add new kinds at the end
-type ZState = 'wander' | 'idle' | 'chase' | 'attack' | 'fuse' | 'dying';
+/** `down`: knocked off its feet, or falling because a leg's gone. */
+type ZState = 'wander' | 'idle' | 'chase' | 'attack' | 'fuse' | 'down' | 'dying';
 /**
  * What a boss or a dog is in the middle of (while chasing). Boss: '' plodding, 'windup' roaring before a charge,
  * 'charge', 'daze' after a miss, 'recover' after a hit, 'slam', 'call'. Dog: '' going in, 'retreat' after a bite.
@@ -78,6 +82,15 @@ interface Zombie {
     stagger: number;
     /** Its head's been shot off; and seconds its neck still pumps blood. */
     headless: boolean;
+    /**
+     * Limbs that are off (bits: see Limbs), and what each of the four can still take (0 … 1). `stump`: the part
+     * that came off last and the seconds it still bleeds; `cutHead`: its head came off whole.
+     */
+    lost: number; limbs: number[]; stump: number; stumpTime: number; cutHead: boolean;
+    /** Seconds since it was knocked down; and whether it died lying there. */
+    downTime: number; lay: boolean;
+    /** Knocked out: it lies there longer. */
+    out: boolean;
     /** Bumped each time the slot is reused, so a stale network message can't hit the next zombie in it. */
     gen: number;
     /** Multiplayer guest: where the host says it is (RENDER space), and its heading. */
@@ -116,9 +129,13 @@ export interface CarHits {
 const BODY_SPINS: Partial<Record<ZombieType, boolean>> = { woman: true, man: true, dog: true };
 /** Thrown this much harder by a bullet than a person is: there's less of it. */
 const LIGHTER: Partial<Record<ZombieType, number>> = { dog: 1.25 };
-export const CLIPS: ClipName[] = ['idle', 'walk', 'run', 'attack', 'fallBack', 'fallForward', 'sprint', 'roar']; // add new ones at the end
+export const CLIPS: ClipName[] = ['idle', 'walk', 'run', 'attack', 'fallBack', 'fallForward', 'sprint', 'roar', 'crawl']; // add new ones at the end
 /** Numbers per zombie in a snapshot (see `snapshot`). */
-export const SNAPSHOT_STRIDE = 11;
+export const SNAPSHOT_STRIDE = 12;
+/** Flags in a snapshot, above the bits for lost limbs: it's down, it's dying, its head was cut off whole. */
+/** How long a body takes to sink into the ground (s), once it has lain there long enough. */
+const SINK_TIME = 2;
+const F_DOWN = 32, F_DYING = 64, F_CUT = 128, F_OUT = 256, F_LOST = ARMS | LEGS;
 
 export type ZombieVoice = 'groan' | 'snarl' | 'attack' | 'scream' | 'roar' | 'howl';
 
@@ -143,9 +160,13 @@ export interface ZombieReport {
     hits: { x: number; y: number; z: number; vx: number; vz: number }[];
     /** Bullets that hit without killing (RENDER space, shot direction): a small spurt of blood. */
     wounds: { x: number; y: number; z: number; dx: number; dz: number }[];
-    /** Heads shot off (RENDER space, where the head was, and the shot's direction). */
-    headshots: { x: number; y: number; z: number; dx: number; dz: number }[];
-    /** Necks pumping blood (RENDER space); `force` 1 at first … 0. */
+    /** Heads blown to bits (RENDER space, where the head was, and the shot's direction). `shot`: by aiming there, so it counts as a headshot. */
+    headshots: { x: number; y: number; z: number; dx: number; dz: number; shot: boolean }[];
+    /** Arms, legs and whole heads that came off (RENDER space). */
+    parts: LoosePart[];
+    /** How many were beaten senseless with something blunt this time. */
+    knockouts: number;
+    /** Necks and stumps pumping blood (RENDER space); `force` 1 at first … 0. */
     spurts: { x: number; y: number; z: number; force: number }[];
     /** Where thrown bodies landed (RENDER space): blood pools. */
     landings: { x: number; z: number }[];
@@ -226,6 +247,12 @@ const UP = new THREE.Vector3(0, 1, 0);
 const CHAIN_DELAY = 0.15; // s between a blast and the crawlers it sets off
 const HEAD_RADIUS = 0.16; // m, for a bullet
 const SPURT_TIME = 1.8; // s a neck pumps blood
+/** …and a stump; and how long one that's been knocked over stays there before it gets up again (`OUT`: beaten senseless). */
+const STUMP_TIME = 1.3, LIE_TIME = 0.9, OUT_TIME = 4;
+/** What a blunt weapon always leaves it with (see ZombieHit.blunt). */
+const LEFT = 0.4;
+/** How thick limbs are for a bullet (m): arms, legs; and the solid middle of the body. */
+const ARM_RADIUS = 0.085, LEG_RADIUS = 0.115, CORE = 0.17;
 /** Seconds after which a body without a head lies on the ground. */
 const NECK_DOWN = 1.2;
 const BODY_GRAVITY = 15; // m/s², for thrown bodies
@@ -271,8 +298,14 @@ export class ZombieManager {
     /** Smears left by sliding bodies this frame (handed out in the report). */
     private smears: ZombieReport['smears'] = [];
     private spurts: ZombieReport['spurts'] = [];
+    /** Guest: parts the host's zombies lost since the last frame. */
+    private torn: LoosePart[] = [];
     /** Crawlers caught in a blast go off a moment later (chain reaction). */
     private chained: { z: Zombie; t: number }[] = [];
+    /** Bones on the ground for the dogs (RENDER space; whoever owns the list moves it). */
+    baits: readonly Bait[] = [];
+    /** Wounds show on them (off with the gore turned down). */
+    gore = true;
     /** Debug / tuning: false stops spawning (existing ones stay). */
     spawning = true;
     /** House footprints (RENDER space) zombies can't walk through. Set by the game. */
@@ -307,7 +340,7 @@ export class ZombieManager {
         for (const t of ZOMBIE_TYPES) {
             const a = assets[t];
             const d = this.cfg.dogs;
-            const capacity = t === 'crawler' ? this.cfg.maxCrawlers + 2 : t === 'dog' ? d.maxPacks * d.packMax + 2 : t === 'boss' ? 2 : this.cfg.max;
+            const capacity = t === 'crawler' ? this.cfg.maxCrawlers + 2 : t === 'dog' ? d.maxPacks * d.packMax * 2 + 2 : /* (a pack, and the last one's bodies) */ t === 'boss' ? 2 : this.cfg.max;
             if (a) this.renderers.set(t, new ZombieRenderer(scene, a, capacity));
         }
         for (let i = 0; i < this.cfg.max; i++) this.pool.push(blank());
@@ -390,7 +423,8 @@ export class ZombieManager {
 
     /**
      * Host: every zombie within `range` of (x, z) RENDER space, SNAPSHOT_STRIDE numbers each:
-     * slot, gen, type, x, y, z (WORLD), yaw, clip, scale ×100, tint (packed), health left in % (for the boss's bar).
+     * slot, gen, type, x, y, z (WORLD), yaw, clip, scale ×100 (below zero: no head), tint (packed), health left in % (for the
+     * boss's bar), flags (limbs lost, down, dying: see F_DOWN).
      */
     snapshot(x: number, z: number, range: number, toWorldX: (x: number) => number, toWorldZ: (z: number) => number): number[] {
         const out: number[] = [];
@@ -399,7 +433,8 @@ export class ZombieManager {
             if (!o.alive || (o.x - x) ** 2 + (o.z - z) ** 2 > r2) return;
             out.push(i, o.gen, ZOMBIE_TYPES.indexOf(o.type), round1(toWorldX(o.x)), round1(o.y), round1(toWorldZ(o.z)),
                 Math.round(o.yaw * 100) / 100, CLIPS.indexOf(o.clip), Math.round(o.scale * 100) * (o.headless ? -1 : 1), packTint(o.tint),
-                Math.round(Math.max(0, o.hp / Math.max(1, o.maxHp)) * 100));
+                Math.round(Math.max(0, o.hp / Math.max(1, o.maxHp)) * 100),
+                o.lost | (o.state === 'down' ? F_DOWN : 0) | (o.state === 'dying' ? F_DYING : 0) | (o.cutHead ? F_CUT : 0) | (o.out ? F_OUT : 0));
         });
         return out;
     }
@@ -420,7 +455,7 @@ export class ZombieManager {
         const seen = new Set<number>();
         for (let k = 0; k + SNAPSHOT_STRIDE <= s.length; k += SNAPSHOT_STRIDE) {
             const i = s[k], gen = s[k + 1], type = ZOMBIE_TYPES[s[k + 2]], clip = CLIPS[s[k + 7]];
-            const z = this.pool[i];
+            const z = this.pool[i], flags = s[k + 11], state: ZState = flags & F_DYING ? 'dying' : flags & F_DOWN ? 'down' : stateOfClip(clip);
             if (!z || !type || !clip) continue;
             seen.add(i);
             const x = toRenderX(s[k + 3]), y = s[k + 4], zz = toRenderZ(s[k + 5]), yaw = s[k + 6];
@@ -429,7 +464,7 @@ export class ZombieManager {
                 // New to us: appear where it is (no gliding in from its slot's last zombie).
                 Object.assign(z, blank(), {
                     alive: true, type, gen, x, y, z: zz, yaw, tx: x, ty: y, tz: zz, tyaw: yaw, scale: Math.abs(s[k + 8]) / 100, headless: s[k + 8] < 0,
-                    clip, fromClip: clip, time: this.isLoop(clip) ? this.rng() * 2 : 0, state: stateOfClip(clip),
+                    clip, fromClip: clip, time: this.isLoop(clip) ? this.rng() * 2 : 0, state, lost: flags & F_LOST, cutHead: !!(flags & F_CUT), out: !!(flags & F_OUT),
                 });
                 unpackTint(s[k + 9], z.tint);
                 z.hp = z.seenHp = s[k + 10]; z.maxHp = 100;
@@ -449,11 +484,20 @@ export class ZombieManager {
             z.tx = x; z.ty = y; z.tz = zz; z.tyaw = yaw;
             if (s[k + 10] !== z.seenHp) { z.shotsIn = 0; z.seenHp = s[k + 10]; } // the host has had our shots
             z.scale = Math.abs(s[k + 8]) / 100;
-            z.headless = s[k + 8] < 0; // below zero: shot off
+            const headless = s[k + 8] < 0; // below zero: it's off
+            if (headless && !z.headless && flags & F_CUT) this.torn.push(this.loose(z, Part.head, z.mvx, z.mvz));
+            z.headless = headless;
+            z.cutHead = !!(flags & F_CUT);
+            z.out = !!(flags & F_OUT);
+            for (let part = 1; part <= 4; part++) if (flags & ~z.lost & (1 << part)) { this.torn.push(this.loose(z, part, z.mvx, z.mvz)); z.stump = part; z.stumpTime = STUMP_TIME; }
+            z.lost = flags & F_LOST;
+            if (state === 'down' && z.state !== 'down') z.downTime = 0;
+            const lying = z.state === 'down' && z.downTime > 0.5;
+            if (state === 'dying' && z.state !== 'dying') z.lay = lying;
+            z.state = state;
             unpackTint(s[k + 9], z.tint);
             z.hp = s[k + 10]; z.maxHp = 100;
             if (clip !== z.clip) { this.setClip(z, clip, !this.isLoop(clip)); if (clip === 'roar') z.struck = false; }
-            z.state = stateOfClip(clip);
         }
         for (let i = 0; i < this.pool.length; i++) if (this.pool[i].alive && !seen.has(i) && !this.pool[i].local) this.pool[i].alive = false;
     }
@@ -480,6 +524,7 @@ export class ZombieManager {
             const side = (this.rng() - 0.5) * 4, fwd = c.throwForward;
             const vx = car.vx * fwd + cosY * side, vz = car.vz * fwd - sinY * side, vy = c.throwUp + closing * c.throwUpPerSpeed;
             this.kill(z, ctx as ZombieContext, vx, vz, vy, report);
+            if (closing > c.limbs.tearSpeed) this.rip(z, car.vx / closing, car.vz / closing, 0.18, closing * 0.35, report);
             z.local = true;
             hurt.damage += c.killDamage * VehicleConfig.durability.ramDamageTaken;
             hurt.slowdown += c.killSlowdown;
@@ -493,23 +538,16 @@ export class ZombieManager {
      * kills it (a headshot, a dog, or more bullets than it can have left), it dies here now, as the
      * host will have it; the host still gets the shot and decides. True if it died here.
      */
-    predictShot(handle: number, fromX: number, fromZ: number, n: number, head: boolean, ctx: Pick<ZombieContext, 'toWorldX' | 'toWorldZ'>, report: ZombieReport, hit: ZombieHit = DEFAULT_HIT): boolean {
+    predictShot(handle: number, fromX: number, fromZ: number, n: number, head: boolean, ctx: Pick<ZombieContext, 'toWorldX' | 'toWorldZ'>, report: ZombieReport, hit: ZombieHit = DEFAULT_HIT, part = 0): boolean {
         const o = this.pool[handle];
         if (!o || !o.alive || o.local || o.state === 'dying' || o.type === 'boss' || o.type === 'crawler') return false;
-        o.shotsIn += n;
+        if (hit.blunt) return false; // that never kills
+        if (hit.melee && head) { head = false; n *= MELEE_HEAD; part = 0; }
+        o.shotsIn += n * (LESS[part] ?? 1);
         const most = o.type === 'dog' ? 1 : this.cfg.bulletsMax; // its health is sent as a share: count on the toughest
-        if (!head && Math.ceil((o.seenHp / 100) * most - 1e-6) > o.shotsIn) return false;
-        const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1, light = LIGHTER[o.type] ?? 1;
-        if (head || hit.behead) {
-            const at = this.headOf(o, _head);
-            report.headshots.push({ x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d });
-            o.headless = true;
-            this.kill(o, ctx as ZombieContext, (dx / d) * Math.max(1.6, hit.throw * light * 0.75), (dz / d) * Math.max(1.6, hit.throw * light * 0.75), Math.max(0.3, hit.lift * light * 0.6), report);
-            report.hits.pop();
-        } else {
-            this.kill(o, ctx as ZombieContext, (dx / d) * hit.throw * light, (dz / d) * hit.throw * light, hit.lift * light, report);
-            this.scream(o, report);
-        }
+        if (!head && ((o.seenHp + 0.5) / 100) * most > o.shotsIn) return false;
+        const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1;
+        this.fell(o, dx / d, dz / d, ctx as ZombieContext, report, head, hit, part, n);
         o.local = true;
         return true;
     }
@@ -534,14 +572,15 @@ export class ZombieManager {
             if (!z.alive) continue;
             if (z.state === 'dying') { z.alive = false; continue; }
             const { type, x, y, z: zz, yaw, scale } = z;
-            const left = z.hp / Math.max(1, z.maxHp);
+            const left = z.hp / Math.max(1, z.maxHp), lost = z.lost;
             const tint = z.tint.clone();
             const state: ZState = night > 0.5 || z.state === 'chase' || z.state === 'attack' ? 'chase' : 'wander';
             this.place(z, type, x, y, zz, state);
             z.yaw = yaw;
             z.scale = scale;
             z.tint.copy(tint);
-            z.hp = Math.max(1, Math.round(z.maxHp * left)); // a wounded boss stays wounded
+            z.lost = lost;
+            z.hp = Math.max(1, z.maxHp * left); // a wounded one stays wounded
             z.fade = 1; // already on screen: no fade-in
         }
     }
@@ -553,6 +592,8 @@ export class ZombieManager {
     mirror(dt: number, car: THREE.Vector3, ctx?: Pick<ZombieContext, 'toWorldX' | 'toWorldZ'>): ZombieReport {
         const report = emptyReport(this.smears);
         report.spurts = this.spurts = [];
+        report.parts = this.torn;
+        this.torn = [];
         this.smears.length = 0;
         const k = Math.min(1, dt * 16);
         for (const z of this.pool) {
@@ -568,7 +609,7 @@ export class ZombieManager {
                 continue;
             }
             // Carried on the way it was going, a little past its last snapshot (never long: it may have stopped).
-            if (z.since < 0.2 && z.state !== 'dying' && z.state !== 'attack') { z.tx += z.mvx * dt; z.tz += z.mvz * dt; }
+            if (z.since < 0.2 && z.state !== 'dying' && z.state !== 'attack' && z.state !== 'down') { z.tx += z.mvx * dt; z.tz += z.mvz * dt; }
             z.since += dt;
             if (Math.hypot(z.tx - z.x, z.tz - z.z) > 8) { z.x = z.tx; z.y = z.ty; z.z = z.tz; z.yaw = z.tyaw; }
             z.x += (z.tx - z.x) * k; z.y += (z.ty - z.y) * k; z.z += (z.tz - z.z) * k;
@@ -577,6 +618,8 @@ export class ZombieManager {
             const before = z.time;
             z.time += dt * this.playback(z);
             z.fromTime += dt;
+            this.pump(z, dt);
+            if (z.state === 'down') this.lie(z, dt);
             this.footfalls(z, before, dt, report);
             if (dt > 0) this.voice(z, dt, Math.hypot(z.x - car.x, z.z - car.z), report);
             // The host's boss roars (its voice isn't sent): heard here when its roar starts.
@@ -616,6 +659,7 @@ export class ZombieManager {
                 if (c.z.alive && c.z.state !== 'dying') this.explode(c.z, ctx, report);
                 return false;
             });
+            this.clearBodies();
             for (let i = 0; i < this.pool.length; i++) {
                 const z = this.pool[i];
                 if (!z.alive) continue;
@@ -642,7 +686,7 @@ export class ZombieManager {
                     report.landings.push({ x: at.x, z: at.z });
                 }
                 if (z.state === 'dying') continue;
-                this.hitTest(z, step, ctx, ci, report, car.safe);
+                this.hitTest(z, step, ctx, ci, report, car.safe || (z.state as ZState) === 'down');
                 // Another car right here too (players driving together): it can hit this one as well.
                 for (let k = 0; k < this.cars.length && z.alive && (z.state as ZState) !== 'dying'; k++) {
                     if (k === ci) continue;
@@ -695,21 +739,27 @@ export class ZombieManager {
     /**
      * The first living zombie a straight shot from `from` along `dir` (unit length) meets within
      * `range`, RENDER space: each is an upright post as wide and tall as its body, with a head
-     * (`head`: that's what it hits) that moves as it's animated.
+     * (`head`: that's what it hits) and arms and legs (`part`) that move as it's animated.
      */
-    rayTarget(from: THREE.Vector3, dir: THREE.Vector3, range: number): { handle: number; distance: number; head: boolean } | null {
+    rayTarget(from: THREE.Vector3, dir: THREE.Vector3, range: number): ZombieAim | null {
         const flat = dir.x * dir.x + dir.z * dir.z;
-        let best: { handle: number; distance: number; head: boolean } | null = null;
+        let best: ZombieAim | null = null;
         this.pool.forEach((o, i) => {
             if (!o.alive || o.state === 'dying') return;
-            const [r, tall] = BODY[o.type];
+            const [r, tall] = low(o) ? LYING : BODY[o.type];
             const dx = o.x - from.x, dz = o.z - from.z, radius = r * o.scale;
             if (Math.abs(dx * dir.z - dz * dir.x) < 1.6 && Math.hypot(dx, dz) < range + 2) {
                 // Leaning or lunging, the head can be well clear of the post.
                 const to = this.headOf(o, _head).sub(from), ahead = to.dot(dir), off2 = to.lengthSq() - ahead * ahead, hr = HEAD_RADIUS * o.scale;
                 if (ahead > 0 && ahead - hr < range && off2 < hr * hr) {
                     const t = Math.max(0, ahead - Math.sqrt(hr * hr - off2));
-                    if (!best || t < best.distance) best = { handle: i, distance: t, head: true };
+                    if (!best || t < best.distance) best = { handle: i, distance: t, head: true, part: 0 };
+                    return;
+                }
+                // An arm held out in front, or a leg: unless the ray goes through the middle of the body first.
+                const limb = this.limbHit(o, from, dir, range);
+                if (limb) {
+                    if (!best || limb.distance < best.distance) best = { handle: i, distance: limb.distance, head: false, part: limb.part };
                     return;
                 }
             }
@@ -723,9 +773,122 @@ export class ZombieManager {
             // …and whether it passes between its feet and the top of its head on the way through.
             const y0 = from.y + dir.y * t, y1 = from.y + dir.y * Math.min(range, along + half);
             if (Math.max(y0, y1) < o.y || Math.min(y0, y1) > o.y + tall * o.scale) return;
-            best = { handle: i, distance: t, head: false };
+            best = { handle: i, distance: t, head: false, part: 0 };
         });
         return best;
+    }
+
+    /** The first of its limbs a ray goes through, if it isn't through the body before that. */
+    private limbHit(o: Zombie, from: THREE.Vector3, dir: THREE.Vector3, range: number, wide = 0): { part: number; distance: number } | null {
+        if (o.type !== 'man' && o.type !== 'woman') return null;
+        // The solid middle: a post through the hips and chest.
+        const flat = dir.x * dir.x + dir.z * dir.z;
+        let core = Infinity;
+        if (!low(o) && flat > 1e-6) {
+            const along = ((o.x - from.x) * dir.x + (o.z - from.z) * dir.z) / flat, y = from.y + dir.y * along - o.y;
+            if (Math.hypot(o.x - from.x - dir.x * along, o.z - from.z - dir.z * along) < CORE && y > 0.85 && y < 1.6 && along > 0) core = along - CORE;
+        }
+        let best: { part: number; distance: number } | null = null, closest = Infinity;
+        for (let part = 1; part <= 4; part++) {
+            if (o.lost & (1 << part)) continue;
+            const [a, b, c] = this.limbAt(o, part), r = (part <= Part.armR ? ARM_RADIUS : LEG_RADIUS) * o.scale + wide;
+            for (const [p, q] of [[a, b], [b, c]]) {
+                const hit = raySegment(from, dir, p, q);
+                if (hit.off > r || hit.along < 0 || hit.along > range || hit.along - r > core) continue;
+                // A shot takes the first in its way; a swing the nearest to it.
+                const rank = wide ? hit.off : hit.along;
+                if (rank < closest) { closest = rank; best = { part, distance: Math.max(0, hit.along - r) }; }
+            }
+        }
+        return best;
+    }
+
+    /** The limb a swing along `dir` catches, within `wide` m of it (0: none, it's in the body). */
+    limbNear(handle: number, from: THREE.Vector3, dir: THREE.Vector3, wide: number): number {
+        const o = this.pool[handle];
+        return o ? this.limbHit(o, from, dir, 5, wide)?.part ?? 0 : 0;
+    }
+
+    /** A limb right now, RENDER space: shoulder or hip, elbow or knee, hand or foot. */
+    private limbAt(o: Zombie, part: number): readonly THREE.Vector3[] {
+        const r = this.renderers.get(o.type), info = r?.limbs?.[part - 1];
+        if (r && info) {
+            r.boneAt(info.upper, o.clip, o.time, o.gait, _bone);
+            _limb[0].copy(info.joint).applyMatrix4(_bone); _limb[1].copy(info.bend).applyMatrix4(_bone);
+            _limb[2].copy(info.end).applyMatrix4(r.boneAt(info.lower, o.clip, o.time, o.gait, _bone));
+        } else {
+            const side = part % 2 ? 1 : -1, arm = part <= Part.armR;
+            [[arm ? 0.2 : 0.09, arm ? 1.5 : 0.95], [arm ? 0.27 : 0.1, arm ? 1.2 : 0.5], [arm ? 0.3 : 0.1, arm ? 0.85 : 0.05]].forEach(([x, y], i) => _limb[i].set(x * side, y, 0));
+        }
+        this.worldOf(o, _m2);
+        for (const p of _limb) p.applyMatrix4(_m2);
+        return _limb;
+    }
+
+    /** From a zombie's own space to RENDER space. */
+    private worldOf(o: Zombie, out: THREE.Matrix4): THREE.Matrix4 {
+        return out.compose(_pos.set(o.x, o.y, o.z), _quat.setFromAxisAngle(UP, o.yaw), _scale.setScalar(o.scale));
+    }
+
+    /** A part of it on its way off: thrown along (dx, dz) m/s, and up. */
+    private loose(o: Zombie, part: number, dx: number, dz: number, up = 2.6): LoosePart {
+        const r = this.renderers.get(o.type), at = this.worldOf(o, new THREE.Matrix4());
+        const bone = part === Part.head ? r?.headBone : r?.limbs?.[part - 1]?.upper;
+        if (r && bone !== undefined) at.multiply(r.boneAt(bone, o.clip, o.time, o.gait, _bone));
+        // Off to its own side as well, so it's clear of the body.
+        const side = part === Part.head ? Math.random() * 1.6 - 0.8 : part % 2 ? 1.1 : -1.1, c = Math.cos(o.yaw), s = Math.sin(o.yaw);
+        const k = 0.7 + Math.random() * 0.6;
+        return { type: o.type, part, at, tint: o.tint, vx: dx * k + c * side, vy: up * (0.75 + Math.random() * 0.5), vz: dz * k - s * side };
+    }
+
+    /** Can this one lose an arm or a leg? */
+    private jointed(o: Zombie): boolean { return o.type === 'man' || o.type === 'woman'; }
+
+    /** An arm or a leg comes off. */
+    private sever(o: Zombie, part: number, nx: number, nz: number, report: ZombieReport, force = 2.5): void {
+        if (!this.jointed(o) || part < 1 || part > 4 || o.lost & (1 << part)) return;
+        report.parts.push(this.loose(o, part, nx * force, nz * force, 1.8 + force * 0.35));
+        o.lost |= 1 << part;
+        o.stump = part; o.stumpTime = STUMP_TIME;
+    }
+
+    /** What a blow of `damage` does to the limb it's in: true if that takes it off. */
+    private cutInto(o: Zombie, part: number, damage: number, hit: ZombieHit): boolean {
+        if (!part || !this.jointed(o) || o.lost & (1 << part)) return false;
+        const c = this.cfg.limbs;
+        o.limbs[part - 1] -= damage * (hit.sever ?? c.sever) / (part <= Part.armR ? c.arm : c.leg);
+        return o.limbs[part - 1] <= 0;
+    }
+
+    /** Knocked off its feet: onto its back, or down on its face if a leg's gone from under it. */
+    private topple(o: Zombie, out = false): void {
+        o.out = out;
+        o.state = 'down';
+        o.downTime = 0;
+        o.speed = 0;
+        this.setClip(o, o.lost & LEGS ? 'fallForward' : 'fallBack', true);
+    }
+
+    /** Lying there; then up again the way it went down, or off on its arms. */
+    private lie(z: Zombie, dt: number): boolean {
+        z.downTime += dt;
+        const falls = this.renderers.get(z.type)?.duration(z.clip, z.gait) ?? 1.1;
+        if (z.lost & LEGS) {
+            if (z.downTime < falls) return true;
+        } else {
+            const up = falls * 1.15, total = falls + (z.out ? OUT_TIME : LIE_TIME) + up;
+            z.time = z.downTime < total - up ? Math.min(falls, z.downTime) : falls * Math.max(0, (total - z.downTime) / up);
+            if (z.downTime < total) return true;
+        }
+        return false;
+    }
+
+    /** A fresh stump pumps blood. */
+    private pump(z: Zombie, dt: number): void {
+        if (z.stumpTime <= 0) return;
+        z.stumpTime -= dt;
+        const [a, b] = this.limbAt(z, z.stump);
+        this.spurts.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, force: Math.max(0, z.stumpTime / STUMP_TIME) * 0.7 });
     }
 
     /** Where its head (or the stump of its neck) is right now, RENDER space. */
@@ -747,56 +910,90 @@ export class ZombieManager {
     targetPoint(handle: number, out: THREE.Vector3): THREE.Vector3 | null {
         const o = this.pool[handle];
         if (!o || !o.alive || o.state === 'dying') return null;
-        return out.set(o.x, o.y + chestHeight(o.type) * o.scale, o.z);
+        return out.set(o.x, o.y + (low(o) ? 0.3 : chestHeight(o.type)) * o.scale, o.z);
     }
 
     /**
-     * A bullet hits zombie `handle`, fired from (fromX, fromZ). It takes a few (see
+     * A bullet or a blow hits zombie `handle`, from (fromX, fromZ), and takes `damage` off it (see
      * bulletsMin/Max): until the last one it reels back and bleeds; the last kills it (a
-     * crawler blows up). In the head (`head`), one is enough, and the head's gone. Fills `report`.
-     * `at`: where the bullet went in (RENDER space), if known.
+     * crawler blows up). In the head (`head`), one bullet is enough, and the head's gone; a melee blow there
+     * only hurts more, and is no headshot. In an arm or a leg (`part`) it does less, but can take it off. Fills `report`.
+     * `at`: where it went in (RENDER space), if known.
      */
-    shoot(handle: number, fromX: number, fromZ: number, ctx: ZombieContext, report: ZombieReport, head = false, hit: ZombieHit = DEFAULT_HIT, at?: THREE.Vector3): void {
+    shoot(handle: number, fromX: number, fromZ: number, ctx: ZombieContext, report: ZombieReport, head = false, hit: ZombieHit = DEFAULT_HIT, at?: THREE.Vector3, damage = 1, part = 0): void {
         const o = this.pool[handle];
         if (!o || !o.alive || o.state === 'dying') return;
-        const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1, light = LIGHTER[o.type] ?? 1;
+        const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1, nx = dx / d, nz = dz / d;
+        if (hit.melee && head) { head = false; damage *= MELEE_HEAD; part = 0; }
+        if (!this.jointed(o) || o.lost & (1 << part)) part = 0;
         // Where the bullet goes in: known for a shot from the eyes, else the near side of the chest.
         const bleed = () => report.wounds.push(at ? { x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d }
             : { x: o.x - (dx / d) * 0.2, y: o.y + chestHeight(o.type) * 0.9, z: o.z - (dz / d) * 0.2, dx: dx / d, dz: dz / d });
-        if (o.type === 'boss') { this.shootBoss(o, dx / d, dz / d, ctx, report, head); return; }
-        o.hp = head ? 0 : o.hp - 1;
-        if (o.hp > 0) {
+        if (hit.blunt) damage = Math.min(damage, Math.max(0, (o.hp - LEFT) / (o.type === 'boss' ? 1 : LESS[part] ?? 1)));
+        if (o.type === 'boss') { this.shootBoss(o, nx, nz, ctx, report, head, damage); return; }
+        o.hp = head ? 0 : o.hp - damage * (LESS[part] ?? 1);
+        if (o.hp > 1e-6) {
             // Wounded: knocked back a step, stops for a moment, snarls — and it's coming for you now.
             o.stagger = Math.max(o.stagger, hit.stagger);
             o.speed = 0;
             o.x += (dx / d) * hit.push; o.z += (dz / d) * hit.push;
             if (o.state === 'wander' || o.state === 'idle') this.startChase(o, ctx);
             bleed();
-            report.voices.push({ x: o.x, y: o.y + chestHeight(o.type), z: o.z, kind: 'snarl', type: o.type });
+            const off = this.cutInto(o, part, damage, hit), walked = !(o.lost & LEGS);
+            if (off) { this.sever(o, part, nx, nz, report); o.stagger = Math.max(o.stagger, 0.8); }
+            report.voices.push({ x: o.x, y: o.y + chestHeight(o.type), z: o.z, kind: off ? 'scream' : 'snarl', type: o.type });
+            // A leg gone from under it, or a heavy blow: down it goes. (Not on a tower's stairs.)
+            if (off && walked && o.lost & LEGS) { o.stagger = 0; this.topple(o); }
+            else if (hit.floors && !(o.type === 'crawler')) {
+                // Beaten senseless, it always goes down, and for longer; it still gets up in the end.
+                const out = !!hit.blunt && o.hp <= LEFT + 1e-6;
+                if (!walked || o.up) { if (out) o.stagger = Math.max(o.stagger, OUT_TIME * 0.6); }
+                else if (o.state === 'down') { if (out || o.out) { o.downTime = Math.min(o.downTime, o.time); o.out = true; } }
+                else if (out || this.rng() < hit.floors) { o.stagger = 0; this.topple(o, out); }
+                if (out && this.jointed(o)) report.knockouts++;
+            }
             return;
         }
-        if (head) {
-            const at = this.headOf(o, _head);
-            report.headshots.push({ x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d });
+        if (o.type === 'crawler') {
+            if (head) { const p = this.headOf(o, _head); report.headshots.push({ x: p.x, y: p.y, z: p.z, dx: nx, dz: nz, shot: true }); }
+            this.explode(o, ctx, report);
+            return;
         }
-        if (o.type === 'crawler') { this.explode(o, ctx, report); return; }
         if (!head) bleed();
-        if (!head && !hit.behead) { this.kill(o, ctx, (dx / d) * hit.throw * light, (dz / d) * hit.throw * light, hit.lift * light, report); this.scream(o, report); return; }
-        if (!head) { const at = this.headOf(o, _head); report.headshots.push({ x: at.x, y: at.y, z: at.z, dx: dx / d, dz: dz / d }); }
+        this.fell(o, nx, nz, ctx, report, head, hit, part, damage);
+    }
+
+    /** The blow that kills it, along (nx, nz): what comes off with it, and how it goes down. */
+    private fell(o: Zombie, nx: number, nz: number, ctx: ZombieContext, report: ZombieReport, head: boolean, hit: ZombieHit, part: number, damage: number): void {
+        const light = LIGHTER[o.type] ?? 1;
+        // A heavy blade takes the head off, or now and then an arm instead.
+        let off = !head && this.cutInto(o, part, damage, hit) ? part : 0, headOff = head;
+        if (!head && !part && hit.behead) {
+            const arms = [Part.armL, Part.armR].filter((a) => this.jointed(o) && !(o.lost & (1 << a)));
+            if (hit.melee && arms.length && this.rng() < 0.3) off = arms[Math.floor(this.rng() * arms.length)]; else headOff = true;
+        }
+        if (off) this.sever(o, off, nx, nz, report, 2 + hit.throw * 0.2);
+        if (!headOff) {
+            this.kill(o, ctx, nx * hit.throw * light, nz * hit.throw * light, hit.lift * light, report);
+            this.scream(o, report);
+            return;
+        }
+        if (hit.melee) { report.parts.push(this.loose(o, Part.head, nx * 1.8, nz * 1.8, 3.4)); o.cutHead = true; }
+        else { const p = this.headOf(o, _head); report.headshots.push({ x: p.x, y: p.y, z: p.z, dx: nx, dz: nz, shot: head }); }
         // Dropped where it stands: hardly thrown, and no scream without a mouth.
         o.headless = true;
-        this.kill(o, ctx, (dx / d) * Math.max(1.6, hit.throw * light * 0.75), (dz / d) * Math.max(1.6, hit.throw * light * 0.75), Math.max(0.3, hit.lift * light * 0.6), report);
+        this.kill(o, ctx, nx * Math.max(1.6, hit.throw * light * 0.75), nz * Math.max(1.6, hit.throw * light * 0.75), Math.max(0.3, hit.lift * light * 0.6), report);
         if (head) report.kills[report.kills.length - 1].head = true;
         report.hits.pop();
     }
 
     /**
-     * A bullet in the boss: it takes many (a headshot counts `boss.headshot`), barely flinches, and
-     * doesn't lose its head. Shooting it while it's busy doesn't interrupt it.
+     * A bullet or a blow in the boss: it takes many (a headshot counts `boss.headshot`), barely flinches, and
+     * doesn't lose its head or anything else. Shooting it while it's busy doesn't interrupt it.
      */
-    private shootBoss(o: Zombie, nx: number, nz: number, ctx: ZombieContext, report: ZombieReport, head: boolean): void {
+    private shootBoss(o: Zombie, nx: number, nz: number, ctx: ZombieContext, report: ZombieReport, head: boolean, damage: number): void {
         const b = this.cfg.boss;
-        o.hp -= head ? b.headshot : 1;
+        o.hp -= damage * (head ? b.headshot : 1);
         const at = head ? this.headOf(o, _head) : _head.set(o.x, o.y + chestHeight('boss'), o.z);
         if (o.hp > 0) {
             if (!o.act) o.stagger = Math.max(o.stagger, 0.12);
@@ -829,9 +1026,17 @@ export class ZombieManager {
                 if (o.hp > 0) { o.stagger = Math.max(o.stagger, 0.5); this.startChase(o, ctx); continue; }
             }
             const k = (1 - d / radius) * 12 + 4, nx = d > 0.01 ? dx / d : this.rng() - 0.5, nz = d > 0.01 ? dz / d : this.rng() - 0.5;
+            this.rip(o, nx, nz, 0.12 + 0.4 * (1 - d / radius), 3 + k * 0.4, report);
             this.kill(o, ctx, nx * k, nz * k, 3 + (1 - d / radius) * 6, report);
-            this.scream(o, report);
+            if (!o.headless) this.scream(o, report);
         }
+    }
+
+    /** Something tears at all of it at once (a blast, a fast car): each limb comes off with this `chance`, and the head now and then. */
+    private rip(o: Zombie, nx: number, nz: number, chance: number, force: number, report: ZombieReport): void {
+        if (!this.jointed(o)) return;
+        for (let part = 1; part <= 4; part++) if (this.rng() < chance) this.sever(o, part, nx, nz, report, force);
+        if (this.rng() < chance * 0.4) { report.parts.push(this.loose(o, Part.head, nx * force, nz * force, 3 + force * 0.35)); o.headless = o.cutHead = true; }
     }
 
     /**
@@ -1051,7 +1256,7 @@ export class ZombieManager {
             speedMul: 0.7 + this.rng() * 0.55, scale: 0.95 + this.rng() * 0.13,
             wanderYaw: this.rng() * Math.PI * 2, thinkTimer: 1 + this.rng() * 4,
             voiceTimer: 2 + this.rng() * 10,
-            hp: hpMin + Math.floor(this.rng() * (hpMax - hpMin + 1)),
+            hp: hpMin + this.rng() * (hpMax - hpMin),
             // The boss shows itself with a roar that calls the horde; it saves its charge for a little later.
             cdCall: 0, cdSlam: 0, cdCharge: type === 'boss' ? 6 : 0,
         });
@@ -1083,7 +1288,7 @@ export class ZombieManager {
      */
     private runs(z: Zombie, dist: number, night: number, pace: number): boolean {
         const c = this.cfg.runners, t = this.types[z.type];
-        if (!t.runSpeed || night <= 0.5 || (z.jam > 0 && dist < ZombieManager.CROWDING)) return false; // no running on the spot behind the others
+        if (!t.runSpeed || z.lost & LEGS || night <= 0.5 || (z.jam > 0 && dist < ZombieManager.CROWDING)) return false; // no running on the spot behind the others
         const share = Math.min(c.max, c.night + (pace - 1) * c.perPace);
         return z.reluctance < share && dist < c.distance * z.tempo * (z.clip === 'sprint' ? 1.5 : 1);
     }
@@ -1118,8 +1323,13 @@ export class ZombieManager {
         z.time += dt * this.playback(z);
         z.fromTime += dt;
         this.footfalls(z, before, dt, report);
+        this.pump(z, dt);
 
         if (z.state === 'dying') { this.fly(z, dt, ctx); return; }
+        if (z.state === 'down') {
+            if (!this.lie(z, dt)) { z.state = 'chase'; z.chaseTime = 0; this.setClip(z, 'run'); }
+            return;
+        }
         if (z.stagger > 0) { z.stagger -= dt; return; } // reeling from a bullet
         if (z.state === 'fuse') {
             z.fuse -= dt;
@@ -1171,6 +1381,7 @@ export class ZombieManager {
                 targetSpeed = Math.min(targetSpeed, (this.renderers.get(z.type)?.pace('run', z.gait) ?? Infinity) * MAX_PLAYBACK) * this.lurch(z);
                 this.setClip(z, 'run'); // the hunting shamble, arms out
             }
+            if (z.lost & LEGS) targetSpeed = this.crawlSpeed(z, night) * (ctx.pace ?? 1);
         } else if (z.state === 'attack') {
             targetYaw = Math.atan2(car.x - z.x, car.z - z.z);
             this.setClip(z, 'attack');
@@ -1183,7 +1394,7 @@ export class ZombieManager {
             }
             // The boss doesn't stand about or drift: it walks your way, hunting, until it spots you.
             if (z.type === 'boss' && z.calm <= 0) { z.state = 'wander'; z.wanderYaw = Math.atan2(car.x - z.x, car.z - z.z) + Math.sin(z.time * 0.4 + z.gen) * 0.35; }
-            if (z.state === 'wander') { targetYaw = z.wanderYaw; targetSpeed = t.walkSpeed * z.speedMul * this.lurch(z); }
+            if (z.state === 'wander') { targetYaw = z.wanderYaw; targetSpeed = z.lost & LEGS ? this.crawlSpeed(z, 0) * 0.7 : t.walkSpeed * z.speedMul * this.lurch(z); }
             this.setClip(z, z.state === 'wander' ? 'walk' : 'idle');
         }
 
@@ -1195,7 +1406,7 @@ export class ZombieManager {
 
         // Steer around tree trunks in the way, then turn at a limited rate and walk.
         const nearby = this.collectNearby(z);
-        const tower = this.towers.length ? this.atTower(z, car, dist) : null;
+        const tower = this.towers.length && !this.baitFor(z) ? this.atTower(z, car, dist) : null;
         if (tower) {
             targetYaw = tower.yaw;
             if (z.state === 'idle') { z.state = 'wander'; this.setClip(z, 'walk'); } // no standing about on the stairs
@@ -1242,6 +1453,16 @@ export class ZombieManager {
         this.keepOut(z, nearby);
         this.keepInTunnel(z, ctx);
         z.y = this.height(ctx.toWorldX(z.x), ctx.toWorldZ(z.z), z.y);
+        // Dragging a stump along: a trail of blood behind it.
+        if (z.lost & LEGS && (z.trail += z.speed * dt) > 0.9 && z.trail < 25) {
+            if (Math.floor(z.trail / 0.9) > Math.floor((z.trail - z.speed * dt) / 0.9)) this.smears.push({ x: z.x, z: z.z, yaw: z.yaw });
+        }
+    }
+
+    /** How fast one without its legs drags itself along (m/s): slower still with an arm gone too. */
+    private crawlSpeed(z: Zombie, night: number): number {
+        const c = this.cfg.limbs;
+        return (c.crawlDay + (c.crawlNight - c.crawlDay) * night) * z.speedMul * [0.35, 0.65, 1][armsOf(z)];
     }
 
     /** In a lake or a river: towards the nearest dry ground, quickly. */
@@ -1295,7 +1516,7 @@ export class ZombieManager {
             return go(Math.sin(a) * 5.2, Math.cos(a) * 5.2, Infinity);
         }
         const i = this.pool.indexOf(z);
-        if (!z.climb && dist < 16 && (z.type === 'man' || z.type === 'woman')
+        if (!z.climb && dist < 16 && !(z.lost & LEGS) && (z.type === 'man' || z.type === 'woman')
             && this.pool.reduce((n, o) => n + (o.alive && o.state !== 'dying' && (o.climb === t || o.up === t) ? 1 : 0), 0) < CLIMBERS) z.climb = t;
         if (z.climb) {
             const near = Math.hypot(off, me.z - STAIR_FOOT) < 3 ? CLIMB_SPEED : Infinity;
@@ -1321,7 +1542,7 @@ export class ZombieManager {
 
     /** The ground under a body: the terrain, or the stairs or cabin floor it lies on. */
     private under(z: Zombie, terrain: number): number {
-        const sunk = Math.max(0, z.deadTime - 5) * 0.6;
+        const sunk = Math.max(0, z.deadTime - this.cfg.bodies.seconds) * 0.6;
         for (const t of this.towers) {
             const l = toLocal(t, z.x, z.z, _me);
             if (isUp(l, z.y - t.y, 0.7 + sunk)) return Math.max(terrain, t.y + climbHeight(l.z));
@@ -1468,6 +1689,7 @@ export class ZombieManager {
                 const side = (this.rng() - 0.5) * 4, fwd = c.throwForward;
                 this.kill(z, ctx, car.vx * fwd + Math.cos(car.yaw) * side, car.vz * fwd - Math.sin(car.yaw) * side,
                     c.throwUp + closing * c.throwUpPerSpeed, report, by);
+                if (closing > c.limbs.tearSpeed) this.rip(z, car.vx / closing, car.vz / closing, 0.18, closing * 0.35, report);
                 sink.damage += c.killDamage * VehicleConfig.durability.ramDamageTaken;
                 sink.slowdown += c.killSlowdown;
                 return;
@@ -1477,17 +1699,18 @@ export class ZombieManager {
         }
         if (bystander) return; // it's clawing at the car it's after, not this one
         if (z.type === 'dog') { this.dogBite(z, ci, car, gap, carSpeed, sink, report); return; }
-        // Close to a slow truck: attack it.
-        if (t.grabs && z.state === 'chase' && gap < c.attackRange && carSpeed < c.attackMaxCarSpeed && this.grabbers < c.maxGrabbers) {
+        // Close to a slow truck: attack it. Without arms it can only bite: right up close, and not a car.
+        const arms = armsOf(z), range = arms ? c.attackRange : c.attackRange * c.limbs.biteRange;
+        if (t.grabs && z.state === 'chase' && (arms || car.foot) && gap < range && carSpeed < c.attackMaxCarSpeed && this.grabbers < c.maxGrabbers) {
             z.state = 'attack';
             this.grabbers++;
         }
         if (z.state === 'attack') {
-            if (gap > c.attackRange + 0.6 || carSpeed > c.shakeOffSpeed) z.state = 'chase';
+            if (gap > range + 0.6 || (!arms && !car.foot) || carSpeed > c.shakeOffSpeed) z.state = 'chase';
             else {
-                sink.damage += c.attackDamagePerSecond * t.clawMultiplier * dt;
+                sink.damage += c.attackDamagePerSecond * t.clawMultiplier * [c.limbs.bite, c.limbs.oneArm, 1][arms] * dt;
                 sink.attackers++;
-                sink.contacts.push({ x: z.x, z: z.z, grab: true, phase: z.speedMul * 7 });
+                if (arms) sink.contacts.push({ x: z.x, z: z.z, grab: true, phase: z.speedMul * 7 });
             }
         }
     }
@@ -1636,6 +1859,16 @@ export class ZombieManager {
         z.actTime += dt;
         z.biteTimer -= dt;
         const side = z.gait & 1 ? 1 : -1;
+        const bait = this.baitFor(z);
+        if (bait) {
+            // Each at its own side of the bone, nose to it.
+            const a = z.gen * 2.4, r = 0.75, x = bait.x + Math.sin(a) * r, zz = bait.z + Math.cos(a) * r, far = Math.hypot(x - z.x, zz - z.z);
+            z.act = '';
+            z.biteTimer = Math.max(z.biteTimer, 0.8); // (a moment to turn round again when it's gone)
+            if (far < 0.5 || (far < 1.1 && z.clip === 'attack')) { this.setClip(z, 'attack'); return [Math.atan2(bait.x - z.x, bait.z - z.z), 0]; }
+            this.setClip(z, 'sprint');
+            return [Math.atan2(x - z.x, zz - z.z), t.runSpeed * pace * Math.min(1, 0.25 + far / 4)];
+        }
         const away = Math.atan2(z.x - car.x, z.z - car.z), toYaw = away + Math.PI;
         const gallop = t.runSpeed * (0.85 + 0.15 * z.speedMul) * pace;
         if (z.act === 'retreat') {
@@ -1658,10 +1891,23 @@ export class ZombieManager {
         return [Math.atan2(car.x + car.vx * lead - z.x, car.z + car.vz * lead - z.z), gallop];
     }
 
+    /** The bone this dog goes for, as soon as it is thrown: the nearest one it can smell. */
+    private baitFor(z: Zombie): Bait | null {
+        let best: Bait | null = null, near = GameplayConfig.bones.smell;
+        if (z.type === 'dog') for (const b of this.baits) {
+            const d = Math.hypot(b.x - z.x, b.z - z.z);
+            if (d < near) { near = d; best = b; }
+        }
+        return best;
+    }
+
+    /** Is a dog at this bone? */
+    chewing(b: Bait): boolean { return this.pool.some((z) => z.alive && z.type === 'dog' && z.state !== 'dying' && Math.hypot(z.x - b.x, z.z - b.z) < 1.8); }
+
     /** A dog close enough bites (once, then backs off): `dogs.bite` of your health on foot, a scratch on a slow truck. Never grabs. */
     private dogBite(z: Zombie, ci: number, car: ZombieTarget, gap: number, carSpeed: number, sink: CarHits, report: ZombieReport): void {
         const d = this.cfg.dogs, c = this.cfg;
-        if (z.state !== 'chase' || z.act === 'retreat' || z.biteTimer > 0 || gap > d.biteRange || car.safe) return;
+        if (z.state !== 'chase' || z.act === 'retreat' || z.biteTimer > 0 || this.baitFor(z) || gap > d.biteRange || car.safe) return;
         if (!car.foot && carSpeed > c.attackMaxCarSpeed) return;
         z.act = 'retreat'; z.actTime = 0; z.speed = 0;
         z.biteTimer = d.biteEvery * (0.8 + 0.4 * this.rng());
@@ -1674,11 +1920,13 @@ export class ZombieManager {
 
     /** A man or woman dies: thrown with velocity (vx, vy, vz), falls, lies there, sinks away. */
     private kill(z: Zombie, ctx: ZombieContext, vx: number, vz: number, vy: number, report: ZombieReport, by?: number, byBoss = false): void {
+        // On the ground already: it dies there, as it lies.
+        z.lay = !!(z.lost & LEGS && z.clip === 'crawl') || (z.state === 'down' && z.downTime > 0.5);
         z.state = 'dying';
         z.deadTime = 0;
         // Hit square in the back → falls on its face; from anywhere else → it's thrown onto its back (see fly).
         const forward = Math.sin(z.yaw) * vx + Math.cos(z.yaw) * vz > 0.6 * Math.hypot(vx, vz);
-        this.setClip(z, forward ? 'fallForward' : 'fallBack', true);
+        if (!z.lay) this.setClip(z, forward ? 'fallForward' : 'fallBack', true);
         z.vx = vx; z.vz = vz; z.vy = vy;
         report.kills.push({ x: ctx.toWorldX(z.x), y: z.y, z: ctx.toWorldZ(z.z), type: z.type, car: by, ...(byBoss ? { byBoss } : {}) });
         z.act = '';
@@ -1703,9 +1951,12 @@ export class ZombieManager {
      * keep it sliding downhill. Lies there, sinks away.
      */
     private fly(z: Zombie, dt: number, ctx: ZombieContext): void {
+        const lies = this.cfg.bodies.seconds;
         z.deadTime += dt;
+        // Come to rest: nothing more to work out until it sinks.
+        if (z.deadTime > 5 && z.deadTime < lies && !z.vx && !z.vy && !z.vz) return;
         // The hit spins it round to face where it came from, so it goes over backwards, away from you.
-        if (z.clip === 'fallBack' && BODY_SPINS[z.type] && z.deadTime < 0.35 && Math.hypot(z.vx, z.vz) > 0.8) z.yaw += wrap(Math.atan2(-z.vx, -z.vz) - z.yaw) * Math.min(1, dt * 14);
+        if (z.clip === 'fallBack' && !z.lay && BODY_SPINS[z.type] && z.deadTime < 0.35 && Math.hypot(z.vx, z.vz) > 0.8) z.yaw += wrap(Math.atan2(-z.vx, -z.vz) - z.yaw) * Math.min(1, dt * 14);
         // Without a head the pool forms at the neck, once the body has dropped.
         if (z.headless && z.deadTime >= NECK_DOWN && z.deadTime - dt < NECK_DOWN) z.justLanded = true;
         if (z.headless && z.deadTime < SPURT_TIME) {
@@ -1748,14 +1999,28 @@ export class ZombieManager {
             const slide = Math.hypot(z.vx, z.vz);
             z.trail += slide * dt;
             if (slide > 0.8 && z.trail > 0.7) { z.trail = 0; this.smears.push({ x: z.x, z: z.z, yaw: Math.atan2(z.vx, z.vz) }); }
-            z.y = ground - Math.max(0, z.deadTime - 5) * 0.6; // after 5 s, sink into the ground
+            z.y = ground - Math.max(0, z.deadTime - lies) * 0.6; // in the end, sink into the ground
         }
-        if (z.deadTime > 7) z.alive = false;
+        if (z.deadTime > lies + SINK_TIME) z.alive = false;
+    }
+
+    /** Too many bodies, or no room for new zombies: the one that has lain there longest sinks away now. */
+    private clearBodies(): void {
+        const { seconds, most, room } = this.cfg.bodies;
+        let bodies = 0, sinking = 0, free = 0, oldest: Zombie | null = null;
+        for (const z of this.pool) {
+            if (!z.alive) { free++; continue; }
+            if (z.state !== 'dying') continue;
+            if (z.deadTime > seconds) { sinking++; continue; }
+            bodies++;
+            if (z.deadTime > 5 && z.deadTime > (oldest?.deadTime ?? 0)) oldest = z;
+        }
+        if (oldest && (bodies > most || free + sinking < room)) oldest.deadTime = seconds;
     }
 
     /** Now and then a zombie makes a noise: snarls while chasing, groans otherwise. Only nearby ones. */
     private voice(z: Zombie, dt: number, dist: number, report: ZombieReport): void {
-        if (z.state === 'dying' || z.state === 'fuse') return;
+        if (z.state === 'dying' || z.state === 'fuse' || z.state === 'down') return;
         z.voiceTimer -= dt;
         if (z.voiceTimer > 0) return;
         const chasing = z.state === 'chase' || z.state === 'attack';
@@ -1795,6 +2060,7 @@ export class ZombieManager {
     }
 
     private setClip(z: Zombie, clip: ClipName, restart = false): void {
+        if (z.lost & LEGS && z.state !== 'down' && z.state !== 'dying') clip = 'crawl';
         if (z.clip === clip && !restart) return;
         z.fromClip = z.clip;
         z.fromTime = z.time;
@@ -1820,7 +2086,10 @@ export class ZombieManager {
 
     /** How fast to play the current clip: walks keep step with the ground, so feet don't slide. */
     private playback(z: Zombie): number {
-        if (z.clip !== 'walk' && z.clip !== 'run' && z.clip !== 'sprint') return z.tempo;
+        if (z.clip === 'crawl') {
+            if (z.state === 'dying') return 0;
+            if (z.state === 'attack') return 1.6;
+        } else if (z.clip !== 'walk' && z.clip !== 'run' && z.clip !== 'sprint') return z.tempo;
         const pace = this.renderers.get(z.type)?.pace(z.clip, z.gait) ?? this.types[z.type].walkSpeed;
         return Math.min(MAX_PLAYBACK * 1.2, Math.max(0.35, z.speed / pace));
     }
@@ -1846,7 +2115,7 @@ export class ZombieManager {
             }
             _scale.setScalar(z.scale);
             _mat.compose(_pos, _quat, _scale);
-            r.set(n, _mat, z.tint, z.clip, z.time, z.gait, z.fromClip, z.fromTime, z.fade, z.headless);
+            r.set(n, _mat, z.tint, z.clip, z.time, z.gait, z.fromClip, z.fromTime, z.fade, goneMask(z.headless, z.lost), this.gore ? 1 - Math.max(0, z.hp / Math.max(1, z.maxHp)) : 0);
             counts.set(z.type, n + 1);
         }
         for (const [t, r] of this.renderers) r.commit(counts.get(t) ?? 0);
@@ -1854,7 +2123,7 @@ export class ZombieManager {
 }
 
 export function emptyReport(smears: ZombieReport['smears'] = []): ZombieReport {
-    return { kills: [], damage: 0, slowdown: 0, attackers: 0, hits: [], wounds: [], headshots: [], spurts: [], landings: [], smears, contacts: [], voices: [], explosions: [], others: [],
+    return { kills: [], damage: 0, slowdown: 0, attackers: 0, hits: [], wounds: [], headshots: [], parts: [], knockouts: 0, spurts: [], landings: [], smears, contacts: [], voices: [], explosions: [], others: [],
         bites: 0, blows: [], arrivals: [], quakes: [], stomps: [] };
 }
 
@@ -1863,7 +2132,8 @@ function blank(): Zombie {
         alive: false, type: 'woman', state: 'wander', x: 0, y: 0, z: 0, yaw: 0, speed: 0, speedMul: 1, scale: 1, gait: 0, tempo: 1, reluctance: 1, px: 0, pz: 0, went: 0, jam: 0,
         tint: new THREE.Color(1, 1, 1), clip: 'idle', time: 0, fromClip: 'idle', fromTime: 0, fade: 1,
         wanderYaw: 0, thinkTimer: 0, vx: 0, vy: 0, vz: 0, deadTime: 0, pending: 0,
-        voiceTimer: 0, landed: false, justLanded: false, trail: 0, chaseTime: 0, calm: 0, fuse: 0, hp: 1, stagger: 0, headless: false,
+        voiceTimer: 0, landed: false, justLanded: false, trail: 0, chaseTime: 0, calm: 0, fuse: 0, hp: 1, stagger: 0, headless: false, out: false,
+        lost: 0, limbs: [1, 1, 1, 1], stump: 0, stumpTime: 0, cutHead: false, downTime: 0, lay: false,
         gen: 0, tx: 0, ty: 0, tz: 0, tyaw: 0,
         maxHp: 1, act: '', actTime: 0, actYaw: 0, ax: 0, az: 0, struck: false, cdCharge: 0, cdSlam: 0, cdCall: 0, biteTimer: 0, pack: 0,
         stompTime: 9, stompSide: 1,
@@ -1875,7 +2145,7 @@ function blank(): Zombie {
 /** What a guest can tell from the clip the host plays. */
 function stateOfClip(clip: ClipName): ZState {
     if (clip === 'fallBack' || clip === 'fallForward') return 'dying';
-    if (clip === 'run' || clip === 'sprint' || clip === 'roar') return 'chase';
+    if (clip === 'run' || clip === 'sprint' || clip === 'roar' || clip === 'crawl') return 'chase';
     if (clip === 'attack') return 'attack';
     return clip === 'idle' ? 'idle' : 'wander';
 }
@@ -1920,10 +2190,34 @@ const VOICE_HEIGHT: Record<ZombieType, number> = { woman: 1.6, man: 1.6, crawler
 /** How wide (radius) and tall each kind is for a bullet (m); a little generous. */
 const BODY: Record<ZombieType, [number, number]> = { woman: [0.38, 1.85], man: [0.4, 1.95], crawler: [0.6, 0.75], dog: [0.45, 0.9], boss: [0.85, 2.7] };
 
+/** …and one that's lying or crawling: long and low. */
+const LYING: [number, number] = [0.75, 0.6];
+/** Flat on the ground, or on its way there? */
+function low(z: Zombie): boolean { return !!(z.lost & LEGS) || (z.state === 'down' && z.downTime > 0.5); }
+/** How many arms it still has. */
+function armsOf(z: Zombie): 0 | 1 | 2 { return (z.lost & ARMS) === ARMS ? 0 : z.lost & ARMS ? 1 : 2; }
+/** A hit in an arm or a leg takes this share of what it would in the body; a melee blow to the head this much more. */
+const LESS: Partial<Record<number, number>> = { 1: 0.5, 2: 0.5, 3: 0.6, 4: 0.6 };
+const MELEE_HEAD = 1.3;
+
+/** What a ray meets: a zombie, how far off (m), and where on it (`part`: see Part; 0 the body or the head). */
+export interface ZombieAim { handle: number; distance: number; head: boolean; part: number }
+
+/** How near a ray (`dir` unit length) passes to the line from `a` to `b`, and how far along the ray that is. */
+function raySegment(from: THREE.Vector3, dir: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): { off: number; along: number } {
+    _ab.subVectors(b, a); _ao.subVectors(a, from);
+    const e = _ab.dot(_ab), f = _ab.dot(dir), g = _ab.dot(_ao), d = _ao.dot(dir), n = e - f * f;
+    const s = Math.min(1, Math.max(0, n > 1e-9 ? (f * d - g) / n : 0)), along = d + s * f;
+    return { along, off: _near.copy(a).addScaledVector(_ab, s).sub(from).addScaledVector(dir, -along).length() };
+}
+const _ab = new THREE.Vector3(), _ao = new THREE.Vector3(), _near = new THREE.Vector3();
+const _limb = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], _bone = new THREE.Matrix4(), _m2 = new THREE.Matrix4();
+
 /** How fast it can turn (rad/s). A charging boss hardly can: that's how you dodge it. */
 function turnRate(z: Zombie): number {
     if (z.type === 'boss') return z.act === 'charge' ? 0.4 : 1.5;
     if (z.type === 'dog') return 5;
+    if (z.lost & LEGS) return 1.4;
     return z.type === 'crawler' ? 1.2 : z.clip === 'sprint' ? 3.2 : 2;
 }
 

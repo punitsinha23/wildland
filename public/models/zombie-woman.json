@@ -4,7 +4,7 @@
  "bones": 52,
  "animTexture": {
   "width": 156,
-  "height": 946,
+  "height": 1100,
   "format": "RGBA half float"
  },
  "height": 1.84,
@@ -217,6 +217,15 @@
    "fps": 30,
    "duration": 1.1666666269302368,
    "loop": false
+  },
+  {
+   "name": "crawl",
+   "start": 946,
+   "frames": 154,
+   "fps": 30,
+   "duration": 5.133333206176758,
+   "loop": true,
+   "pace": 0.5
   }
  ],
  "layout": {
@@ -252,7 +261,7 @@
   },
   "anim": {
    "offset": 381608,
-   "length": 590304,
+   "length": 686400,
    "type": "Uint16Array"
   }
  }

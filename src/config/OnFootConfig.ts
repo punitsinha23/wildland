@@ -1,3 +1,4 @@
+import { MeleeWeapons, RAISED, type MeleeWeapon } from '@/config/MeleeConfig';
 import { AMMO_FOR_KIND, type AmmoType } from '@/config/Ammo';
 import { FoundWeapons, type FoundWeaponId, type PackWeapon } from '@/config/FoundWeapons';
 /** Getting out of the car: walking, the guns in your hands, and what zombies do to a person. */
@@ -8,6 +9,14 @@ export type FootGunId = 'm4' | 'pistol' | FoundGunId;
 export const FOUND_GUN_IDS = Object.keys(FoundWeapons) as readonly FoundGunId[];
 /** Every gun, in the order you switch through them (friends' screens get a gun as its place in this list: only add at the end). */
 export const FOOT_GUN_IDS: readonly FootGunId[] = ['m4', 'pistol', ...FOUND_GUN_IDS];
+/** The found weapons that are swung, not fired: they have their own slot (see Firearms), not a box in the bag. */
+export const MELEE_IDS = FOUND_GUN_IDS.filter((id) => FoundWeapons[id].kind === 'melee');
+/** Anything that can be left on the ground and picked up again: all but the pistol, which stays with you. */
+export type LooseGunId = Exclude<FootGunId, 'pistol'>;
+export function isLooseGun(v: unknown): v is LooseGunId { return v === 'm4' || isFoundGun(v); }
+export function isMelee(v: unknown): v is FoundGunId { return (MELEE_IDS as readonly unknown[]).includes(v); }
+/** What everyone has on them from the start. */
+export const FIRST_MELEE: FoundGunId = 'knife';
 export function isFoundGun(v: unknown): v is FoundGunId { return (FOUND_GUN_IDS as readonly unknown[]).includes(v); }
 
 /**
@@ -43,9 +52,13 @@ export type ShotCut = 'rifle' | 'pistol' | 'ak47' | 'scar' | 'g36' | 'semi' | 'g
 /**
  * What one bullet's worth of a hit does to a zombie that lives through it: shoved back `push` m and
  * stopped for `stagger` s; and to one it kills: thrown `throw` m/s away and `lift` m/s up. `pierce`:
- * how many more zombies behind the first the bullet goes on through. `behead`: whatever it kills loses its head.
+ * how many more zombies behind the first the bullet goes on through. `behead`: whatever it kills loses its head (or an arm).
+ * `sever`: how well it takes arms and legs off, × its damage (none given: `zombies.limbs.sever`; 0: never).
+ * `floors`: how often it knocks one that lives through it off its feet (0 … 1). `melee`: a blow, not a shot:
+ * to the head it only hurts more, and never counts as a headshot. `blunt`: it can't kill: it beats them senseless, and
+ * they get up again after a while, unless something sharp or a bullet finishes them.
  */
-export interface ZombieHit { push: number; stagger: number; throw: number; lift: number; pierce?: number; behead?: boolean }
+export interface ZombieHit { push: number; stagger: number; throw: number; lift: number; pierce?: number; behead?: boolean; sever?: number; floors?: number; melee?: boolean; blunt?: boolean }
 export const DEFAULT_HIT: ZombieHit = { push: 0.25, stagger: 0.35, throw: 6, lift: 2.8 };
 
 export interface GunRecoil {
@@ -80,12 +93,15 @@ export interface FootGun {
     /** A found weapon: where the middle of its grip goes in the hands' model, how it's turned there (radians) and how much bigger it's drawn. */
     at?: [number, number, number];
     turn?: [number, number, number];
+    /** Melee: how it's swung, and where the hand is on it (model units). */
+    swing?: MeleeWeapon;
+    grip?: [number, number, number];
     size?: number;
     /** Swung, not fired: no ammo, no noise, and `range` is how far it reaches from the eyes. */
     melee?: boolean;
     /** Shots per second while the trigger is held. */
     fireRate: number;
-    /** Bullets' worth of damage per hit (a zombie takes 2–3). */
+    /** Damage per hit: 1 is an M4 bullet, and a zombie takes 4–6 of those in the body (see zombies.bulletsMin). */
     damage: number;
     range: number;
     reloadSeconds: number;
@@ -137,9 +153,8 @@ const BaseGuns: Record<'m4' | 'pistol', FootGun> = {
 };
 
 /** Where a found weapon's grip goes in the hands of the M4 and of the pistol (model units). */
+/** (Melee weapons: `choke` further up the handle than that, see MeleeWeapons.) */
 const IN_M4: [number, number, number] = [-0.06, 1.355, 0.042], IN_PISTOL: [number, number, number] = [0, -3, 0.5];
-/** A blade or a bat is held up, leaning this far back from straight ahead (radians). */
-const RAISED = 0.95;
 
 type Stats = Pick<FootGun, 'name' | 'magazine' | 'rounds' | 'fireRate' | 'damage' | 'range' | 'reloadSeconds' | 'sound' | 'recoil'> & Partial<Pick<FootGun, 'pellets' | 'hit'>> & {
     /** Its sights; a sniper's own scope: `long` with how much closer it brings things. */
@@ -152,12 +167,14 @@ type Stats = Pick<FootGun, 'name' | 'magazine' | 'rounds' | 'fireRate' | 'damage
 function found(id: FoundGunId, { view = [0.01, 0], sight: kind, ...stats }: Stats): FootGun {
     const pack: PackWeapon = FoundWeapons[id], melee = pack.kind === 'melee', size = pack.size ?? 1;
     const rig = melee || pack.kind === 'smg' || pack.kind === 'pistol' || id === 'sawnoff' ? 'pistol' : 'm4';
-    const b = BaseGuns[rig], at = rig === 'm4' ? IN_M4 : IN_PISTOL;
+    const swing: MeleeWeapon | undefined = melee ? MeleeWeapons[id as keyof typeof MeleeWeapons] : undefined, down = (swing?.choke ?? 0) / BaseGuns[rig].scale;
+    const b = BaseGuns[rig], hold = rig === 'm4' ? IN_M4 : IN_PISTOL;
+    const at: [number, number, number] = [hold[0], hold[1] - down * Math.sin(RAISED), hold[2] - down * Math.cos(RAISED)];
     const [gx, gy] = pack.grip, sight = pack.sight ?? [gx, gy];
     // From the grip: cm in the pack → units in the hands' model.
     const out = (up: number, ahead: number): [number, number, number] => [at[0], at[1] + (up * size) / 100 / b.scale, at[2] + (ahead * size) / 100 / b.scale];
     return {
-        ...b, ...stats, id, at, size, melee, unlimited: melee,
+        ...b, ...stats, id, at, size, melee, unlimited: melee, swing, grip: hold,
         ammo: AMMO_FOR_KIND[pack.kind], rounds: melee ? 0 : 1, // one round of its own kind a shot
         optic: typeof kind === 'number' ? { kind: 'long', zoom: kind, spread: 0.02 } : optic(kind),
         turn: melee ? [-RAISED, 0, pack.flat ? Math.PI / 2 : 0] : [0, 0, 0],
@@ -189,55 +206,67 @@ const HITS = {
     /** A stream of them: what it hits can't come on. */
     pinning: { push: 0.3, stagger: 0.7, throw: 6, lift: 2.8 },
     /** A marksman's round goes through one zombie into the next. */
-    marksman: { push: 0.6, stagger: 0.6, throw: 7, lift: 3, pierce: 1 },
-    /** A hand cannon: knocked off its feet. */
-    magnum: { push: 1.1, stagger: 1, throw: 8, lift: 3.1 },
-    /** Per pellet: together they stop it dead and throw it across the street. */
-    buckshot: { push: 0.3, stagger: 0.5, throw: 9, lift: 3.2 },
-    sniper: { push: 0.8, stagger: 0.8, throw: 8, lift: 3, pierce: 2 },
+    marksman: { push: 0.6, stagger: 0.6, throw: 7, lift: 3, pierce: 1, sever: 1 },
+    /** A hand cannon: knocked off its feet, more often than not. */
+    magnum: { push: 1.1, stagger: 1, throw: 8, lift: 3.1, floors: 0.55, sever: 1 },
+    /** Per pellet: together they stop it dead, and take off what they hit. */
+    buckshot: { push: 0.3, stagger: 0.5, throw: 9, lift: 3.2, floors: 0.12, sever: 1.4 },
+    sniper: { push: 0.8, stagger: 0.8, throw: 8, lift: 3, pierce: 2, sever: 1.2 },
     /** Through a whole line of them, and what it kills comes apart. */
-    antiMaterial: { push: 1.5, stagger: 1.2, throw: 9, lift: 2.6, pierce: 4, behead: true },
-    blunt: { push: 1.2, stagger: 1, throw: 5, lift: 1.6 },
-    blade: { push: 0.3, stagger: 0.6, throw: 2, lift: 0.8 },
-    heavyBlade: { push: 0.5, stagger: 0.8, throw: 2.5, lift: 0.8, behead: true },
+    antiMaterial: { push: 1.5, stagger: 1.2, throw: 9, lift: 2.6, pierce: 4, behead: true, sever: 2 },
+    /** Short and hard: it reels, and now and then goes down. Nothing comes off. */
+    knock: { melee: true, blunt: true, push: 0.6, stagger: 0.8, throw: 4.5, lift: 1.5, sever: 0, floors: 0.5 },
+    rap: { melee: true, blunt: true, push: 0.35, stagger: 0.6, throw: 4, lift: 1.4, sever: 0, floors: 0.2 },
+    /** Both hands and the whole body behind it: flat on its back. */
+    swung: { melee: true, blunt: true, push: 1.8, stagger: 1.2, throw: 7.5, lift: 2.3, sever: 0, floors: 0.8 },
+    spade: { melee: true, blunt: true, push: 1.4, stagger: 1, throw: 5.5, lift: 1.8, sever: 0, floors: 0.7 },
+    knife: { melee: true, push: 0.15, stagger: 0.45, throw: 2, lift: 0.8, sever: 0.5 },
+    /** Made for taking limbs off: an arm a stroke. */
+    machete: { melee: true, push: 0.3, stagger: 0.6, throw: 2, lift: 0.8, sever: 1.5, behead: true },
+    sword: { melee: true, push: 0.2, stagger: 0.6, throw: 2, lift: 0.8, sever: 2, behead: true },
+    axe: { melee: true, push: 0.6, stagger: 0.9, throw: 2.5, lift: 0.8, sever: 2, behead: true },
+    /** Straight in, up to the handle: it hurts more than it cuts. */
+    pick: { melee: true, push: 0.3, stagger: 1.2, throw: 2, lift: 0.8, sever: 0.7, floors: 0.4 },
 } satisfies Record<string, ZombieHit>;
 
 const FOUND: Record<FoundGunId, Stats> = {
     // Assault rifles. The AK hits twice as hard as the M4, slower and harder to hold on target.
-    ak47: { name: 'AK-47', sight: 'dot', magazine: 30, rounds: 1, fireRate: 7, damage: 2, range: 90, reloadSeconds: 2.8, sound: { cut: 'ak47' }, hit: HITS.rifle, recoil: kick(1.6, { ...RIFLE, perShot: 0.007 }) },
-    an94: { name: 'AN-94', sight: 'x3', magazine: 30, rounds: 1, fireRate: 6, damage: 2, range: 110, reloadSeconds: 2.6, sound: { cut: 'ak47', pitch: 0.92 }, hit: HITS.rifle, recoil: kick(1.1, { ...RIFLE, base: 0.003, perShot: 0.004 }) },
-    scarl: { name: 'SCAR-L', sight: 'holo', magazine: 30, rounds: 1, fireRate: 11, damage: 1, range: 100, reloadSeconds: 2.4, sound: { cut: 'scar' }, recoil: kick(0.9, { ...RIFLE, perShot: 0.004 }), view: [0.035, 0.01] },
+    ak47: { name: 'AK-47', sight: 'dot', magazine: 30, rounds: 1, fireRate: 7, damage: 1.7, range: 90, reloadSeconds: 2.8, sound: { cut: 'ak47' }, hit: HITS.rifle, recoil: kick(1.6, { ...RIFLE, perShot: 0.007 }) },
+    an94: { name: 'AN-94', sight: 'x3', magazine: 30, rounds: 1, fireRate: 6, damage: 1.5, range: 110, reloadSeconds: 2.6, sound: { cut: 'ak47', pitch: 0.92 }, hit: HITS.rifle, recoil: kick(1.1, { ...RIFLE, base: 0.003, perShot: 0.004 }) },
+    scarl: { name: 'SCAR-L', sight: 'holo', magazine: 30, rounds: 1, fireRate: 11, damage: 1.1, range: 100, reloadSeconds: 2.4, sound: { cut: 'scar' }, recoil: kick(0.9, { ...RIFLE, perShot: 0.004 }), view: [0.035, 0.01] },
     g36: { name: 'G36', sight: 'x3', magazine: 30, rounds: 1, fireRate: 9.5, damage: 1, range: 130, reloadSeconds: 2.3, sound: { cut: 'g36' }, recoil: kick(0.6, { ...RIFLE, base: 0.002, perShot: 0.002 }), view: [0.055, 0.04] },
     m14: { name: 'M14', sight: 'x4', magazine: 20, rounds: 1, fireRate: 3.5, damage: 3, range: 170, reloadSeconds: 2.8, sound: { cut: 'semi', pitch: 0.82, far: true }, hit: HITS.marksman, recoil: kick(2.4, { ...RIFLE, base: 0.002, perShot: 0.01 }) },
-    groza: { name: 'Groza', sight: 'holo', magazine: 30, rounds: 1, fireRate: 10, damage: 2, range: 60, reloadSeconds: 3, sound: { cut: 'groza' }, hit: HITS.pinning, recoil: kick(1.8, { ...RIFLE, base: 0.007 }), view: [0.075, 0.07, 0.02] },
-    m249: { name: 'M249', sight: 'holo', magazine: 100, rounds: 1, fireRate: 11, damage: 2, range: 100, reloadSeconds: 5.5, sound: { cut: 'mg', far: true }, hit: HITS.pinning, recoil: kick(1.5, { ...RIFLE, base: 0.012, moving: 0.035, max: 0.07 }), view: [0.04, 0.03] },
+    groza: { name: 'Groza', sight: 'holo', magazine: 30, rounds: 1, fireRate: 10, damage: 1.4, range: 60, reloadSeconds: 3, sound: { cut: 'groza' }, hit: HITS.pinning, recoil: kick(1.8, { ...RIFLE, base: 0.007 }), view: [0.075, 0.07, 0.02] },
+    m249: { name: 'M249', sight: 'holo', magazine: 100, rounds: 1, fireRate: 11, damage: 1.5, range: 100, reloadSeconds: 5.5, sound: { cut: 'mg', far: true }, hit: HITS.pinning, recoil: kick(1.5, { ...RIFLE, base: 0.012, moving: 0.035, max: 0.07 }), view: [0.04, 0.03] },
     // Empties itself in two seconds: close up only.
-    uzi: { name: 'Mini Uzi', sight: 'dot', magazine: 32, rounds: 1, fireRate: 15, damage: 1, range: 45, reloadSeconds: 1.7, sound: { cut: 'uzi' }, recoil: kick(0.85, { base: 0.012, perShot: 0.005, max: 0.06, moving: 0.006, settle: 7 }), view: [0.035, 0.07] },
+    uzi: { name: 'Mini Uzi', sight: 'dot', magazine: 32, rounds: 1, fireRate: 15, damage: 0.7, range: 45, reloadSeconds: 1.7, sound: { cut: 'uzi' }, recoil: kick(0.85, { base: 0.012, perShot: 0.005, max: 0.06, moving: 0.006, settle: 7 }), view: [0.035, 0.07] },
     // Pistols: quick to reload and steady on the move.
-    g18: { name: 'Glock 18', sight: 'dot', magazine: 17, rounds: 1, fireRate: 13, damage: 1, range: 40, reloadSeconds: 1.4, sound: { cut: 'smg', pitch: 1.1 }, recoil: kick(1.1, { ...PISTOL, base: 0.01, perShot: 0.006 }) },
-    m9: { name: 'M9', sight: 'iron', magazine: 15, rounds: 1, fireRate: 4.5, damage: 2, range: 60, reloadSeconds: 1.5, sound: { cut: 'semi', pitch: 1.12 }, recoil: kick(2, PISTOL, { recover: 0.85 }) },
-    deagle: { name: 'Desert Eagle', sight: 'holo', magazine: 7, rounds: 1, fireRate: 2.6, damage: 4, range: 70, reloadSeconds: 1.7, sound: { cut: 'handgun', pitch: 0.85, far: true }, hit: HITS.magnum, recoil: kick(4.5, PISTOL, { ...ONE_SHOT, back: 0.06, tilt: 0.26 }) },
-    revolver: { name: 'Revolver', sight: 'iron', magazine: 6, rounds: 1, fireRate: 2, damage: 5, range: 80, reloadSeconds: 2.8, sound: { cut: 'handgun', pitch: 0.75, far: true }, hit: HITS.magnum, recoil: kick(5, PISTOL, { ...ONE_SHOT, back: 0.06, tilt: 0.3 }) },
+    g18: { name: 'Glock 18', sight: 'dot', magazine: 17, rounds: 1, fireRate: 13, damage: 0.8, range: 40, reloadSeconds: 1.4, sound: { cut: 'smg', pitch: 1.1 }, recoil: kick(1.1, { ...PISTOL, base: 0.01, perShot: 0.006 }) },
+    m9: { name: 'M9', sight: 'iron', magazine: 15, rounds: 1, fireRate: 4.5, damage: 1.4, range: 60, reloadSeconds: 1.5, sound: { cut: 'semi', pitch: 1.12 }, recoil: kick(2, PISTOL, { recover: 0.85 }) },
+    deagle: { name: 'Desert Eagle', sight: 'holo', magazine: 7, rounds: 1, fireRate: 2.6, damage: 3.2, range: 70, reloadSeconds: 1.7, sound: { cut: 'handgun', pitch: 0.85, far: true }, hit: HITS.magnum, recoil: kick(4.5, PISTOL, { ...ONE_SHOT, back: 0.06, tilt: 0.26 }) },
+    revolver: { name: 'Revolver', sight: 'iron', magazine: 6, rounds: 1, fireRate: 2, damage: 4, range: 80, reloadSeconds: 2.8, sound: { cut: 'handgun', pitch: 0.75, far: true }, hit: HITS.magnum, recoil: kick(5, PISTOL, { ...ONE_SHOT, back: 0.06, tilt: 0.3 }) },
     // A handful of pellets: clears what's in front of you, useless across a field.
-    shotgun: { name: 'M1014 shotgun', sight: 'holo', magazine: 7, rounds: 1, pellets: 8, fireRate: 1.8, damage: 1, range: 28, reloadSeconds: 3, sound: { cut: 'shotgun', far: true, then: { cut: 'pump', after: 0.32 } }, hit: HITS.buckshot, recoil: kick(5.5, SHOTGUN, ONE_SHOT), view: [0.015, 0] },
-    sawnoff: { name: 'Sawn-off', sight: 'iron', magazine: 2, rounds: 1, pellets: 12, fireRate: 4, damage: 1, range: 14, reloadSeconds: 1.8, sound: { cut: 'shotgun', pitch: 0.9, far: true }, hit: { ...HITS.buckshot, throw: 10, lift: 3 }, recoil: kick(6.5, { ...SHOTGUN, base: 0.1, max: 0.13 }, ONE_SHOT), view: [0.02, 0.04] },
+    shotgun: { name: 'M1014 shotgun', sight: 'holo', magazine: 7, rounds: 1, pellets: 8, fireRate: 1.8, damage: 1.1, range: 28, reloadSeconds: 3, sound: { cut: 'shotgun', far: true, then: { cut: 'pump', after: 0.32 } }, hit: HITS.buckshot, recoil: kick(5.5, SHOTGUN, ONE_SHOT), view: [0.015, 0] },
+    sawnoff: { name: 'Sawn-off', sight: 'iron', magazine: 2, rounds: 1, pellets: 12, fireRate: 4, damage: 0.8, range: 14, reloadSeconds: 1.8, sound: { cut: 'shotgun', pitch: 0.9, far: true }, hit: { ...HITS.buckshot, throw: 10, lift: 3 }, recoil: kick(6.5, { ...SHOTGUN, base: 0.1, max: 0.13 }, ONE_SHOT), view: [0.02, 0.04] },
     // One careful shot at a time, from far away and through its scope.
     kar98k: { name: 'Kar98k', magazine: 5, rounds: 1, fireRate: 0.9, damage: 5, range: 220, reloadSeconds: 3, sound: { cut: 'kar98k', far: true, then: { cut: 'kar98kBolt', after: 0.45 } }, sight: 3.5, hit: HITS.sniper, recoil: kick(6, SNIPER, ONE_SHOT), view: [0.025, 0.03] },
-    m24: { name: 'M24', magazine: 5, rounds: 1, fireRate: 1.1, damage: 5, range: 240, reloadSeconds: 2.9, sound: { cut: 'sniper', pitch: 1.06, far: true, then: { cut: 'bolt', after: 0.4 } }, sight: 4, hit: HITS.sniper, recoil: kick(6, SNIPER, ONE_SHOT), view: [0.06, 0.05] },
-    sniper: { name: 'AWM sniper', magazine: 5, rounds: 1, fireRate: 0.8, damage: 7, range: 280, reloadSeconds: 3.2, sound: { cut: 'sniper', far: true, then: { cut: 'bolt', after: 0.45 } }, sight: 5, hit: { ...HITS.sniper, pierce: 3 }, recoil: kick(6.5, SNIPER, ONE_SHOT), view: [0.025, 0.03] },
-    m82b: { name: 'M82 Barrett', magazine: 10, rounds: 1, fireRate: 1.3, damage: 9, range: 320, reloadSeconds: 4, sound: { cut: 'sniper', pitch: 0.8, far: true }, sight: 6, hit: HITS.antiMaterial, recoil: kick(8, SNIPER, ONE_SHOT), view: [0.07, 0.07] },
+    m24: { name: 'M24', magazine: 5, rounds: 1, fireRate: 1.1, damage: 5.5, range: 240, reloadSeconds: 2.9, sound: { cut: 'sniper', pitch: 1.06, far: true, then: { cut: 'bolt', after: 0.4 } }, sight: 4, hit: HITS.sniper, recoil: kick(6, SNIPER, ONE_SHOT), view: [0.06, 0.05] },
+    sniper: { name: 'AWM sniper', magazine: 5, rounds: 1, fireRate: 0.8, damage: 8, range: 280, reloadSeconds: 3.2, sound: { cut: 'sniper', far: true, then: { cut: 'bolt', after: 0.45 } }, sight: 5, hit: { ...HITS.sniper, pierce: 3 }, recoil: kick(6.5, SNIPER, ONE_SHOT), view: [0.025, 0.03] },
+    m82b: { name: 'M82 Barrett', magazine: 10, rounds: 1, fireRate: 1.3, damage: 12, range: 320, reloadSeconds: 4, sound: { cut: 'sniper', pitch: 0.8, far: true }, sight: 6, hit: HITS.antiMaterial, recoil: kick(8, SNIPER, ONE_SHOT), view: [0.07, 0.07] },
     // Blades are quick, heavy things slow; long ones keep them off you.
-    knife: melee('Combat knife', 2, 3, 2.1, HITS.blade),
-    kitchenknife: melee('Kitchen knife', 2, 2.7, 2.2, HITS.blade),
-    machete: melee('Machete', 3, 2.2, 2.4, HITS.blade),
-    katana: melee('Katana', 5, 2, 2.8, HITS.heavyBlade),
-    bat: melee('Baseball bat', 3, 1.8, 2.6, HITS.blunt),
-    hammer: melee('Hammer', 3, 2, 2.1, HITS.blunt),
-    baton: melee('Police baton', 2, 2.6, 2.4, HITS.blunt),
-    pan: melee('Frying pan', 3, 1.9, 2.3, HITS.blunt),
-    shovel: melee('Shovel', 3, 1.6, 2.8, HITS.blunt),
-    pickaxe: melee('Pickaxe', 6, 1.1, 2.5, HITS.heavyBlade),
-    fireaxe: melee('Fire axe', 5, 1.4, 2.6, HITS.heavyBlade),
+    // Sharp ones kill (hits in the body: knife 3–4, kitchen knife 4–5, machete 2–3, katana 2, pickaxe 1, fire axe 1–2);
+    // blunt ones only knock out (bat, hammer and shovel 2–3, pan 3–4, baton 4–5), and often floor it before that.
+    knife: melee('Combat knife', 1.6, 3, 2.1, HITS.knife),
+    kitchenknife: melee('Kitchen knife', 1.3, 2.5, 2.2, HITS.knife),
+    machete: melee('Machete', 2.3, 2.1, 2.4, HITS.machete),
+    katana: melee('Katana', 3.1, 2, 2.8, HITS.sword),
+    bat: melee('Baseball bat', 2.3, 1.6, 2.6, HITS.swung),
+    hammer: melee('Hammer', 2.5, 1.9, 2.1, HITS.knock),
+    baton: melee('Police baton', 1.2, 3, 2.4, HITS.rap),
+    pan: melee('Frying pan', 1.8, 1.8, 2.3, HITS.knock),
+    shovel: melee('Shovel', 2.7, 1.5, 2.8, HITS.spade),
+    pickaxe: melee('Pickaxe', 6.5, 1, 2.5, HITS.pick),
+    fireaxe: melee('Fire axe', 4.6, 1.3, 2.6, HITS.axe),
 };
 export const FootGuns = { ...BaseGuns, ...Object.fromEntries(FOUND_GUN_IDS.map((id) => [id, found(id, FOUND[id])])) } as Record<FootGunId, FootGun>;
 /** The found weapons' own models, one node each. */
@@ -247,8 +276,12 @@ export const FOUND_GUNS_MODEL = 'models/hands/found.glb';
 export const BareHands = { model: 'models/hands/arms.glb', scale: 0.42 };
 
 export const OnFootConfig = {
-    /** Melee: seconds from the start of a swing until it lands, and how far off the crosshair (radians) it still catches a zombie. */
-    melee: { lands: 0.13, reachAside: 0.45, seconds: 0.42 },
+    /** The most you can have on you: guns (the pistol and the M4 count) and melee weapons. */
+    carry: { guns: 3, melee: 3 },
+    /** A worn-out melee weapon does this much less damage just before it breaks (share), and you're warned when this much of it is left. */
+    wear: { weaker: 0.45, warn: 0.25 },
+    /** Melee: how far off the crosshair (radians) a swing still catches a zombie (how it's swung: see MeleeConfig). */
+    melee: { reachAside: 0.45 },
     walkSpeed: 3.6,
     /** Walking gets you away from a shambling zombie, but not from a running one (up to ~6 m/s, see zombieTypes.runSpeed): run. */
     runSpeed: 6.4,

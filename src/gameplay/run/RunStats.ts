@@ -15,6 +15,10 @@ export interface RunStats {
     headshots: number;
     roadkills: number;
     bestBlast: number;
+    /** Zombies killed with a melee weapon, and single shots that killed two or more, and three or more. */
+    slashes: number;
+    doubles: number;
+    triples: number;
     /** Farthest from the spawn point, in a straight line (metres). */
     farthest: number;
     /** Cars found in the world and driven off. */
@@ -35,7 +39,7 @@ export interface RunStats {
 }
 
 export function newRunStats(): RunStats {
-    return { distance: 0, time: 0, coins: 0, kills: 0, rivals: 0, headshots: 0, roadkills: 0, bestBlast: 0, farthest: 0, foundCars: 0, battles: 0, bosses: 0, badgeXp: 0, nights: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
+    return { distance: 0, time: 0, coins: 0, kills: 0, rivals: 0, headshots: 0, roadkills: 0, bestBlast: 0, slashes: 0, doubles: 0, triples: 0, farthest: 0, foundCars: 0, battles: 0, bosses: 0, badgeXp: 0, nights: 0, fuel: 1, health: 1, inventory: { fuel: 0, repair: 0 } };
 }
 
 /** Add one frame of driving. Teleports (resets, origin shifts) are passed as 0 movement by the caller. */

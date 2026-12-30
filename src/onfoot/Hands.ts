@@ -4,13 +4,15 @@ import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js';
 import { BareHands, FOUND_GUN_IDS, FOUND_GUNS_MODEL, FootGuns, OnFootConfig, type FootGun, type FootGunId, type FoundGunId } from '@/config/OnFootConfig';
 
 type Clip = 'draw' | 'fire' | 'reload';
+import { MeleeArms } from '@/onfoot/MeleeArms';
+import { MeleeSwing, REST_TIP } from '@/onfoot/MeleeMoves';
 import { makeFlashlight, type Flashlight } from '@/onfoot/Flashlight';
 import { TorchConfig } from '@/onfoot/TorchBeam';
 
-interface Rig { gun: FootGun; root: THREE.Group; mixer: THREE.AnimationMixer; actions: Record<Clip, THREE.AnimationAction>; current: THREE.AnimationAction | null }
+interface Rig { gun: FootGun; root: THREE.Group; mixer: THREE.AnimationMixer; actions: Record<Clip, THREE.AnimationAction>; current: THREE.AnimationAction | null; /** Melee: moved by code, not by the clips. */ arms?: MeleeArms }
 
 /** A wrist on a gun: where it is, which way the fingers go and which side the thumb's on (metres, the gun's own space). */
-export interface Grip { at: THREE.Vector3; along: THREE.Vector3; thumb: THREE.Vector3; curl: number }
+export interface Grip { at: THREE.Vector3; along: THREE.Vector3; thumb: THREE.Vector3; curl: number; /** A melee weapon: the spot on its handle that's in the fist. The hand turns about it (see grasp). */ hold?: THREE.Vector3 }
 /** A gun without its hands, to be carried by the body you see in third person (metres; it points along +Z). */
 export interface HeldGun {
     object: THREE.Group;
@@ -144,7 +146,7 @@ export class Hands {
         root.updateMatrixWorld(true);
         const mount = scene.getObjectByName(gun.scope.on);
         if (mount && own && gun.at) {
-            const mine = new THREE.Mesh(own.geometry, this.upFront(own.material.clone()));
+            const mine = new THREE.Mesh(own.geometry, gun.swing ? this.bloodied(own.material.clone(), gun.id) : this.upFront(own.material.clone()));
             plain.set(mine.material, own.material);
             mine.name = gun.id;
             mine.frustumCulled = false;
@@ -157,8 +159,10 @@ export class Hands {
         }
         if (mount && gun.scope.size > 0) { const s = this.scope(gun); root.add(s); s.updateMatrixWorld(true); mount.attach(s); }
         this.held.set(gun.id, heldGun(gun, root, plain));
-        ready.stop();
-        this.rigs.set(gun.id, { gun, root, mixer, actions, current: null });
+        // A melee weapon has no clips of its own: it stays in this pose, and its arms are moved by code.
+        const arms = gun.swing && mount ? new MeleeArms(root, mount, new THREE.Vector3(...gun.grip!), new THREE.Vector3(...gun.eye), gun.scale, gun.swing) : undefined;
+        if (!arms) ready.stop();
+        this.rigs.set(gun.id, { gun, root, mixer, actions, current: null, arms });
         if (this.shown === gun.id) this.equip(gun.id); // asked for while it was loading
     }
 
@@ -245,9 +249,12 @@ export class Hands {
         [...this.rigs.values()].forEach((r, i) => { r.root.visible = seen[i]; if (!seen[i]) r.root.removeFromParent(); });
     }
 
-    /** A melee swing: how far it's got (0 … 1, 1 = none), and which side it comes from this time. */
-    private swing = 1;
-    private swingSide = -1;
+    /** The melee swing, and a melee weapon coming up into view (0 … 1). */
+    private blow = new MeleeSwing();
+    private drawn = 0;
+
+    /** The swing hit something: it sticks for a moment. */
+    hit(): void { this.blow.hit(); }
 
     /** How bright the torch is (0 = off). */
     setTorch(level: number): void { this.glow.value = 0.3 * level * (0.15 + 0.85 * this.torchUp); }
@@ -308,8 +315,9 @@ export class Hands {
         this.holder.visible = true;
         if (this.arms) this.arms.root.visible = false;
         this.showRig(id);
-        this.swing = 1;
-        this.play('draw', 0);
+        this.blow.stop();
+        this.drawn = 0;
+        if (!FootGuns[id].melee) this.play('draw', 0);
     }
 
     /** Guns away: just the hands. */
@@ -332,7 +340,7 @@ export class Hands {
 
     fire(): void {
         const g = this.gun;
-        if (g?.melee) { this.swing = 0; this.swingSide = -this.swingSide; return; }
+        if (g?.swing) { this.blow.start(g.swing, g.fireRate); return; }
         this.play('fire', 0.03);
         if (!g) return;
         this.cameraSpace(g, this.flash.position);
@@ -363,7 +371,8 @@ export class Hands {
         this.projection.value.copy(this.lens.projectionMatrix);
         this.flash.visible = this.flashTime > 0; // before the clock moves on: at least one frame, however slow
         this.flashTime -= dt;
-        if (this.shown !== 'bare') this.rigs.get(this.shown)?.mixer.update(dt);
+        const inUse = this.shown !== 'bare' ? this.rigs.get(this.shown) : undefined;
+        if (inUse?.arms) inUse.arms.update(dt, this.blow.update(dt), this.torchOn || this.torchUp > 0.02); else inUse?.mixer.update(dt);
         // Breathing, a sway with each step, and trailing a little behind a turn.
         const turn = Math.atan2(Math.sin(yaw - this.lastYaw), Math.cos(yaw - this.lastYaw));
         this.lastYaw = yaw;
@@ -395,16 +404,12 @@ export class Hands {
         this.holder.position.y -= (g.scope.at[1] - g.eye[1]) * g.scale * aim;
         this.holder.position.z += 0.05 * aim;
         this.holder.rotation.set(-Math.max(0, p - 1) * 0.12 + r.tilt * k, this.lag + this.kickSide * 0.02 * k, this.kickSide * 0.03 * k);
-        if (this.swing < 1) {
-            // Drawn back a little, then down across the view, and back to where it was.
-            this.swing = Math.min(1, this.swing + dt / Math.min(OnFootConfig.melee.seconds, 1 / g.fireRate));
-            const [back, cut] = swingAt(this.swing), side = this.swingSide;
-            this.holder.rotation.x += 0.22 * back - 0.5 * cut;
-            this.holder.rotation.y += side * (0.3 * cut - 0.1 * back);
-            this.holder.rotation.z += side * (0.45 * cut - 0.12 * back);
-            this.holder.position.x -= 0.08 * cut;
-            this.holder.position.y += 0.05 * back + 0.17 * cut;
-            this.holder.position.z -= 0.12 * cut;
+        for (const s of this.stains.values()) s.value = Math.max(0, s.value - dt / 90);
+        if (g.melee) {
+            this.drawn = Math.min(1, this.drawn + dt / 0.32);
+            const down = (1 - this.drawn) ** 2;
+            this.holder.position.y -= 0.34 * down;
+            this.holder.rotation.x -= 0.7 * down;
         }
         this.placeTorch(through);
     }
@@ -462,6 +467,50 @@ export class Hands {
         r.current = next;
     }
 
+    /** How bloody each melee weapon is (0 … 1). */
+    private stains = new Map<FootGunId, { value: number }>();
+
+    /** The weapon in hand cut into something: blood stays on it, and dries off slowly. */
+    stain(by: number): void { const s = this.gun && this.stains.get(this.gun.id); if (s) s.value = Math.min(1, s.value + by); }
+    /** All of them clean again. */
+    clean(): void { for (const s of this.stains.values()) s.value = 0; }
+
+    /** A melee weapon's material: as `upFront`, with blood on the end that hits. */
+    private bloodied(material: THREE.MeshStandardMaterial, id: FootGunId): THREE.MeshStandardMaterial {
+        const stain = { value: 0 };
+        this.stains.set(id, stain);
+        this.upFront(material);
+        const front = material.onBeforeCompile;
+        material.onBeforeCompile = (shader, renderer) => {
+            front.call(material, shader, renderer);
+            shader.uniforms.uStain = stain;
+            shader.vertexShader = `varying vec3 vOn;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvOn = position;');
+            shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', /* glsl */ `#include <common>
+                    uniform float uStain;
+                    varying vec3 vOn;
+                    float sHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+                    float sNoise(vec3 p) {
+                        vec3 i = floor(p), f = fract(p);
+                        f = f * f * (3.0 - 2.0 * f);
+                        return mix(mix(mix(sHash(i), sHash(i + vec3(1, 0, 0)), f.x), mix(sHash(i + vec3(0, 1, 0)), sHash(i + vec3(1, 1, 0)), f.x), f.y),
+                                   mix(mix(sHash(i + vec3(0, 0, 1)), sHash(i + vec3(1, 0, 1)), f.x), mix(sHash(i + vec3(0, 1, 1)), sHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+                    }`)
+                .replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
+                    float sWet = 0.0;
+                    if (uStain > 0.01) {
+                        // Thick towards the end, a few drops near the hand.
+                        float n = sNoise(vOn * 38.0) * 0.6 + sNoise(vOn * 110.0) * 0.4;
+                        sWet = smoothstep(0.0, 0.1, n - 1.0 + uStain * 0.75 * (0.35 + 0.65 * smoothstep(0.08, 0.3, length(vOn))));
+                        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.008, 0.006) * (0.6 + 0.7 * n), sWet * 0.92);
+                    }`)
+                .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = mix(roughnessFactor, 0.32, sWet);')
+                .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n\tmetalnessFactor *= 1.0 - sWet;');
+        };
+        material.customProgramCacheKey = () => 'hands-bloodied';
+        return material;
+    }
+
     private upFront<T extends THREE.Material>(material: T): T {
         material.onBeforeCompile = (shader) => {
             shader.uniforms.uHandsProjection = this.projection;
@@ -477,12 +526,6 @@ export class Hands {
         material.customProgramCacheKey = () => 'hands';
         return material;
     }
-}
-
-/** A swing at `t` (0 … 1): how far the arm is drawn back, and how far through the cut it is. */
-export function swingAt(t: number): [back: number, cut: number] {
-    const S = THREE.MathUtils.smoothstep;
-    return [S(t, 0, 0.14) * (1 - S(t, 0.14, 0.3)), S(t, 0.14, 0.38) * (1 - S(t, 0.5, 1))];
 }
 
 /** The gun that came with the hands, when they hold another. */
@@ -525,6 +568,15 @@ function heldGun(gun: FootGun, root: THREE.Group, plain: Map<THREE.Material, THR
         left.at.copy(right.at).add(new THREE.Vector3(0.085, -0.045, 0.005));
         left.along.set(-0.5, 0.12, 0.85).normalize();
         left.thumb.set(0.1, 0.95, 0.2).normalize();
+    }
+    if (gun.swing) {
+        // The other hand on the handle: this one mirrored, further down.
+        const mid = gun.grip![0] * size, off = (gun.swing.left ?? 0.1) * gun.inHand.size;
+        left.at.copy(right.at).setX(2 * mid - right.at.x).addScaledVector(REST_TIP as THREE.Vector3, -off);
+        left.along.copy(right.along).setX(-right.along.x);
+        left.thumb.copy(right.thumb).setX(-right.thumb.x);
+        right.hold = new THREE.Vector3(...gun.grip!).multiplyScalar(size);
+        left.hold = right.hold.clone().addScaledVector(REST_TIP as THREE.Vector3, -off);
     }
     return {
         object, right, left, muzzle,

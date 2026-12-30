@@ -37,7 +37,9 @@ export const TUTORIAL: Page[] = [
             { name: 'Aim closer', text: 'Through the sights or the scope.', keys: ['aim'], touch: 'scope' },
             { name: 'Reload', text: 'He also does it by himself when it\'s empty.', keys: ['reset'], touch: { say: 'By itself' }, touchText: 'He reloads when it\'s empty.' },
             { name: 'Switch weapon', text: 'Or turn the mouse wheel.', keys: ['switchWeapon', 'mouse:wheel'], touch: 'swap', touchText: 'The small button with the two arrows.' },
+            { name: 'Melee weapon', text: 'No ammo needed, but they wear out and break. Again for the next one.', keys: ['melee'], touch: 'melee', touchText: 'No ammo needed, but they wear out and break. Tap again for the next one.' },
             { name: 'Grenade', text: 'Best thrown into a crowd.', keys: ['grenade'], touch: 'grenade' },
+            { name: 'Bone', text: 'Zombies killed with a blade leave one. Throw it: dogs run to it and forget you.', keys: ['bone'], touch: 'bone' },
         ],
     },
     {

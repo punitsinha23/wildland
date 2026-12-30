@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Firearms } from '@/onfoot/Firearms';
-import { DEFAULT_HIT, FOUND_GUN_IDS, FootGuns, isFoundGun } from '@/config/OnFootConfig';
+import { MELEE_IDS, DEFAULT_HIT, FOUND_GUN_IDS, FootGuns, isFoundGun } from '@/config/OnFootConfig';
 import { GameplayConfig } from '@/config/GameplayConfig';
 import { AMMO_PICKUP, ammoKind, ammoOfPickup, ammoOrGun, isAmmoPickup, pickupsInCell } from '@/gameplay/pickups/PickupPlacement';
 import { AMMO_TYPES, type AmmoType } from '@/config/Ammo';
@@ -88,7 +88,7 @@ describe('found guns', () => {
         }
         expect(seen.size).toBeGreaterThan(10);
         const possible = new Set(Array.from({ length: 1000 }, (_, i) => ammoOrGun(0, i / 1000, true)));
-        expect([...possible].sort()).toEqual(FOUND_GUN_IDS.filter((id) => !FootGuns[id].melee).sort()); // no melee weapons lying about yet
+        expect([...possible].sort()).toEqual(FOUND_GUN_IDS.filter((id) => !FootGuns[id].melee).sort()); // (melee weapons have their own places)
         expect(ammoOrGun(0.99, 0, true)).toBe('gun');
         expect(ammoOrGun(0.3, 0, true)).not.toBe('gun'); // in town
         expect(ammoOrGun(0.5, 0, false)).toBe('gun'); // out in the wild
@@ -117,10 +117,10 @@ describe('found guns', () => {
         expect(g.gun.id).toBe('pistol');
     });
 
-    it('damage is in whole bullets, and every gun can be fired', () => {
+    it('every gun hurts and can be fired', () => {
         for (const id of FOUND_GUN_IDS) {
             const w = FootGuns[id];
-            expect(Number.isInteger(w.damage) && w.damage > 0, id).toBe(true);
+            expect(w.damage, id).toBeGreaterThan(0);
             expect(w.melee ? w.range < 3 : w.rounds > 0 && w.magazine > 0, id).toBe(true);
         }
     });
@@ -159,6 +159,18 @@ describe('found guns', () => {
         expect(FootGuns.shotgun.range).toBeLessThan(FootGuns.uzi.range);
         expect(FootGuns.sniper.range).toBeGreaterThan(2 * FootGuns.m4.range);
         expect(FootGuns.uzi.fireRate).toBeGreaterThan(FootGuns.m4.fireRate);
+    });
+
+    it('are not equally strong: a middling zombie takes one blow of some and many of others', () => {
+        const z = GameplayConfig.zombies, hp = (z.bulletsMin + z.bulletsMax) / 2, n = (id: keyof typeof FootGuns) => Math.ceil(hp / FootGuns[id].damage);
+        const melee = MELEE_IDS.map((id) => [id, n(id)] as const);
+        expect(new Set(melee.map(([, k]) => k)).size).toBeGreaterThanOrEqual(4);
+        expect(melee.filter(([, k]) => k === 1).map(([id]) => id)).toEqual(['pickaxe']);
+        expect(n('baton')).toBeGreaterThan(n('knife'));
+        expect(n('knife')).toBeGreaterThan(n('katana'));
+        expect([n('m4'), n('ak47'), n('m14'), n('sniper')]).toEqual([5, 3, 2, 1]);
+        // The strong ones are slow.
+        expect(FootGuns.pickaxe.fireRate).toBeLessThan(FootGuns.knife.fireRate / 2);
     });
 
     it('hit zombies differently: heavy rounds throw them, snipers go through, blades take heads', () => {

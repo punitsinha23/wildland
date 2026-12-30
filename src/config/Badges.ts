@@ -65,6 +65,11 @@ export const Badges: readonly Badge[] = [
     { id: 'blast-10', group: 'Carnage', name: '10 kills in one blast', xp: 500, goal: 10, value: (f) => f.run.bestBlast, shape: 1.5 },
     { id: 'rivals-5', group: 'Carnage', name: '5 rivals killed', xp: 500, goal: 5, value: (f) => f.run.rivals, shape: 1.5 },
     { id: 'career-rivals-50', group: 'Carnage', name: '50 career rivals killed', xp: 1000, goal: 50, value: (f) => f.career.rivals, shape: 1.48 },
+    { id: 'slasher', group: 'Carnage', name: 'Slasher', xp: 200, goal: 10, value: (f) => f.run.slashes, shape: 0.94 },
+    { id: 'slasher-50', group: 'Carnage', name: 'Slasher: 50 kills', xp: 500, goal: 50, value: (f) => f.run.slashes, shape: 1.5 },
+    { id: 'slasher-100', group: 'Carnage', name: 'Slasher: 100 kills', xp: 1000, goal: 100, value: (f) => f.run.slashes, shape: 1.47 },
+    { id: 'double-kill', group: 'Carnage', name: 'Double kill', xp: 200, goal: 1, value: (f) => f.run.doubles, shape: 0.94 },
+    { id: 'triple-kill', group: 'Carnage', name: 'Triple kill', xp: 500, goal: 1, value: (f) => f.run.triples, shape: 1.5 },
     // Collector
     { id: 'found-car', group: 'Collector', name: 'Finders keepers', xp: 200, goal: 1, value: (f) => f.run.foundCars, shape: 0.94 },
     { id: 'all-vehicles', group: 'Collector', name: 'Full garage', xp: 1000, goal: VEHICLE_IDS.length, value: (f) => f.vehicles, shape: 1.47 },
@@ -82,6 +87,9 @@ export function badgeHint(b: Badge): string {
         case 'all-weapons': return 'Own every gun in the armory';
         case 'battle-1': case 'battle-10': return 'Multiplayer battles, all your runs together';
         case 'impossible-3': return 'In one run on Impossible';
+        case 'slasher': case 'slasher-50': case 'slasher-100': return `Kill ${b.goal} zombies with blades, axes and picks in one run`;
+        case 'double-kill': return 'Kill 2 zombies with one shot';
+        case 'triple-kill': return 'Kill 3 zombies with one shot';
         case 'giant-slayer': return 'Kill the Brute, the giant that comes at night';
         default: return b.id.startsWith('career-') ? 'All your runs together' : 'In one run';
     }

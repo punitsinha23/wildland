@@ -81,11 +81,15 @@ import { Lamps } from '@/world/Lamps';
 import { clearSpots, townTowerSpots, Watchtowers } from '@/world/Watchtowers';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
+import { Baits, boneGeometry, boneMaterial } from '@/gameplay/zombies/Baits';
+import { SeveredParts, type LoosePart } from '@/gameplay/zombies/SeveredParts';
 import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { NetPlay } from '@/net/NetPlay';
 import { FOOT_COUNT, type FootState, type GameMode, type GameMsg, readTrade, type CarTrade } from '@/net/Protocol';
 import type { NetSession } from '@/net/NetSession';
-import { DEFAULT_HIT, FOOT_GUN_IDS, FOUND_GUN_IDS, type ZombieHit, FootGuns, isFoundGun, OnFootConfig, type FootGun, type FootGunId, type FoundGunId } from '@/config/OnFootConfig';
+import type { MeleeWeapon } from '@/config/MeleeConfig';
+import { swingSeconds } from '@/onfoot/MeleeMoves';
+import { FOOT_GUN_IDS, FOUND_GUN_IDS, isLooseGun, isMelee, type ZombieHit, FootGuns, isFoundGun, OnFootConfig, type FootGun, type FootGunId, type FoundGunId, type LooseGunId } from '@/config/OnFootConfig';
 import { Firearms, type Reserve } from '@/onfoot/Firearms';
 import { Bag, type Carrying } from '@/gameplay/bag/Bag';
 import { BagScreen } from '@/ui/BagScreen';
@@ -163,8 +167,12 @@ export class Game {
     private weaponTest = new WeaponTest({ pick: (id) => this.tryWeapon(id), toggle: () => this.toggleWeaponTest() });
     /** Twelve boxes: the guns, grenades, cans and kits carried (Tab). */
     private bag = new Bag();
-    private bagScreen = new BagScreen({ use: (i) => this.useBagBox(i), drop: (i) => this.dropBagBox(i), swap: (a, b) => this.bag.swap(a, b), close: () => this.closeBag() });
+    private bagScreen = new BagScreen({ use: (i) => this.useBagBox(i), drop: (i) => this.dropBagBox(i), swap: (a, b) => this.bag.swap(a, b), melee: (id) => this.takeInHand(id), dropMelee: (id) => this.dropMelee(id), close: () => this.closeBag() });
     /** Things just dropped from the bag: not picked up again until you've walked away from them. */
+    /** The weapon at your feet there's no room for (as many carried as you can), and the one to leave for it. */
+    private offer: { take: LooseGunId; leave: LooseGunId } | null = null;
+    /** Swapped for: it goes straight in your hands. */
+    private swapped: LooseGunId | null = null;
     private leftBehind: { id: string; x: number; z: number }[] = [];
     private bagFullWarned = 0;
 
@@ -270,6 +278,8 @@ export class Game {
     /** Told the player (once) that they're out of fuel but not out of the game. */
     private strandedTold = false;
     private blood: BloodFX;
+    /** Arms, legs and heads that have come off. */
+    private severed: SeveredParts;
     private explosions: Explosions;
     private houses?: Houses;
     /** The town's buildings (along its streets, where you spawn); loaded in the background. */
@@ -423,6 +433,11 @@ export class Game {
     /** On foot: shots and throws so far, for friends' screens; and the gun held up to aim. */
     /** Seconds until the melee swing under way lands (0: none). */
     private swingLands = 0;
+    /** Bones thrown for the dogs. */
+    private baits: Baits;
+    /** Our shots, numbered, and how many zombies the last few killed (several with one: a double or triple kill). */
+    private shotNo = 0;
+    private shotKills = new Map<number, number>();
     private footShots = 0;
     private footThrows = 0;
     private footAiming = false;
@@ -463,7 +478,7 @@ export class Game {
         this.dropRng = alea(`${o.seed}:drops`);
         this.input = o.input;
         if (isTouchDevice()) this.touch = new TouchControls(this.input, (dx, dy) => this.lookBy(dx, dy));
-        this.hud.onUse = (item) => { if (this.state === 'playing') this.useItem(item); };
+        this.hud.onUse = (item) => { if (this.state === 'playing') { if (item === 'swap') this.swapWeapon(); else this.useItem(item); } };
         this.hud.onSpectate = (step) => this.cycleSpectate(step);
         // Testing mode: the HUD's sun / moon button jumps to noon or to 22:00.
         this.hud.onDayNight = () => { this.dayNight.time = this.dayNight.state.daylight < 0.45 ? 12 : 22; };
@@ -524,6 +539,10 @@ export class Game {
         this.found = new FoundCars(this.world.generator, this.world.origin, this.cars);
         this.rivals = this.createRivals();
         this.blood = new BloodFX(this.scene, (x, z) => this.groundNearCar(x, z));
+        this.severed = new SeveredParts(this.scene, o.zombieAssets ?? {}, (x, z) => this.groundNearCar(x, z));
+        this.baits = new Baits(this.scene);
+        this.severed.onDrip = (x, y, z, vx, vy, vz) => this.blood.drip(x, y, z, vx, vy, vz);
+        this.severed.onLand = (x, y, z, hard) => { this.blood.land(x, z, hard); if (hard) this.audio?.hitZombie(x, y, z, 0.3); };
         if (o.zombieAssets && Object.keys(o.zombieAssets).length) {
             const gen = this.world.generator;
             this.zombies = new ZombieManager(this.scene, o.zombieAssets,
@@ -531,6 +550,7 @@ export class Game {
                 // (`y`, the zombie's own height, keeps it on a floor that runs well below the car.)
                 { height: (x, z, y = Infinity) => gen.groundAt(x, Math.min(y + 1, this.me.y + 3), z),
                     tunnelAt: (x, z) => gen.tunnelAt(x, z), tunnelsNear: (x, z, r) => gen.tunnelsInRange(x, z, r, 1), slope: (x, z) => gen.slope(x, z), water: (x, z) => gen.isUnderwater(x, z), nearestRoad: (x, z, r) => gen.nearestRoad(x, z, r) }, gen.seedHash);
+            this.zombies.baits = this.baits.list;
             // Zombies live in render space, the tree field in world space.
             const origin = this.world.origin;
             this.zombies.trees = (x, z, radius, out: Obstacle[]) => {
@@ -543,7 +563,8 @@ export class Game {
         this.weapons = new Weapons(this.scene, this.vehicle.root, o.props?.grenade, weaponDef(o.weaponId));
         // Grenade pickups use the real model (bigger than life so it's easy to spot); ammo is a can (PickupField).
         if (o.props) {
-            for (const id of FOUND_GUN_IDS) this.pickups.setModel(id, [{ geometry: o.props.rifle.geometry.clone().scale(1.4, 1.4, 1.4), material: propMaterial }]); // until their own are loaded
+            for (const id of ['m4', ...FOUND_GUN_IDS] as const) this.pickups.setModel(id, [{ geometry: o.props.rifle.geometry.clone().scale(1.4, 1.4, 1.4), material: propMaterial }]); // until their own are loaded
+            this.pickups.setModel('bone', [{ geometry: boneGeometry(2.4), material: boneMaterial }]);
             this.pickups.setModel('grenade', [{ geometry: o.props.grenade.geometry.clone().scale(4, 4, 4), material: propMaterial }]);
         }
         // The town's and the country's buildings (the terrain already has its pad and streets).
@@ -713,7 +734,8 @@ export class Game {
 
     /** A friend fired on foot: the sound and the tracer (what it hit is worked out on their side). */
     private friendShot(gun: FootGunId, muzzle: THREE.Vector3, yaw: number, pitch: number, car?: Vehicle['body']): void {
-        if (FootGuns[gun].melee) { this.audio?.swing(muzzle); return; }
+        const swing = FootGuns[gun].swing;
+        if (swing) { this.audio?.swing(muzzle, swing.left ? 0.65 : 1); return; }
         this.audio?.footShot(FootGuns[gun].sound, muzzle);
         const dir = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
         const hit = this.physics.castRay(muzzle, dir, FootGuns[gun].range, car);
@@ -807,6 +829,8 @@ export class Game {
             case 'kill': {
                 // We killed it (the host worked it out): count it.
                 this.stats.kills++;
+                if (m.head) this.stats.headshots++;
+                if (m.s) this.shotKilled(m.s, m.melee === true);
                 this.tip('firstKill');
                 this.events.emit('zombieKilled', { x: m.x, z: m.z, total: this.stats.kills });
                 if (m.type === 'boss') this.bossKilled();
@@ -814,6 +838,9 @@ export class Game {
             }
             case 'drop':
                 this.pickups.drop(m.type as Parameters<PickupField['drop']>[0], m.x, m.z, m.y, m.v, m.a, m.id);
+                return;
+            case 'bait':
+                if ([m.x, m.z, m.fx, m.fy, m.fz].every(Number.isFinite)) this.baits.throw(_from.set(rx(m.fx), m.fy, rz(m.fz)), rx(m.x), rz(m.z));
                 return;
             case 'taken':
                 if (Array.isArray(m.ids)) for (const id of m.ids) if (typeof id === 'string') this.pickups.take(id);
@@ -823,13 +850,13 @@ export class Game {
                 if (!this.net?.isHost || !this.zombies || !this.zctx) return;
                 const r = emptyReport();
                 const fx = rx(m.x), fz = rz(m.z);
-                const n = Math.min(10, Math.max(1, m.n | 0));
+                const n = Math.min(20, Math.max(0.1, Number(m.n) || 1)), part = Math.min(4, Math.max(0, (m.p ?? 0) | 0));
                 for (let i = 0; i + 2 <= m.ids.length && i < 40; i += 2) {
                     if (!this.zombies.sameZombie(m.ids[i], m.ids[i + 1])) continue;
                     const gun = m.g ? FOOT_GUN_IDS[m.g - 1] : undefined, hit = gun ? FootGuns[gun].hit : undefined;
-                    for (let k = 0; k < n; k++) this.zombies.shoot(m.ids[i], fx, fz, this.zctx, r, m.head === true, k === 0 ? hit : unshoved(hit));
+                    this.zombies.shoot(m.ids[i], fx, fz, this.zctx, r, m.head === true, hit, undefined, n, part);
                 }
-                this.handleZombieReport(r, from);
+                this.handleZombieReport(r, from, Number.isSafeInteger(m.s) ? m.s : undefined, !!m.g && !!FootGuns[FOOT_GUN_IDS[m.g - 1]]?.melee);
                 return;
             }
             case 'hit': {
@@ -1001,6 +1028,9 @@ export class Game {
 
         // Graphics changes rebuild chunks, shadow maps and render targets: only do it when something changed.
         this.zombies?.setDetail(s.zombieDetail);
+        this.blood.level = s.gore === 'low' ? 0.3 : 1;
+        if (this.zombies) this.zombies.gore = s.gore !== 'low';
+        if (s.gore === 'low') { this.severed.clear(); this.hands.clean(); }
         const key = JSON.stringify([s.resolutionScale, s.viewRadius, s.shadowMapSize, s.grassRadius, s.treeDensity,
             s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare, s.ambientOcclusion, s.antialiasing, s.groundDetail, s.lightEffects]);
         if (key === this.graphicsKey) return;
@@ -1092,11 +1122,16 @@ export class Game {
         const litres = (f: number) => Math.round(f * VehicleConfig.fuel.capacity);
         this.events.on('pickup', (e) => {
             const touch = !!this.touch;
-            if (isFoundGun(e.type)) {
+            if (isLooseGun(e.type)) {
                 const g = FootGuns[e.type], kind = g.ammo, colour = kind ? ammoCss(kind) : undefined;
                 this.audio?.pickup('repair');
                 if (e.stored) { // had it already: its ammo
+                    if (g.melee) this.hud.toast(`A better ${g.name.toLowerCase()}: you took it`, 2, 'ammo');
                     if (kind) this.hud.toast(`${g.name}: ${e.amount > 0 ? `+${e.amount} ${Ammo[kind].name.toLowerCase()}` : `${Ammo[kind].name.toLowerCase()} full`}`, 2, 'ammo', colour);
+                    return;
+                }
+                if (g.melee && (!this.walker || this.firearms.gun.id !== g.id || this.firearms.holstered)) {
+                    this.hud.banner(`${g.name} found`, `${touch ? 'Tap the melee button' : `Press ${keyLabel(this.input.bindings.melee[0])}`} to take it out. No ammo needed.`, 4, 'ammo');
                     return;
                 }
                 const uses = kind ? `Uses ${Ammo[kind].name.toLowerCase()} (${Ammo[kind].colourName} glow).` : g.melee ? 'No ammo needed.' : '';
@@ -1113,6 +1148,11 @@ export class Game {
                 this.audio?.pickup('repair');
                 const key = keyLabel(this.input.bindings.grenade[0]);
                 this.hud.toast(`Grenade (${this.weapons.grenades}) — ${touch ? 'tap the Grenade button' : `press ${key} to throw`}`, 2.6, 'grenade');
+                return;
+            }
+            if (e.type === 'bone') {
+                this.audio?.pickup('repair');
+                this.hud.toast(`Bone (${this.weapons.bones}) — ${touch ? 'tap the bone' : `press ${keyLabel(this.input.bindings.bone[0])}`} to throw it: dogs go for it`, 2.4, 'bone');
                 return;
             }
             this.audio?.pickup(e.type);
@@ -1181,10 +1221,13 @@ export class Game {
                 hasGun: this.weapons.hasGun,
                 ammo: this.weapons.ammo,
                 grenades: this.weapons.grenades,
+                bones: this.weapons.bones,
                 rifleAmmo: this.weapons.rifleAmmoCount,
                 stock: this.weapons.ammoStock,
                 equippedAmmo: this.weapons.equippedAmmoCount,
                 found: this.firearms.foundGuns,
+                worn: this.firearms.worn,
+                ...(this.firearms.guns.includes('m4') ? {} : { noM4: true }),
                 bag: this.bag.save(),
             },
             timeOfDay: this.dayNight.time,
@@ -1231,6 +1274,9 @@ export class Game {
         }
         this.rivals.clear();
         this.blood.clear();
+        this.severed.clear();
+        this.baits.clear();
+        this.hands.clean();
         this.explosions.clear();
         this.weapons.reset();
         this.bloodyTires = 0;
@@ -1278,16 +1324,12 @@ export class Game {
                 wx = dry.x; wz = dry.z;
             }
         }
-        this.firearms.reset(this.reserve, saved?.weapons.found);
-        if (!saved && this.startGun) {
-            // Bought in the armory: in your hands from the start, with a box of its ammo.
-            this.firearms.take(this.startGun);
-            const kind = FootGuns[this.startGun].ammo;
-            if (kind) this.weapons.addAmmo(kind);
-        }
+        this.firearms.reset(this.reserve, saved?.weapons.found, saved?.weapons.worn, saved?.weapons.noM4);
+        if (!saved?.weapons.worn) this.firearms.armMelee(); // (a save from before they could break)
         this.bag.restore(saved?.weapons.bag);
         this.bag.sync(this.carrying);
         this.leftBehind = [];
+        this.offer = this.swapped = null;
         this.resetVehicle(this.world.origin.toRenderX(wx), this.world.origin.toRenderZ(wz), yaw);
         this.broken = !this.battle && this.stats.health <= 0; // saved with a dead car
         if (saved?.foot && !this.battle) {
@@ -1302,11 +1344,23 @@ export class Game {
         this.setState(next);
     }
 
+    /** What a new run starts with (here and not in `restart`, which the first run after loading the page doesn't go through). */
+    private armUp(): void {
+        this.firearms.reset(this.reserve);
+        this.firearms.armMelee();
+        if (!this.startGun) return;
+        // Bought in the armory: in your hands from the start, with a box of its ammo.
+        this.firearms.take(this.startGun);
+        const kind = FootGuns[this.startGun].ammo;
+        if (kind) this.weapons.addAmmo(kind);
+    }
+
     /**
      * A new run starts on foot, in first person, in the middle of the main street (or at WORLD x, z); the car is
      * parked somewhere in town and the compass points to it. In a battle everyone starts in their car.
      */
     startOnFoot(wx = this.spawnWX, wz = this.spawnWZ): void {
+        this.armUp();
         if (this.battle) return;
         const o = this.world.origin, gen = this.world.generator;
         this.settings.footView = 'first';
@@ -1904,17 +1958,28 @@ export class Game {
             note(h.x, h.z);
         }
         for (const h of r.headshots) { this.blood.head(h.x, h.y, h.z, h.dx, h.dz); this.audio?.hitZombie(h.x, h.y, h.z, 1); note(h.x, h.z); }
+        this.comeOff(r.parts);
         for (const s of r.spurts) this.blood.spurt(s.x, s.y, s.z, s.force, this.time.frameDt);
         for (const l of r.landings) this.blood.pool(l.x, l.z);
         for (const m of r.smears) this.blood.smear(m.x, m.z, m.yaw, 1.4, 0.7);
         for (const k of r.kills) this.predicted.push({ x: k.x, z: k.z, t: now }); // where its body will land, near enough
     }
 
+    /** Parts of zombies on their way off: they fly, and it's messy where they were. */
+    private comeOff(parts: readonly LoosePart[]): void {
+        for (const p of parts) {
+            const at = this.severed.where(p, _from), d = Math.hypot(p.vx, p.vz) || 1;
+            if (this.settings.gore !== 'low') this.severed.add(p);
+            this.blood.stump(at.x, at.y, at.z, p.vx / d, p.vz / d);
+            this.audio?.meleeHit('chop', at.x, at.y, at.z, false);
+        }
+    }
+
     /** Guest: our bullets in these zombies; any surely killed die here now (the host still gets the shot). */
-    private predictShots(handles: number[], fromX: number, fromZ: number, n: number, head: (handle: number) => boolean, hit?: ZombieHit): Set<number> {
+    private predictShots(handles: number[], fromX: number, fromZ: number, n: number, head: (handle: number) => boolean, hit?: ZombieHit, part = 0): Set<number> {
         const o = this.world.origin, ctx = { toWorldX: (x: number) => o.toWorldX(x), toWorldZ: (z: number) => o.toWorldZ(z) };
         const r = emptyReport(), dead = new Set<number>();
-        for (const h of handles) if (this.zombies!.predictShot(h, fromX, fromZ, n, head(h), ctx, r, hit)) dead.add(h);
+        for (const h of handles) if (this.zombies!.predictShot(h, fromX, fromZ, n, head(h), ctx, r, hit, part)) dead.add(h);
         this.showPredicted(r);
         for (const v of r.voices) this.audio?.zombieVoice(v.kind, v.x, v.y, v.z, v.type);
         return dead;
@@ -1933,7 +1998,19 @@ export class Game {
         return true;
     }
 
-    private handleZombieReport(r: ZombieReport, by?: number): void {
+    /** Our shot number `shot` killed one (again for each). */
+    private shotKilled(shot: number, melee: boolean): void {
+        if (melee) this.stats.slashes++;
+        const n = (this.shotKills.get(shot) ?? 0) + 1;
+        this.shotKills.set(shot, n);
+        if (this.shotKills.size > 12) this.shotKills.delete(this.shotKills.keys().next().value!);
+        if (n === 2) this.stats.doubles++;
+        if (n === 3) this.stats.triples++;
+        if (n === 2 || n === 3) this.hud.multiKill(n);
+    }
+
+    /** `by`: a friend's doing. `shot`: one shot's work (see shotKilled), with a melee weapon or not. */
+    private handleZombieReport(r: ZombieReport, by?: number, shot?: number, melee = false): void {
         this.net?.queueFx(r);
         for (const h of r.hits) this.blood.hit(h.x, h.y, h.z, h.vx, h.vz);
         for (const w of r.wounds) {
@@ -1943,8 +2020,10 @@ export class Game {
         for (const h of r.headshots) {
             this.blood.head(h.x, h.y, h.z, h.dx, h.dz);
             this.audio?.hitZombie(h.x, h.y, h.z, 1);
-            if (by === undefined) this.hud.headshot(); // a friend's: theirs to see
+            if (by === undefined && h.shot) this.hud.headshot(); // a friend's: theirs to see
         }
+        this.comeOff(r.parts);
+        if (r.knockouts && by === undefined) this.tip('knockout');
         for (const s of r.spurts) this.blood.spurt(s.x, s.y, s.z, s.force, this.time.frameDt);
         for (const l of r.landings) this.blood.pool(l.x, l.z);
         for (const m of r.smears) this.blood.smear(m.x, m.z, m.yaw, 1.4, 0.7);
@@ -1965,14 +2044,17 @@ export class Game {
             // Whose kill: a friend's truck ran it down, a friend's shot / grenade (`by`), or ours.
             const killer = k.car !== undefined ? this.netTargetIds[k.car] : by;
             if (killer !== undefined && this.net) {
-                this.net.session.send({ k: 'kill', type: k.type, x: Math.round(k.x), y: Math.round(k.y), z: Math.round(k.z) }, killer);
+                this.net.session.send({ k: 'kill', type: k.type, x: Math.round(k.x), y: Math.round(k.y), z: Math.round(k.z), ...(k.head ? { head: true } : {}), ...(shot && k.car === undefined ? { s: shot, ...(melee ? { melee } : {}) } : {}) }, killer);
             } else {
                 this.stats.kills++;
+                if (k.head) this.stats.headshots++;
+                if (shot && k.car === undefined) this.shotKilled(shot, melee);
                 if (!this.walker) this.tip('firstKill');
                 this.events.emit('zombieKilled', { x: k.x, z: k.z, total: this.stats.kills });
                 if (k.type === 'boss') this.bossKilled();
             }
             if (k.type === 'boss') { this.bossLoot(k.x, k.y, k.z); continue; }
+            if (melee && k.car === undefined && k.type !== 'crawler') this.dropItem('bone', k.x, k.z, k.y, 1, this.dropRng() * Math.PI * 2);
             if (k.type === 'dog') { this.dropItem('coin', k.x, k.z, k.y, zc.dogs.coins, this.dropRng() * Math.PI * 2); continue; }
             // Loot falls for everyone, whoever made the kill (the host decides it).
             // Only coins, and rarely (see GameplayConfig.zombies): most zombies leave nothing.
@@ -2257,8 +2339,8 @@ export class Game {
                 const ids: number[] = [], handles = this.zombies.findTargets(from.x, from.z, dx, dz, def.range, 1 + (def.pierce ?? 0));
                 for (const handle of handles) ids.push(handle, this.zombies.genOf(handle));
                 const o = this.world.origin;
-                if (ids.length) this.net!.session.send({ k: 'zshoot', ids, n: Math.max(1, def.damage), x: Math.round(o.toWorldX(car.x) * 10) / 10, z: Math.round(o.toWorldZ(car.z) * 10) / 10 }, this.net!.session.room?.hostId);
-                this.predictShots(handles, car.x, car.z, Math.max(1, def.damage), () => false);
+                if (ids.length) this.net!.session.send({ k: 'zshoot', ids, n: def.damage * GameplayConfig.weapons.carDamage, s: ++this.shotNo, x: Math.round(o.toWorldX(car.x) * 10) / 10, z: Math.round(o.toWorldZ(car.z) * 10) / 10 }, this.net!.session.room?.hostId);
+                this.predictShots(handles, car.x, car.z, def.damage * GameplayConfig.weapons.carDamage, () => false);
             } else if (this.aimHandle >= 0 && this.zombies && this.zctx) {
                 const r = emptyReport();
                 const from = this.weapons.muzzlePosition(new THREE.Vector3());
@@ -2267,10 +2349,8 @@ export class Game {
                 const dz = target ? target.z - from.z : Math.cos(this.vehicle.yaw);
                 const def = this.weapons.weapon;
                 const hits = this.zombies.findTargets(from.x, from.z, dx, dz, def.range, 1 + (def.pierce ?? 0));
-                for (const handle of hits) {
-                    for (let n = 0; n < Math.max(1, def.damage); n++) this.zombies.shoot(handle, car.x, car.z, this.zctx, r);
-                }
-                this.handleZombieReport(r);
+                for (const handle of hits) this.zombies.shoot(handle, car.x, car.z, this.zctx, r, false, undefined, undefined, def.damage * GameplayConfig.weapons.carDamage);
+                this.handleZombieReport(r, undefined, ++this.shotNo);
             }
         }
         // Reticle over the target (screen pixels).
@@ -2388,6 +2468,15 @@ export class Game {
                     : { icon: 'heart', before: 'You are hurt — press', key: keyLabel(this.input.bindings.useRepair[0]), after: 'to use a first-aid kit' });
         }
         return out;
+    }
+
+    /** As many weapons as you can carry, and another one at your feet. */
+    private swapPrompt(): HudPrompt[] {
+        const o = this.offer;
+        if (!o) return [];
+        const melee = isMelee(o.take), full = `${melee ? OnFootConfig.carry.melee : OnFootConfig.carry.guns} ${melee ? 'melee weapons' : 'guns'} is the most —`;
+        const what = `to swap your ${FootGuns[o.leave].name} for the ${FootGuns[o.take].name}`;
+        return [this.touch ? { icon: 'ammo', before: `${full} tap ${what}`, use: 'swap' } : { icon: 'ammo', before: `${full} press`, key: keyLabel(this.input.bindings.swap[0]), after: what }];
     }
 
     /** Tank or health level (0..1) for a pickup type. */
@@ -2526,10 +2615,26 @@ export class Game {
             if (item === 'grenade') carrying.grenades++; else carrying[item]++;
             return true;
         };
-        const accept = (t: PickupType, id: string) => this.leftBehind.some((l) => l.id === id) ? false
-            : isFoundGun(t) ? (this.firearms.has(t) ? !!FootGuns[t].ammo && this.weapons.canTake(FootGuns[t].ammo) : room('gun') && !!(carrying.guns = [...carrying.guns, t]))
+        // Three guns and three melee weapons at most: with those, it's offered for one of yours.
+        const arms = this.firearms, most = OnFootConfig.carry;
+        let blades = arms.melee.length;
+        this.offer = null;
+        const weapon = (t: LooseGunId, value: number): boolean => {
+            const g = FootGuns[t];
+            if (arms.has(t)) return g.melee ? value > arms.condition(t) + 0.02 : !!g.ammo && this.weapons.canTake(g.ammo);
+            if (g.melee ? blades >= most.melee : carrying.guns.length >= most.guns) {
+                const leave = this.toLeave(!!g.melee);
+                if (leave) this.offer = { take: t, leave };
+                return false;
+            }
+            if (g.melee) { blades++; return true; }
+            return room('gun') && !!(carrying.guns = [...carrying.guns, t]);
+        };
+        const accept = (t: PickupType, id: string, value: number) => this.leftBehind.some((l) => l.id === id) ? false
+            : isLooseGun(t) ? weapon(t, value)
             : isAmmoPickup(t) ? this.weapons.canTake(ammoOfPickup(t))
             : t === 'grenade' ? this.weapons.canTakeGrenade && room('grenade')
+                : t === 'bone' ? this.weapons.canTakeBone
                 : t === 'fuel' ? room('fuel') // cans are poured by hand (it takes time)
                     : !full(t) || room(t);
         // A passenger leaves them to the driver: both would get the same one.
@@ -2546,17 +2651,22 @@ export class Game {
                 }
                 continue;
             }
-            if (isFoundGun(p.type)) {
-                const fresh = this.firearms.take(p.type), g = FootGuns[p.type];
+            if (isLooseGun(p.type)) {
+                // (A melee weapon goes in its own slot: it only takes the place of another one in your hands.)
+                const f = this.firearms, slot = isMelee(p.type) && this.swapped !== p.type && (f.holstered || !f.gun.melee);
+                const fresh = slot && isMelee(p.type) ? f.keep(p.type, p.value) : f.take(p.type, p.value), g = FootGuns[p.type];
+                this.swapped = null;
+                if (!fresh && isMelee(p.type)) f.renew(p.type, p.value);
                 // A new gun comes with enough of its ammo for a full magazine; one you have gives a box of it.
                 const boxes = g.ammo && fresh ? Math.max(1, Math.ceil(g.magazine / Ammo[g.ammo].perPickup)) : 1;
-                const amount = g.ammo ? this.weapons.addAmmo(g.ammo, boxes) : 0;
-                if (fresh && this.walker) { this.lowerScope(); this.hands.equip(p.type); }
+                const amount = g.ammo && !(fresh && p.value < 1) ? this.weapons.addAmmo(g.ammo, boxes) : 0; // (one that was left has none with it)
+                if (fresh && !slot && this.walker) { this.lowerScope(); this.hands.equip(p.type); }
                 this.events.emit('pickup', { type: p.type, id: p.id, amount, stored: !fresh });
                 continue;
             }
             if (isAmmoPickup(p.type)) { const kind = ammoOfPickup(p.type); this.events.emit('pickup', { type: p.type, id: p.id, amount: this.weapons.addAmmo(kind), stored: false }); continue; }
             if (p.type === 'grenade') { this.events.emit('pickup', { type: 'grenade', id: p.id, amount: this.weapons.addGrenades(1), stored: false }); continue; }
+            if (p.type === 'bone') { this.weapons.bones++; this.events.emit('pickup', { type: 'bone', id: p.id, amount: 1, stored: false }); continue; }
             if (p.type === 'fuel' || full(p.type)) {
                 inv[p.type]++;
                 if (p.type === 'fuel') this.tip('storedCan');
@@ -2705,7 +2815,7 @@ export class Game {
     /** What's carried, for the bag. */
     private get carrying(): Carrying {
         const inv = this.stats.inventory;
-        return { guns: ['m4', 'pistol', ...this.firearms.foundGuns], fuel: inv.fuel, repair: inv.repair, grenades: this.weapons.grenades };
+        return { guns: this.firearms.guns, fuel: inv.fuel, repair: inv.repair, grenades: this.weapons.grenades };
     }
 
     /** Walked onto something with the bag full (said now and then, not every frame). */
@@ -2721,6 +2831,7 @@ export class Game {
             this.hud.toast(`Mouse pointer on — click the game or press ${keyLabel(this.input.bindings.cursor[0])} to aim again`, 2.6);
         }
         const pressed = this.input.consumePressed('bag');
+        if (this.input.consumePressed('swap') && playing) this.swapWeapon();
         this.bag.sync(this.carrying);
         if (this.leftBehind.length) {
             const o = this.world.origin, x = o.toWorldX(this.me.x), z = o.toWorldZ(this.me.z), far = GameplayConfig.pickups.pickupRadius + 1.5;
@@ -2731,6 +2842,7 @@ export class Game {
         if (!this.bagScreen.open) return;
         this.bagScreen.show({
             slots: this.bag.slots, held: this.walker && !this.firearms.holstered ? this.firearms.gun.id : null,
+            melee: this.firearms.melee.map((id) => ({ id, condition: this.firearms.condition(id) })), guns: this.firearms.guns.length, meleeKey: keyLabel(this.input.bindings.melee[0]),
             grenades: this.weapons.grenades, ammo: this.weapons.ammoStock, closeKey: keyLabel(this.input.bindings.bag[0]),
         });
     }
@@ -2753,12 +2865,7 @@ export class Game {
         const item = this.bag.slots[i];
         if (!item || this.down || this._state !== 'playing') return;
         if (item.startsWith('gun:')) {
-            const id = item.slice(4) as FootGunId, guns = this.firearms;
-            if (!this.walker) { this.hud.toast('Get out of the car to use it', 1.8, 'car'); return; }
-            if (!guns.hold(id, this.reserve)) { this.outOf(FootGuns[id].ammo, FootGuns[id].name); return; }
-            this.lowerScope();
-            this.hands.equip(id);
-            this.closeBag();
+            this.takeInHand(item.slice(4) as FootGunId);
             return;
         }
         if (item === 'grenade') { this.hud.toast(`Press ${keyLabel(this.input.bindings.grenade[0])} to throw one`, 1.8, 'grenade'); return; }
@@ -2767,17 +2874,86 @@ export class Game {
         if (inv[t] < before) { this.bag.clear(i); this.bag.sync(this.carrying); }
     }
 
+    /** Picked in the bag: this weapon in your hands. */
+    private takeInHand(id: FootGunId): void {
+        if (this.down || this._state !== 'playing') return;
+        if (!this.walker) { this.hud.toast('Get out of the car to use it', 1.8, 'car'); return; }
+        if (this.swimming) { this.hud.toast('No shooting while you swim', 1.4, 'breath'); return; }
+        if (!this.firearms.hold(id, this.reserve)) { this.outOf(FootGuns[id].ammo, FootGuns[id].name); return; }
+        this.lowerScope();
+        this.hands.equip(id);
+        this.closeBag();
+    }
+
+    /** The melee key: the axe, knife or bat out, the next one, then the gun again. */
+    private switchMelee(): void {
+        if (this.swimming) { this.hud.toast('No fighting while you swim', 1.4, 'breath'); return; }
+        if (!this.firearms.switchMelee(this.reserve)) { this.hud.toast('No melee weapon — look around houses and colonies', 2, 'ammo'); return; }
+        this.lowerScope();
+        this.hands.equip(this.firearms.gun.id);
+    }
+
+    /** Where something dropped goes (WORLD): on the ground in front of you, or beside the car. */
+    private dropPlace(): { x: number; z: number; yaw: number } {
+        const o = this.world.origin, yaw = this.walker ? this.walker.yaw : this.vehicle.yaw, ahead = this.walker ? 1.3 : 3.5;
+        return { x: o.toWorldX(this.me.x + Math.sin(yaw) * ahead), z: o.toWorldZ(this.me.z + Math.cos(yaw) * ahead), yaw };
+    }
+
+    /** Which of yours goes for one you've no room for: the one in your hands, else the most worn blade or the last gun. */
+    private toLeave(melee: boolean): LooseGunId | null {
+        const f = this.firearms, held = f.gun;
+        if (!f.holstered && !!held.melee === melee && isLooseGun(held.id) && (melee ? f.melee : f.guns).includes(held.id as FoundGunId)) return held.id;
+        const all = (melee ? [...f.melee].sort((a, b) => f.condition(b) - f.condition(a)) : this.bag.guns).filter(isLooseGun);
+        return all[all.length - 1] ?? null;
+    }
+
+    /** The swap key: leave one of yours for the one at your feet (it's picked up next, now that there's room). */
+    private swapWeapon(): void {
+        const o = this.offer;
+        if (!o || this.down || this._state !== 'playing') return;
+        this.offer = null;
+        this.swapped = o.take;
+        if (isMelee(o.leave)) this.dropMelee(o.leave); else this.dropBagBox(this.bag.slots.indexOf(`gun:${o.leave}`));
+    }
+
+    /** A melee weapon hit something: it wears, and in the end it breaks (the next one is in your hands then, else a gun). */
+    private wearWeapon(id: FootGunId): void {
+        if (this.testingWeapons) return;
+        const f = this.firearms, before = f.condition(id), left = f.wearDown(id), name = FootGuns[id].name, warn = OnFootConfig.wear.warn;
+        if (left === null || !isMelee(id)) return;
+        if (left > 0) {
+            if (before > warn && left <= warn) this.hud.toast(`Your ${name.toLowerCase()} is about to break`, 2.4, 'warning');
+            return;
+        }
+        const held = f.gun.id === id;
+        f.drop(id, this.reserve, this.bag.guns);
+        const next = f.readyMelee;
+        if (held && next) f.hold(next, this.reserve);
+        if (held && this.walker && !f.holstered) { this.lowerScope(); this.hands.equip(f.gun.id); }
+        this.audio?.weaponBreak();
+        this.hud.toast(`Your ${name.toLowerCase()} broke!${f.melee.length ? '' : ' Find another one'}`, 3, 'warning');
+    }
+
+    /** Leave a melee weapon on the ground. */
+    private dropMelee(id: FootGunId): void {
+        const guns = this.firearms, wasHeld = guns.gun.id === id, condition = guns.condition(id);
+        if (this.down || this._state !== 'playing' || !isFoundGun(id) || !guns.drop(id, this.reserve, this.bag.guns)) return;
+        if (wasHeld && this.walker && !guns.holstered) { this.lowerScope(); this.hands.equip(guns.gun.id); }
+        const { x, z, yaw } = this.dropPlace(), dropped = this.dropItem(id, x, z, this.me.y, condition, yaw, 15 * 60);
+        if (dropped) this.leftBehind.push({ id: dropped, x, z });
+        this.audio?.pickup('repair');
+        this.hud.toast(`${FootGuns[id].name} dropped`, 1.4, 'ammo');
+    }
+
     /** Leave a box's thing on the ground in front of you (it stays there a good while). */
     private dropBagBox(i: number): void {
         const item = this.bag.slots[i];
         if (!item || this.down || this._state !== 'playing') return;
         const gun = item.startsWith('gun:') ? item.slice(4) as FootGunId : null;
-        if (gun && !isFoundGun(gun)) return; // the M4 and the pistol stay with you
-        const o = this.world.origin, yaw = this.walker ? this.walker.yaw : this.vehicle.yaw;
-        const ahead = this.walker ? 1.3 : 3.5;
-        const x = o.toWorldX(this.me.x + Math.sin(yaw) * ahead), z = o.toWorldZ(this.me.z + Math.cos(yaw) * ahead);
+        if (gun && !isLooseGun(gun)) return; // the pistol stays with you
+        const { x, z, yaw } = this.dropPlace();
         let count = 1, type: Parameters<PickupField['drop']>[0];
-        if (gun && isFoundGun(gun)) {
+        if (gun && isLooseGun(gun)) {
             const reserve = this.reserve, wasHeld = this.firearms.gun.id === gun;
             if (!this.firearms.drop(gun, reserve, this.bag.guns.filter((g) => g !== gun))) return;
             if (wasHeld && this.walker) { this.lowerScope(); this.hands.equip(this.firearms.gun.id); }
@@ -2795,7 +2971,7 @@ export class Game {
         this.bag.clear(i);
         this.bag.sync(this.carrying);
         for (let n = 0; n < count; n++) {
-            const id = this.dropItem(type, x, z, this.me.y, 1, yaw + (n - (count - 1) / 2) * 0.5, 15 * 60);
+            const id = this.dropItem(type, x, z, this.me.y, gun ? 0.5 : 1, yaw + (n - (count - 1) / 2) * 0.5, 15 * 60);
             if (id) this.leftBehind.push({ id, x, z });
         }
         this.audio?.pickup('repair');
@@ -2869,6 +3045,8 @@ export class Game {
             this.birds.shift(shift.dx, shift.dz);
             this.zombies?.shift(shift.dx, shift.dz);
             this.blood.shift(shift.dx, shift.dz);
+            this.severed.shift(shift.dx, shift.dz);
+            this.baits.shift(shift.dx, shift.dz);
             this.houses?.shift();
             this.town?.shift();
             this.colonies?.shift();
@@ -2973,6 +3151,8 @@ export class Game {
         // the host keeps running the horde, a guest keeps drawing it.
         if (!playing && this.zombies) this.updateZombies(this.net && this._state !== 'menu' && this._state !== 'loading' ? this.time.frameDt : 0);
         if (playing && !this.walker) this.tireTracks(simDt);
+        this.severed.update(simDt);
+        this.baits.update(simDt, (x, z) => this.groundNearCar(x, z), (b) => !!this.zombies?.chewing(b));
         this.blood.update(simDt, this.camera);
         this.explosions.update(simDt);
         this.vegetation?.update(carWX, carWZ, this.camera);
@@ -3029,7 +3209,7 @@ export class Game {
         // Draw the blast and the blood once before they're needed (unseen: behind the menu, or else in
         // the first frame), so their shaders are ready.
         const hidden = this._state === 'loading' || this.worldCovered();
-        if (hidden || !this.warmedUp) { this.explosions.warmUp(); this.blood.warmUp(); }
+        if (hidden || !this.warmedUp) { this.explosions.warmUp(); this.blood.warmUp(); this.severed.warmUp(); }
         // There is always exactly one spotlight, by day just a dark one: the car's, or on foot the torch.
         // A different number of lights rebuilds every shader, which froze the game at dusk and in tunnels.
         const onFoot = this.walker !== null && !ride; // (a passenger's headlight is on the car they're in)
@@ -3092,7 +3272,7 @@ export class Game {
         this.touch?.setOnFoot(guns !== null, afoot ? door !== null || this.reachableCar() !== null : Math.abs(speed) < OnFootConfig.maxExitSpeed, ride !== null);
         this.hud.el.classList.toggle('on-foot', afoot);
         this.touch?.setScope(afoot && !guns.holstered && !guns.gun.melee, this.scoping);
-        this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel);
+        this.touch?.setItems(this.stats.inventory.fuel, this.stats.inventory.repair, !!this.refuel, guns ? this.weapons.bones : 0);
         if (this.hud.el.hidden === false) {
             if (TESTING) this.hud.setDayNightButton(this.dayNight.state.daylight < 0.45);
             this.camera.getWorldDirection(this.bearingDir);
@@ -3120,15 +3300,18 @@ export class Game {
                 goal: this.currentGoal(),
                 ...(guns ? this.footGuns(guns) : this.carGuns()),
                 holstered: !!guns?.holstered,
+                melee: guns && !this.touch && (guns.holstered || !guns.gun.melee) && guns.readyMelee ? { name: FootGuns[guns.readyMelee].name, key: keyLabel(this.input.bindings.melee[0]) } : null,
                 holsterKey: keyLabel(this.input.bindings.holster[0]),
                 switchKey: keyLabel(this.input.bindings.switchWeapon[0]),
                 grenades: this.weapons.grenades,
                 fireKey: keyLabel(this.input.bindings.fire[0]),
                 grenadeKey: keyLabel(this.input.bindings.grenade[0]),
+                bones: guns ? this.weapons.bones : 0,
+                boneKey: keyLabel(this.input.bindings.bone[0]),
                 reticle: playing ? this.reticle : null,
                 manualAim: guns ? !guns.holstered && this.scope < 0.6 && !this.freeLook.away : this.settings.aimMode === 'manual' && !this.touch,
                 spread: guns && this.walker ? this.spreadPixels(guns.spread(this.footMotion(this.walker), this.scope)) : null,
-                prompts: this.refuel ? [] : this.lowPrompts(),
+                prompts: this.refuel ? [] : [...this.swapPrompt(), ...this.lowPrompts()],
                 refuel: this.refuel ? 1 - this.refuel.left / GameplayConfig.pickups.refuelSeconds : null,
                 fuelCans: this.stats.inventory.fuel,
                 repairKits: this.stats.inventory.repair,
@@ -3237,12 +3420,14 @@ export class Game {
         }
         if (this.walker) {
             if (this.input.consumePressed('holster')) this.toggleHolster();
+            if (this.input.consumePressed('melee') && !this.down && !this.emote) this.switchMelee();
             if (this.input.consumePressed('torch')) this.toggleTorch();
             this.stanceKeys(this.walker);
             if (this.input.consumePressed('reset') && this.firearms.reload(this.reserve)) this.hands.reload();
             if (this.input.consumePressed('camera') && this.riding === null) this.switchFootView();
         }
         this.input.consumePressed('holster'); // on foot only
+        this.input.consumePressed('melee');
         this.input.consumePressed('torch');
         for (const a of ['crouch', 'prone', 'stance'] as const) this.input.consumePressed(a);
         if (this.input.consumePressed('reset') && !this.walker) this.resetVehicle();
@@ -3880,7 +4065,7 @@ export class Game {
         e.time += dt;
         const going = (['forward', 'back', 'left', 'right'] as const).some((a) => i.isDown(a)) || Math.hypot(i.stick.x, i.stick.y) > 0.25;
         if (!going || e.time > 1) e.free = true; // (still holding the key he was walking with: give him a moment)
-        const other = (['fire', 'aim', 'handbrake', 'crouch', 'prone', 'stance', 'grenade', 'boost', 'reset'] as const).some((a) => i.isDown(a));
+        const other = (['fire', 'aim', 'handbrake', 'crouch', 'prone', 'stance', 'grenade', 'bone', 'boost', 'reset'] as const).some((a) => i.isDown(a));
         if ((going && e.free) || other || !w.grounded && e.time > 0.5 || (seconds !== null && e.time >= seconds)) { this.emote = null; return; }
         // The view swings round to see his face, unless you look for yourself.
         if (!e.looked) {
@@ -4157,7 +4342,7 @@ export class Game {
         if (guns.holstered) return { ammo: 1, gun: null, otherGun: null };
         const loaded = guns.loaded(id, all), next = guns.next(all, this.bag.guns);
         return {
-            ammo: 1, gun: { art: id, name: guns.gun.name, loaded, reserve: guns.gun.melee ? null : guns.shots(id, all) - loaded, ammo: guns.gun.ammo },
+            ammo: 1, gun: { art: id, name: guns.gun.name, loaded, reserve: guns.gun.melee ? null : guns.shots(id, all) - loaded, ammo: guns.gun.ammo, ...(guns.gun.melee ? { condition: guns.condition(id) } : {}) },
             otherGun: next ? { name: FootGuns[next].name, rounds: guns.shots(next, all) } : null,
         };
     }
@@ -4205,17 +4390,18 @@ export class Game {
         if (guns.holstered || guns.reloading || guns.gun.melee) this.scoping = false;
         // A swing lands a moment after it starts.
         if (this.swingLands > 0 && (this.swingLands -= dt) <= 0 && guns.gun.melee && !guns.holstered) this.bullet(w, guns.gun);
-        const event = guns.update(dt, this.input.isDown('fire'), this.reserve);
+        const event = guns.update(dt, fire || this.input.isDown('fire'), this.reserve);
         if (event === 'reload') this.hands.reload();
         else if (event === 'empty') {
             const was = guns.gun;
             if (swap()) this.hud.toast(`Out of ${was.ammo ? Ammo[was.ammo].name.toLowerCase() : 'rounds'} — ${guns.gun.name} out`, 2, 'ammo', was.ammo ? ammoCss(was.ammo) : undefined);
         }
         else if (event === 'fire') {
-            if (guns.gun.melee) this.audio?.swing(); else { this.audio?.footShot(guns.gun.sound); this.shotsFired++; }
+            if (guns.gun.swing) this.audio?.swing(undefined, guns.gun.swing.left ? 0.65 : 1); else { this.audio?.footShot(guns.gun.sound); this.shotsFired++; }
             this.shootFrom(w);
         }
 
+        if (this.input.consumePressed('bone')) this.throwBone(w);
         if (this.input.consumePressed('grenade')) {
             if (this.weapons.grenades <= 0) this.hud.toast('No grenades — look for a red glow', 2, 'grenade');
             else {
@@ -4231,6 +4417,22 @@ export class Game {
             }
         }
         for (const p of this.weapons.updateGrenades(dt, (x, z) => this.groundNearCar(x, z))) this.detonate(p.x, p.y, p.z, p.kind, p.radius);
+    }
+
+    /** Bait for the dogs: a bone thrown where you look (everyone sees it; the host's dogs go for it). */
+    private throwBone(w: Walker): void {
+        if (this.weapons.bones <= 0) { this.hud.toast('No bones — zombies killed with a blade leave them', 2, 'bone'); return; }
+        const eye = new THREE.Vector3(), dir = new THREE.Vector3(), reach = GameplayConfig.bones.throwRange, o = this.world.origin;
+        this.footAim(eye, dir);
+        this.weapons.bones--;
+        this.soldier.throw();
+        this.footThrows = (this.footThrows + 1) % FOOT_COUNT;
+        this.audio?.swing(undefined, 1);
+        const hit = this.physics.castRay(eye, dir, reach, this.ownBody), far = Math.max(1, (hit?.distance ?? reach) - 0.4);
+        const x = eye.x + dir.x * far, z = eye.z + dir.z * far, from = new THREE.Vector3(w.position.x, eye.y, w.position.z).addScaledVector(dir, 0.4);
+        this.baits.throw(from, x, z);
+        const r = (v: number) => Math.round(v * 10) / 10;
+        this.net?.session.send({ k: 'bait', x: r(o.toWorldX(x)), z: r(o.toWorldZ(z)), fx: r(o.toWorldX(from.x)), fy: r(from.y), fz: r(o.toWorldZ(from.z)) });
     }
 
     /** Battle: the player out of their car that a ray hits first, if any. */
@@ -4249,11 +4451,21 @@ export class Game {
         return best;
     }
 
+    /** A swing went into something (`hard`: a wall or a tree): it sticks for a moment, the view jolts, and you hear what it was. */
+    private struck(w: MeleeWeapon, at: THREE.Vector3, hard = false): void {
+        const { shake } = w;
+        this.hands.hit();
+        this.soldier.hit();
+        if (!this.followCam.reducedMotion) this.followCam.shake(hard ? shake * 0.7 : shake);
+        this.audio?.meleeHit(w.sound, at.x, at.y, at.z, hard);
+    }
+
     /** Fire the gun in hand: one bullet, or the shotgun's pellets. */
     private shootFrom(w: Walker): void {
         const gun = this.firearms.gun;
+        this.shotNo++;
         if (!this.testingWeapons && gun.ammo) this.weapons.spend(gun.ammo, gun.rounds);
-        if (gun.melee) this.swingLands = OnFootConfig.melee.lands;
+        if (gun.swing) this.swingLands = swingSeconds(gun.swing, gun.fireRate) * gun.swing.lands;
         else for (let n = 0; n < (gun.pellets ?? 1); n++) this.bullet(w, gun);
         this.hands.fire();
         this.soldier.fire();
@@ -4264,7 +4476,7 @@ export class Game {
 
     /** One bullet from the eyes, along the crosshair: it stops at the first wall, car or zombie. */
     private bullet(w: Walker, gun: FootGun): void {
-        const eye = new THREE.Vector3(), dir = new THREE.Vector3();
+        const eye = new THREE.Vector3(), dir = new THREE.Vector3(), damage = gun.damage * this.firearms.power(gun.id);
         this.footAim(eye, dir);
         // Not every bullet goes dead centre: a cone that grows with a burst, walking, running or jumping.
         spreadDir(dir, this.firearms.spread(this.footMotion(w), this.scope));
@@ -4282,18 +4494,21 @@ export class Game {
                 const head = off(up) < off(chest), to = (head ? up : chest.clone()).sub(eye), distance = to.length();
                 to.divideScalar(distance);
                 if (distance < gun.range && to.angleTo(dir) < assist * 2 && !this.physics.castRay(eye, to, distance, this.ownBody)) {
-                    target = { handle: near, distance, head };
+                    target = { handle: near, distance, head, part: 0 };
                     dir.copy(to);
                 }
             }
         }
+        // A blade's stroke is wide: as often as not it catches an arm or a leg on its way through.
+        if (target && this.zombies && gun.swing && gun.hit?.sever && !target.part && !target.head && Math.random() < 0.55) target.part = this.zombies.limbNear(target.handle, eye, dir, 0.32);
         const foe = this.footFoe(eye, dir, target?.distance ?? reach);
         if (foe) {
             reach = foe.distance;
-            this.hitPlayer(foe.id, PvpConfig.bulletDamage * gun.damage * (foe.head ? PvpConfig.footHead : 1) * ((gun.pellets ?? 1) > 1 ? PvpConfig.pelletShare : 1), gun.name);
+            this.hitPlayer(foe.id, PvpConfig.bulletDamage * damage * (foe.head ? PvpConfig.footHead : 1) * ((gun.pellets ?? 1) > 1 ? PvpConfig.pelletShare : 1), gun.name);
             const at = new THREE.Vector3().copy(eye).addScaledVector(dir, reach);
             this.blood.wound(at.x, at.y, at.z, dir.x, dir.z);
             this.audio?.hitZombie(at.x, at.y, at.z, 0.5);
+            if (gun.swing) { this.struck(gun.swing, at); this.wearWeapon(gun.id); }
         } else if (target && this.zombies && (this.mirrorsHorde || this.zctx)) {
             // Strong rounds go on through into the ones behind (see ZombieHit.pierce).
             const hits = [target], zs = this.zombies, from = new THREE.Vector3();
@@ -4309,15 +4524,21 @@ export class Game {
                 hits.push({ ...next, distance: next.distance + gone });
             }
             reach = this.mirrorsHorde || hits.length < 2 ? target.distance : Math.min(reach, hits[hits.length - 1].distance + 1);
-            if (gun.melee) this.audio?.hitZombie(eye.x + dir.x * target.distance, eye.y + dir.y * target.distance, eye.z + dir.z * target.distance, 1);
+            if (gun.swing) {
+                const at = new THREE.Vector3().copy(eye).addScaledVector(dir, target.distance);
+                this.audio?.hitZombie(at.x, at.y, at.z, 1);
+                this.struck(gun.swing, at);
+                if (this.settings.gore !== 'low') this.hands.stain(gun.hit?.blunt ? 0.12 : 0.3);
+                this.wearWeapon(gun.id);
+            }
             if (this.mirrorsHorde) {
                 // Guest: the horde is the host's; tell it which ones were hit, and with what.
-                const o = this.world.origin, at = target.head ? zs.headPoint(target.handle, new THREE.Vector3()) : null;
+                const o = this.world.origin, at = target.head && !gun.melee ? zs.headPoint(target.handle, new THREE.Vector3()) : null;
                 for (const h of hits) {
-                    this.net!.session.send({ k: 'zshoot', ids: [h.handle, zs.genOf(h.handle)], n: gun.damage, x: Math.round(o.toWorldX(eye.x) * 10) / 10, z: Math.round(o.toWorldZ(eye.z) * 10) / 10, head: h.head, g: FOOT_GUN_IDS.indexOf(gun.id) + 1 }, this.net!.session.room?.hostId);
+                    this.net!.session.send({ k: 'zshoot', ids: [h.handle, zs.genOf(h.handle)], n: damage, x: Math.round(o.toWorldX(eye.x) * 10) / 10, z: Math.round(o.toWorldZ(eye.z) * 10) / 10, head: h.head, ...(h.part ? { p: h.part } : {}), g: FOOT_GUN_IDS.indexOf(gun.id) + 1, s: this.shotNo }, this.net!.session.room?.hostId);
                 }
                 // Sure kills fall now, here (a headshot shows its own blood then).
-                const dead = this.predictShots(hits.map((h) => h.handle), eye.x, eye.z, gun.damage, (handle) => hits.some((h) => h.handle === handle && h.head), gun.hit);
+                const dead = this.predictShots(hits.map((h) => h.handle), eye.x, eye.z, damage, (handle) => hits.some((h) => h.handle === handle && h.head), gun.hit, target.part);
                 if (at && dead.has(target.handle)) this.hud.headshot();
                 else if (at) {
                     this.blood.head(at.x, at.y, at.z, dir.x, dir.z);
@@ -4326,16 +4547,16 @@ export class Game {
                 }
             } else {
                 const r = emptyReport();
-                for (const h of hits) for (let n = 0; n < gun.damage; n++) zs.shoot(h.handle, eye.x, eye.z, this.zctx!, r, h.head, n === 0 ? gun.hit : unshoved(gun.hit), eye.clone().addScaledVector(dir, h.distance));
-                this.handleZombieReport(r);
+                for (const h of hits) zs.shoot(h.handle, eye.x, eye.z, this.zctx!, r, h.head, gun.hit, eye.clone().addScaledVector(dir, h.distance), damage, h.part);
+                this.handleZombieReport(r, undefined, this.shotNo, !!gun.melee);
             }
         } else if (wall) {
-            if (!gun.melee) this.bulletImpact(wall);
+            if (gun.swing) this.struck(gun.swing, new THREE.Vector3(wall.point.x, wall.point.y, wall.point.z), true); else this.bulletImpact(wall);
             const hit = wall.collider.parent()?.handle;
             const rival = this.rivals.rivals.find((o) => o.state !== 'wreck' && o.car.body.handle === hit);
-            if (rival) this.rivals.hurt(rival, gun.damage, true);
+            if (rival) this.rivals.hurt(rival, damage, true);
             const car = this.net?.battle ? this.net.targetable().find((r) => !r.onFoot && r.car!.body.handle === hit) : null;
-            if (car) this.hitPlayer(car.id, PvpConfig.bulletDamage * gun.damage, gun.name);
+            if (car) this.hitPlayer(car.id, PvpConfig.bulletDamage * damage, gun.name);
         }
         if (gun.melee) return;
         this.weapons.addTracer((this.soldier.root.visible && this.soldier.muzzle(_to, w.yaw)) || this.hands.muzzle(_to), eye.addScaledVector(dir, reach));
@@ -4402,8 +4623,6 @@ function disposeObject(root: THREE.Object3D): void {
     });
 }
 
-/** A hit's damage comes as several bullets' worth: only the first shoves (see ZombieHit). */
-function unshoved(hit: ZombieHit = DEFAULT_HIT): ZombieHit { return { ...hit, push: 0 }; }
 
 /** The way someone on foot faces, up and down too. */
 function facing(w: Walker, out: THREE.Vector3): THREE.Vector3 {

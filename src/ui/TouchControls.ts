@@ -58,11 +58,14 @@ export class TouchControls {
     private fire: Btn;
     private switchWeapon: Btn;
     private grenade: Btn;
+    private boneBtn: Btn;
+    private boneCount = h('span', { class: 'tc-count' }, '0');
     private camera: Btn;
     private useCar: Btn;
     /** The door the car button works right now, if we're at one. */
     private door: 'open' | 'shut' | null = null;
     private holster: Btn;
+    private melee: Btn;
     private stance: Btn;
     private look: Btn;
     private emote: Btn;
@@ -95,6 +98,7 @@ export class TouchControls {
         this.camera = this.button('camera', 'actions', 'tc-camera', icon('camera'), 'Change camera');
         this.useCar = this.button('enterExit', 'actions', 'tc-car', icon('car'), CAR_LABEL);
         this.holster = this.button('holster', 'actions', 'tc-holster', icon('hand'), 'Put the guns away / take one out');
+        this.melee = this.button('melee', 'actions', 'tc-melee', icon('melee'), 'Melee weapon, then the next one, then the gun');
         this.stance = this.button('stance', 'actions', 'tc-stance', icon('crouch'), 'Crouch, lie down, stand up; while running: slide');
         this.look = this.button('freeLook', 'actions', 'tc-look', icon('eye'), 'Hold and drag: look around and behind you');
         this.emote = this.button('emote', 'actions', 'tc-emote', icon('emote'), 'Emotes');
@@ -104,14 +108,16 @@ export class TouchControls {
         this.refuelBtn = this.button('useFuel', 'items', 'tc-item tc-refuel', icon('fuel'), 'Refuel (pour a fuel can)');
         this.bagBtn = this.button('bag', 'items', 'tc-item tc-bag', icon('bag'), 'Open the bag');
         this.repairBtn = this.button('useRepair', 'items', 'tc-item tc-repair', icon('heart'), 'First aid (use a first-aid kit)');
+        this.boneBtn = this.button('bone', 'items', 'tc-item tc-bone', icon('bone'), 'Throw a bone for the dogs');
+        this.boneBtn.el.append(this.boneCount);
         this.refuelBtn.el.append(this.fuelCount);
         this.repairBtn.el.append(this.repairCount);
 
         this.el = h('div', { class: 'touch-controls' },
             this.stick.el,
-            this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el, this.bagBtn.el),
+            this.zone('tc-items', this.refuelBtn.el, this.repairBtn.el, this.bagBtn.el, this.boneBtn.el),
             this.zone('tc-drive', gas.el, boost.el, brake.el, handbrake.el),
-            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.stance.el, this.look.el, this.emote.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
+            this.zone('tc-actions', this.camera.el, this.useCar.el, this.holster.el, this.melee.el, this.stance.el, this.look.el, this.emote.el, this.switchWeapon.el, this.grenade.el, this.scope.el, this.jump.el, this.fire.el),
             this.zone('tc-steer', left.el, right.el),
         );
         this.el.hidden = true;
@@ -178,6 +184,7 @@ export class TouchControls {
         for (const b of this.driving) this.show(b, !onFoot);
         this.show(this.jump, onFoot && !passenger);
         this.show(this.holster, onFoot);
+        this.show(this.melee, onFoot);
         this.show(this.stance, onFoot && !passenger);
         this.show(this.look, onFoot && !passenger);
         this.show(this.emote, onFoot && !passenger);
@@ -209,7 +216,9 @@ export class TouchControls {
      * Carried fuel cans / first-aid kits. The buttons always show (so you know they exist), dimmed
      * at zero; `refuelling` lights the fuel button while a can is being poured.
      */
-    setItems(fuelCans: number, repairKits: number, refuelling: boolean): void {
+    setItems(fuelCans: number, repairKits: number, refuelling: boolean, bones = 0): void {
+        this.show(this.boneBtn, bones > 0);
+        this.boneCount.textContent = String(bones);
         this.fuelCount.textContent = String(fuelCans);
         this.repairCount.textContent = String(repairKits);
         this.refuelBtn.el.classList.toggle('empty', fuelCans === 0 && !refuelling);

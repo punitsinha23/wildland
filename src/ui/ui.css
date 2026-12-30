@@ -288,6 +288,7 @@ kbd {
 .tc-stance { right: calc(var(--col) + var(--u) * 0.84 + var(--gap)); bottom: var(--edge-b); width: calc(var(--u) * 0.84); height: calc(var(--u) * 0.84); }
 .tc-look { right: calc(var(--col) + var(--u) * 0.84 + var(--gap)); bottom: calc(var(--edge-b) + var(--u) * 0.84 + var(--gap)); width: calc(var(--u) * 0.84); height: calc(var(--u) * 0.84); }
 .tc-emote { right: calc(var(--col) + var(--u) * 0.84 + var(--gap)); bottom: calc(var(--edge-b) + (var(--u) * 0.84 + var(--gap)) * 2); width: calc(var(--u) * 0.84); height: calc(var(--u) * 0.84); }
+.tc-melee { right: calc(var(--col) + var(--u) * 0.84 + var(--gap)); bottom: calc(var(--edge-b) + (var(--u) * 0.84 + var(--gap)) * 3); width: calc(var(--u) * 0.84); height: calc(var(--u) * 0.84); }
 .on-foot .tc-fire { bottom: var(--edge-b); width: calc(var(--u) * 1.5); height: calc(var(--u) * 1.5); }
 /* The scope: over jump, in reach of the thumb that aims. */
 .tc-scope { right: calc(var(--edge-r) + var(--u) * 0.98 + var(--gap)); bottom: calc(var(--edge-b) + var(--u) * 1.5 + var(--gap)); width: calc(var(--u) * 0.88); height: calc(var(--u) * 0.88); }
@@ -323,6 +324,7 @@ kbd {
 .tc-item { position: relative; width: calc(var(--u) * 0.86); height: calc(var(--u) * 0.86); }
 .tc-refuel .icon { color: #f0c040; }
 .tc-repair .icon { color: #8fd16a; }
+.tc-bone .icon { color: #e4d9bd; }
 .tc-item.empty { opacity: 0.4; }
 .tc-item.busy { border-color: #f0c040; animation: prompt-pulse 1.1s ease-in-out infinite; }
 .tc-count { position: absolute; right: -4px; top: -4px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px;

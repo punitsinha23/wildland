@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import { GameplayConfig } from '@/config/GameplayConfig';
-import { FOUND_GUN_IDS, type FoundGunId } from '@/config/OnFootConfig';
+import { FOUND_GUN_IDS, type LooseGunId } from '@/config/OnFootConfig';
 import { AMMO_PICKUP, AMMO_PICKUPS, ammoOfPickup, isAmmoPickup, pickupsInCell, type PickupSpot, type PickupType } from '@/gameplay/pickups/PickupPlacement';
 import { AMMO_TYPES, Ammo, type AmmoType } from '@/config/Ammo';
 
@@ -23,6 +23,7 @@ interface Kind {
 export type ItemType = PickupType | 'coin';
 
 /** Something picked up this frame. `value`: coins for a coin, 1 otherwise. */
+/** `value`: of a coin; how much of a melee weapon is left (0 … 1); less than 1 for a gun someone left (no ammo with it); else 1. */
 export interface Collected { id: string; type: ItemType; value: number }
 
 /** A dropped item: pops up, lands, and (coins) flies to the truck when it's close. */
@@ -39,12 +40,12 @@ const MAX_PER_KIND = 128;
 const MAX_COINS = 96;
 /** Coins stay where they fell for this long (s): drive over them to pick them up. */
 const COIN_LIFETIME = 120;
-const TYPES: PickupType[] = ['fuel', 'repair', ...AMMO_PICKUPS, 'grenade', ...FOUND_GUN_IDS];
+const TYPES: PickupType[] = ['fuel', 'repair', ...AMMO_PICKUPS, 'grenade', 'bone', 'm4', ...FOUND_GUN_IDS];
 /** Outline colour per pickup: orange fuel, green repair, red grenade, gold for a gun, and each kind of ammo its own (see Ammo). */
 const GLOW_COLOUR: Record<PickupType, number> = {
-    fuel: 0xffa040, repair: 0x6cff8a, grenade: 0xff5050,
+    fuel: 0xffa040, repair: 0x6cff8a, grenade: 0xff5050, bone: 0xf4ead0,
     ...Object.fromEntries(AMMO_TYPES.map((t) => [AMMO_PICKUP[t], Ammo[t].colour])) as Record<(typeof AMMO_PICKUP)[AmmoType], number>,
-    ...Object.fromEntries(FOUND_GUN_IDS.map((id) => [id, 0xffd23c])) as Record<FoundGunId, number>,
+    ...Object.fromEntries(['m4', ...FOUND_GUN_IDS].map((id) => [id, 0xffd23c])) as Record<LooseGunId, number>,
 };
 
 /**
@@ -110,7 +111,7 @@ export class PickupField {
         const a = Number.isFinite(angle) ? angle : 0;
         id ??= `drop:${this.nextDrop++}`;
         this.drops.push({
-            id, type, value: type === 'coin' ? Math.floor(value) : 1, x: worldX, y: y + 0.6, z: worldZ,
+            id, type, value: type === 'coin' ? Math.floor(value) : value > 0 ? Math.min(1, value) : 1, x: worldX, y: y + 0.6, z: worldZ,
             vx: Math.sin(a) * 1.5, vy: 5, vz: Math.cos(a) * 1.5, ttl: life ?? (type === 'coin' ? COIN_LIFETIME : 120),
         });
         return id;
@@ -155,7 +156,7 @@ export class PickupField {
      * Per frame. Keeps the set of nearby pickups current, animates them and, if `collect`,
      * picks up any the car is touching that `accept` agrees to. Returns what was picked up.
      */
-    update(dt: number, carRender: THREE.Vector3, collect: boolean, accept: (type: PickupType, id: string) => boolean = () => true): Collected[] {
+    update(dt: number, carRender: THREE.Vector3, collect: boolean, accept: (type: PickupType, id: string, value: number) => boolean = () => true): Collected[] {
         this.time += dt;
         const carWX = this.origin.toWorldX(carRender.x), carWZ = this.origin.toWorldZ(carRender.z);
         const cx = Math.floor(carWX / this.cfg.cellSize), cz = Math.floor(carWZ / this.cfg.cellSize);
@@ -173,7 +174,7 @@ export class PickupField {
                 const k = this.kinds[type];
                 k.active = k.active.filter((p) => {
                     const dx = p.x - carWX, dz = p.z - carWZ;
-                    if (dx * dx + dz * dz > r2 || Math.abs(p.y + 0.5 - carRender.y) > 4 || !accept(p.type, p.id)) return true;
+                    if (dx * dx + dz * dz > r2 || Math.abs(p.y + 0.5 - carRender.y) > 4 || !accept(p.type, p.id, 1)) return true;
                     this.collected.add(p.id);
                     taken.push({ id: p.id, type: p.type, value: 1 });
                     return false;
@@ -264,7 +265,7 @@ export class PickupField {
 
     /** Dropped items: fall, land, wait to be driven over (or expire); collect what the truck touches. */
     private updateDrops(dt: number, carX: number, carZ: number, collect: boolean,
-        accept: (type: PickupType, id: string) => boolean, taken: Collected[]): void {
+        accept: (type: PickupType, id: string, value: number) => boolean, taken: Collected[]): void {
         const r2 = this.cfg.pickupRadius ** 2;
         this.drops = this.drops.filter((d) => {
             d.ttl -= dt;
@@ -275,8 +276,8 @@ export class PickupField {
             d.vy -= 18 * dt;
             d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
             if (d.y < ground + 0.05) { d.y = ground + 0.05; d.vx = d.vz = d.vy = 0; }
-            if (collect && dx * dx + dz * dz < r2 && (d.type === 'coin' || accept(d.type, d.id))) {
-                taken.push({ id: d.id, type: d.type, value: d.type === 'coin' ? d.value : 1 });
+            if (collect && dx * dx + dz * dz < r2 && (d.type === 'coin' || accept(d.type, d.id, d.value))) {
+                taken.push({ id: d.id, type: d.type, value: d.value });
                 return false;
             }
             return true;

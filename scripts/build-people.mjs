@@ -719,15 +719,17 @@ const sprints = [charging(sprint, 24, { L: 1, R: 1 }, 8), charging(mirrored(spri
 const rake = raking(attack), grab = grabbing(attack);
 // Only the runner has a real fall onto its back (the walker's starts lying down).
 const thrown = blownBack(runner.fallBack, 1.1, { L: 0.35, R: -0.1 }), thrown2 = mirrored(blownBack(runner.fallBack, 1.2, { L: -0.25, R: 0.6 }));
+// With a leg gone they drag themselves along by the arms.
+const crawl = crawler.walk, crawl2 = mirrored(crawl);
 const clips = (idle, order, fallForward) => [
     ['idle', idle, true], ['idle', mirrored(idle), true],
     ...wander.map((m) => ['walk', m, true]), ...order.map((i) => ['run', hunts[i], true]), ...sprints.map((m) => ['sprint', m, true]),
     ['attack', rake, true], ['attack', grab, true], ['attack', mirrored(rake), true],
     ['fallBack', thrown, false], ['fallBack', thrown2, false],
     ['fallForward', fallForward, false], ['fallForward', mirrored(fallForward), false],
+    ['crawl', crawl, true],
 ];
-write('zombie-woman', woman, 1.84, clips(loitering(runner.idle, 1), [0, 1, 2, 3], runner.fallForward));
-write('zombie-man', man, 1.95, clips(loitering(walker.idle, 2), [1, 2, 3, 0], walker.fallForward));
-const crawl = crawler.walk, crawl2 = mirrored(crawl);
+write('zombie-woman', woman, 1.84, clips(loitering(runner.idle, 1), [0, 1, 2, 3], runner.fallForward), { crawl: 0.5 });
+write('zombie-man', man, 1.95, clips(loitering(walker.idle, 2), [1, 2, 3, 0], walker.fallForward), { crawl: 0.5 });
 write('zombie-crawler', man, 1.95, [...['idle', 'walk', 'run', 'attack'].flatMap((n) => [[n, crawl, true], [n, crawl2, true]]), ['fallBack', crawler.fallBack, false], ['fallForward', crawler.fallBack, false]], { walk: 0.5, run: 0.5 });
 }

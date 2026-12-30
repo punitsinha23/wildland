@@ -5,7 +5,7 @@ import type { Action } from '@/input/InputManager';
  * happens (see Game.tips), once per player, never again; Settings can show them all again.
  * Texts take the device into account: keys on a keyboard, buttons on a phone.
  */
-export type TipId = 'beams' | 'lowFuel' | 'storedCan' | 'firstKill' | 'coins' | 'grabbed' | 'night' | 'save' | 'getOut' | 'deadCar' | 'sprint' | 'stranded' | 'dogs' | 'boss' | 'swim';
+export type TipId = 'beams' | 'lowFuel' | 'storedCan' | 'firstKill' | 'coins' | 'grabbed' | 'night' | 'save' | 'getOut' | 'deadCar' | 'sprint' | 'stranded' | 'dogs' | 'boss' | 'swim' | 'knockout';
 
 export interface TipContext { touch: boolean; key: (a: Action) => string }
 
@@ -21,6 +21,10 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     storedCan: {
         title: 'Refuelling takes time',
         text: (c) => `${c.touch ? 'Tap the fuel button' : `Press ${c.key('useFuel')}`} to pour a can in. It takes about 5 seconds and the truck can't move, so do it somewhere safe.`,
+    },
+    knockout: {
+        title: 'Knocked out, not dead',
+        text: () => 'Blunt things like the bat, hammer and shovel only knock zombies out: they get up again. Finish them with a blade or a gun, or run.',
     },
     firstKill: {
         title: 'Run them down',
@@ -56,7 +60,7 @@ export const Tips: Record<TipId, { title: string; text: (c: TipContext) => strin
     },
     dogs: {
         title: 'Dogs!',
-        text: () => 'Zombie dogs hunt in packs at night. They\'re faster than you can run, circle round and dart in to bite, but one bullet drops each one, and any car runs them over.',
+        text: () => 'Zombie dogs hunt in packs at night. They\'re faster than you can run, circle round and dart in to bite, but one bullet drops each one, and any car runs them over. Zombies killed with a blade leave bones: throw one and the dogs go for that instead.',
     },
     boss: {
         title: 'The Brute',
