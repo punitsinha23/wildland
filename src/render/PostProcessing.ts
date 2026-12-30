@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { AmbientOcclusionPass, VIEW_Z } from '@/render/AmbientOcclusion';
 import { SunShaftsPass } from '@/render/SunShafts';
@@ -25,6 +26,8 @@ export class PostProcessing {
     private bloom: UnrealBloomPass;
     private occlusion: AmbientOcclusionPass;
     private smaa: SMAAPass;
+    /** Smooth edges for slower machines: one quick pass instead of three. */
+    private fxaa = new FXAAPass();
     private shafts = new SunShaftsPass();
     /** Reflections in puddles, sunlit haze and sun rays. */
     private lightEffects = false;
@@ -239,6 +242,8 @@ export class PostProcessing {
         this.composer.addPass(output);
         this.smaa = new SMAAPass();
         this.composer.addPass(this.smaa);
+        this.composer.addPass(this.fxaa);
+        this.fxaa.enabled = false;
     }
 
     /** Blur towards the edges of the screen, 0…1: how fast we're driving. */
@@ -287,10 +292,11 @@ export class PostProcessing {
      * mid-game froze it for a second or two. So once the composer has been used, "off" keeps its buffer
      * and only skips the bloom and grading; from the next page load on it draws directly.
      */
-    setEnabled(on: boolean, occlusion = on, smooth = on, light = on): void {
+    setEnabled(on: boolean, occlusion = on, smooth = on, light = on, fine = true): void {
         this.enabled = this.bloom.enabled = on;
         this.occlusion.enabled = on && occlusion;
-        this.smaa.enabled = on && smooth;
+        this.smaa.enabled = on && smooth && fine;
+        this.fxaa.enabled = on && smooth && !fine;
         this.lightEffects = on && light;
         if (on) return; // setTimeOfDay sets the grading
         const g = this.grade;

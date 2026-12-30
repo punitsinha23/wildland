@@ -1,24 +1,24 @@
 import * as THREE from 'three';
 import { WIND_GLSL, windUniforms } from '@/environment/Wind';
-import { newTerrainSample, type TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
+import { showInstances } from '@/render/Instances';
+import { GRASS_STRIDE, GROUND_TILE as TILE, type TileSource } from '@/world/GroundTiles';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import { makeGrassClump } from '@/world/GrassBlades';
-import { grassColor } from '@/world/TerrainPalette';
 
-const TILE = 16;          // metres
-const SPACING = 0.7;      // candidate grid inside a tile (dense — but only inside patches)
-const PER_INSTANCE = 8;   // x, y, z (world), rotation, scale, r, g, b (linear tint)
+/** Tiles asked of the workers at once: more would only be out of date by the time they're done. */
+const AT_ONCE = 6;
 
 /**
  * Patches of tall grass near the car — not a carpet. Clumps of thin blades grow only where
  * `TerrainGenerator.grassPatch` says so (≈ a quarter of the meadows, in clumps a few metres
  * to ~20 m across), on gentle grassy ground, coloured from the ground they grow out of.
- * Tiles of 16 m are generated a few per frame and cached; buffers are rebuilt only when the
+ * Tiles of 16 m are worked out by the terrain workers (GroundTiles) and cached; buffers are rebuilt only when the
  * set of tiles changes.
  */
 export class Grass {
     radius: number;
     private tiles = new Map<string, Float32Array>();
+    private asked = new Set<string>();
     private wanted: string[] = [];
     private meshes: THREE.InstancedMesh[] = [];
     private geometries: THREE.BufferGeometry[];
@@ -29,12 +29,12 @@ export class Grass {
     private tileZ = NaN;
     private carX = 0;
     private carZ = 0;
-    private gen: TerrainGenerator;
+    private source: TileSource;
     private origin: FloatingOrigin;
     count = 0;
 
-    constructor(scene: THREE.Scene, gen: TerrainGenerator, origin: FloatingOrigin, radius: number) {
-        this.gen = gen;
+    constructor(scene: THREE.Scene, source: TileSource, origin: FloatingOrigin, radius: number) {
+        this.source = source;
         this.origin = origin;
         this.radius = radius;
         this.geometries = [makeGrassClump(1), makeGrassClump(2, 20), makeGrassClump(3, 13)];
@@ -66,14 +66,14 @@ export class Grass {
                 // Not a see-through value: it tells the ambient occlusion to go easy here (thin blades turn into black specks).
                 .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = 0.2;');
         };
-        this.geometries.forEach((g) => {
+        this.meshes = this.geometries.map((g) => {
             const m = new THREE.InstancedMesh(g, this.material, 256);
             m.frustumCulled = false;
             m.receiveShadow = true;
             m.count = 0;
             m.setColorAt(0, new THREE.Color());
-            this.meshes.push(m);
             this.group.add(m);
+            return m;
         });
         this.group.name = 'grass';
         scene.add(this.group);
@@ -92,14 +92,17 @@ export class Grass {
             this.refreshWanted();
             this.dirty = true;
         }
-        // Generate a few missing tiles per frame (nearest first).
-        let budget = 3;
+        // Have the missing tiles worked out, nearest first.
         for (const k of this.wanted) {
-            if (this.tiles.has(k)) continue;
-            if (budget-- <= 0) break;
+            if (this.asked.size >= AT_ONCE) break;
+            if (this.tiles.has(k) || this.asked.has(k)) continue;
             const [x, z] = k.split(',').map(Number);
-            this.tiles.set(k, this.buildTile(x, z));
-            this.dirty = true;
+            this.asked.add(k);
+            this.source.requestTile('grass', x, z, ({ arrays }) => {
+                this.asked.delete(k);
+                this.tiles.set(k, arrays[0] as Float32Array); // (dropped again at the next step if it's out of range by now)
+                if (arrays[0].length) this.dirty = true;
+            });
         }
         if (this.dirty) this.rebuild();
     }
@@ -127,92 +130,42 @@ export class Grass {
         for (const k of this.tiles.keys()) if (!keep.has(k)) this.tiles.delete(k);
     }
 
-    private buildTile(tx: number, tz: number): Float32Array {
-        const out: number[] = [];
-    const s: TerrainSample = newTerrainSample();
-        const n = { x: 0, y: 1, z: 0 };
-        const w = { grass: 0, dirt: 0, rock: 0, mud: 0 };
-        const rgb: [number, number, number] = [0, 0, 0];
-        const cells = Math.round(TILE / SPACING);
-        for (let i = 0; i < cells; i++) for (let j = 0; j < cells; j++) {
-            const r = (k: number) => hash(tx * 131 + i, tz * 137 + j, k);
-            const x = tx * TILE + (i + r(0)) * SPACING;
-            const z = tz * TILE + (j + r(1)) * SPACING;
-            // Cheap test first: most of the meadow has no tall grass.
-            const patch = this.gen.grassPatch(x, z);
-            if (patch <= 0 || r(2) > patch || this.gen.kerbAt(x, z) > 0) continue;
-            this.gen.sample(x, z, s);
-            if (s.riverHalf > 0 && s.river < s.riverHalf + 9 && s.deck > 0) continue; // nothing grows through a bridge
-            if (s.height < this.gen.waterLevel(x, z)) continue; // no grass on a lake bed
-            this.gen.normal(x, z, n);
-            this.gen.surfaceWeightsFrom(s, n.y, x, z, w);
-            if (w.grass < 0.6 || n.y < 0.9 || s.trail > 0.05) continue;
-            // Taller in the middle of a patch, shorter at its edges.
-            const scale = (0.35 + 0.45 * patch) * (0.75 + r(3) * 0.5);
-            grassColor(this.gen.dryness(x, z, s.height, s.valley), rgb);
-            out.push(x, s.height - 0.03, z, r(4) * Math.PI * 2, scale, rgb[0], rgb[1], rgb[2]);
-        }
-        return new Float32Array(out);
-    }
-
+    /** Put every clump in range into the instanced meshes. Written straight into their arrays: there are thousands. */
     private rebuild(): void {
         this.dirty = false;
         this.group.position.set(0, 0, 0);
-        const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
-        const up = new THREE.Vector3(0, 1, 0);
-        const col = new THREE.Color();
-        const variants = this.meshes.length;
-        const counts = new Array(variants).fill(0);
-        // Grow meshes first if needed (count instances per variant).
-        const plan: { t: Float32Array; i: number; v: number; fade: number }[] = [];
-        for (const k of this.wanted) {
-            const t = this.tiles.get(k);
-            if (!t) continue;
-            for (let i = 0; i < t.length; i += PER_INSTANCE) {
-                const d = Math.hypot(t[i] - this.carX, t[i + 2] - this.carZ);
-                if (d > this.radius) continue;
-                const v = Math.floor(((t[i + 3] / (Math.PI * 2)) * 7.31) % 1 * variants);
-                plan.push({ t, i, v, fade: Math.min(1, (this.radius - d) / (this.radius * 0.3)) });
-                counts[v]++;
-            }
-        }
-        counts.forEach((n, v) => {
-            if (this.meshes[v].instanceMatrix.count < n) {
-                const bigger = new THREE.InstancedMesh(this.geometries[v], this.material, Math.ceil(n * 1.4));
-                bigger.frustumCulled = false;
-                bigger.receiveShadow = true;
-                bigger.setColorAt(0, col);
-                this.group.remove(this.meshes[v]);
-                this.meshes[v].dispose();
-                this.group.add(bigger);
-                this.meshes[v] = bigger;
-            }
+        const variants = this.meshes.length, { radius, carX, carZ } = this, r2 = radius * radius;
+        const variant = (turn: number) => Math.floor(((turn / (Math.PI * 2)) * 7.31) % 1 * variants);
+        const list = this.wanted.map((k) => this.tiles.get(k)).filter((t) => t?.length) as Float32Array[];
+        const counts = new Array<number>(variants).fill(0);
+        const near = (t: Float32Array, i: number) => (t[i] - carX) ** 2 + (t[i + 2] - carZ) ** 2;
+        for (const t of list) for (let i = 0; i < t.length; i += GRASS_STRIDE) if (near(t, i) <= r2) counts[variant(t[i + 3])]++;
+        counts.forEach((n, v) => { // grow meshes first if needed
+            if (this.meshes[v].instanceMatrix.count >= n) return;
+            const bigger = new THREE.InstancedMesh(this.geometries[v], this.material, Math.ceil(n * 1.4));
+            bigger.frustumCulled = false;
+            bigger.receiveShadow = true;
+            bigger.setColorAt(0, new THREE.Color());
+            this.group.remove(this.meshes[v]);
+            this.meshes[v].dispose();
+            this.group.add(bigger);
+            this.meshes[v] = bigger;
         });
-        const filled = new Array(variants).fill(0);
-        for (const e of plan) {
-            const { t, i } = e;
-            const mesh = this.meshes[e.v];
-            const k = filled[e.v]++;
-            p.set(this.origin.toRenderX(t[i]), t[i + 1], this.origin.toRenderZ(t[i + 2]));
-            q.setFromAxisAngle(up, t[i + 3]);
-            const s = t[i + 4] * e.fade;          // shrink towards the edge: no hard line
-            sc.set(s * 1.4, s, s * 1.4);
-            mesh.setMatrixAt(k, m.compose(p, q, sc));
-            mesh.setColorAt(k, col.setRGB(t[i + 5] * 1.15, t[i + 6] * 1.15, t[i + 7] * 1.15));
+        const filled = new Array<number>(variants).fill(0), ox = this.origin.toRenderX(0), oz = this.origin.toRenderZ(0);
+        for (const t of list) for (let i = 0; i < t.length; i += GRASS_STRIDE) {
+            const d2 = near(t, i);
+            if (d2 > r2) continue;
+            const turn = t[i + 3], mesh = this.meshes[variant(turn)], at = filled[variant(turn)]++;
+            const s = t[i + 4] * Math.min(1, (radius - Math.sqrt(d2)) / (radius * 0.3)); // shrink towards the edge: no hard line
+            const m = mesh.instanceMatrix.array as Float32Array, c = mesh.instanceColor!.array as Float32Array, o = at * 16;
+            const cos = Math.cos(turn) * s * 1.4, sin = Math.sin(turn) * s * 1.4;
+            m[o] = cos; m[o + 1] = 0; m[o + 2] = -sin; m[o + 3] = 0;
+            m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0;
+            m[o + 8] = sin; m[o + 9] = 0; m[o + 10] = cos; m[o + 11] = 0;
+            m[o + 12] = t[i] + ox; m[o + 13] = t[i + 1]; m[o + 14] = t[i + 2] + oz; m[o + 15] = 1;
+            for (let k = 0; k < 3; k++) c[at * 3 + k] = t[i + 5 + k] * 1.15;
         }
-        this.count = 0;
-        this.meshes.forEach((mesh, v) => {
-            mesh.count = filled[v];
-            mesh.instanceMatrix.needsUpdate = true;
-            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-            this.count += filled[v];
-        });
+        this.count = filled.reduce((a, b) => a + b, 0);
+        this.meshes.forEach((mesh, v) => showInstances(mesh, filled[v]));
     }
-}
-
-function hash(a: number, b: number, c: number): number {
-    let h = Math.imul(a, 0x27d4eb2d) ^ Math.imul(b, 0x165667b1) ^ Math.imul(c + 1, 0x9e3779b1);
-    h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }

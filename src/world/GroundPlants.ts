@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { WIND_GLSL, windUniforms } from '@/environment/Wind';
 import { hash01 } from '@/world/ColonyPlacement';
-import { newTerrainSample, type TerrainGenerator, type TerrainSample } from '@/world/TerrainGenerator';
+import { showInstances } from '@/render/Instances';
+import { GROUND_TILE as TILE, PLANT_STRIDE as PER_INSTANCE, type TileSource } from '@/world/GroundTiles';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import { grassColor } from '@/world/TerrainPalette';
 
-const TILE = 16;
-const SPACING = 1.1;
 /** Small things: not worth drawing further out than this (m), whatever the grass distance. */
 const REACH = 48;
-const PER_INSTANCE = 7; // x, y, z (world), rotation, scale, species, tint
+/** Tiles asked of the workers at once. */
+const AT_ONCE = 4;
 
 type Species = 'weed' | 'bush' | 'stalks' | 'leaves';
 const SPECIES: Species[] = ['weed', 'bush', 'stalks', 'leaves'];
@@ -17,11 +17,12 @@ const SPECIES: Species[] = ['weed', 'bush', 'stalks', 'leaves'];
 /**
  * What grows and lies between the tall grass: broad-leaved weeds (thick along the edges of roads),
  * low bushes, dry seed stalks, and fallen leaves in the woods. Same scheme as Grass: seeded 16 m
- * tiles worked out a few per frame, one instanced mesh per species, no textures.
+ * tiles worked out by the terrain workers, one instanced mesh per species, no textures.
  */
 export class GroundPlants {
     private radius: number;
     private tiles = new Map<string, Float32Array>();
+    private asked = new Set<string>();
     private wanted: string[] = [];
     private group = new THREE.Group();
     private material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
@@ -29,11 +30,11 @@ export class GroundPlants {
     private tileX = NaN;
     private tileZ = NaN;
     private dirty = true;
-    private gen: TerrainGenerator;
+    private source: TileSource;
     private origin: FloatingOrigin;
 
-    constructor(scene: THREE.Scene, gen: TerrainGenerator, origin: FloatingOrigin, radius: number) {
-        this.gen = gen;
+    constructor(scene: THREE.Scene, source: TileSource, origin: FloatingOrigin, radius: number) {
+        this.source = source;
         this.origin = origin;
         this.radius = Math.min(REACH, radius);
         this.material.onBeforeCompile = (shader) => {
@@ -92,37 +93,18 @@ export class GroundPlants {
             for (const k of this.tiles.keys()) if (!keep.has(k)) this.tiles.delete(k);
             this.dirty = true;
         }
-        let budget = 2;
         for (const k of this.wanted) {
-            if (this.tiles.has(k)) continue;
-            if (budget-- <= 0) break;
+            if (this.asked.size >= AT_ONCE) break;
+            if (this.tiles.has(k) || this.asked.has(k)) continue;
             const [x, z] = k.split(',').map(Number);
-            this.tiles.set(k, this.buildTile(x, z));
-            this.dirty = true;
+            this.asked.add(k);
+            this.source.requestTile('plants', x, z, ({ arrays }) => {
+                this.asked.delete(k);
+                this.tiles.set(k, arrays[0] as Float32Array);
+                if (arrays[0].length) this.dirty = true;
+            });
         }
         if (this.dirty) this.rebuild();
-    }
-
-    private buildTile(tx: number, tz: number): Float32Array {
-        const out: number[] = [], { gen } = this, s: TerrainSample = newTerrainSample(), n = { x: 0, y: 1, z: 0 };
-        const cells = Math.round(TILE / SPACING);
-        for (let i = 0; i < cells; i++) for (let j = 0; j < cells; j++) {
-            const r = (k: number) => hash01(tx * 131 + i, tz * 137 + j, 40 + k, gen.seedHash);
-            const roll = r(2);
-            if (roll > 0.6) continue; // never denser than this: skip the sampling
-            const x = tx * TILE + (i + r(0)) * SPACING, z = tz * TILE + (j + r(1)) * SPACING;
-            gen.sample(x, z, s);
-            if (s.riverHalf > 0 && s.river < s.riverHalf + 9 && s.deck > 0) continue; // nothing grows through a bridge
-            if (s.road > 0.25 || s.trail > 0.6 || s.height < gen.waterLevel(x, z) || gen.kerbAt(x, z) > 0) continue;
-            gen.normal(x, z, n);
-            if (n.y < 0.85) continue;
-            const forest = gen.forest(x, z), verge = s.roadWidth > 0 && s.roadDistance < s.roadWidth + 6 ? 1 : 0;
-            if (roll > 0.14 + 0.3 * verge + 0.3 * forest + 0.1 * s.town) continue;
-            const pick = r(3);
-            const kind = pick < 0.1 + 0.4 * forest + 0.15 * s.town ? 3 : pick < 0.88 ? (r(4) < 0.78 ? 0 : 1) : 2;
-            out.push(x, s.height - 0.02, z, r(5) * Math.PI * 2, 0.65 + 0.7 * r(6), kind, gen.dryness(x, z, s.height, s.valley) * 0.7 + 0.3 * r(7));
-        }
-        return new Float32Array(out);
     }
 
     private rebuild(): void {
@@ -149,9 +131,7 @@ export class GroundPlants {
             this.meshes[k].setColorAt(at, _c);
         }
         this.meshes.forEach((m, k) => {
-            m.count = filled[k];
-            m.instanceMatrix.needsUpdate = true;
-            if (m.instanceColor) m.instanceColor.needsUpdate = true;
+            showInstances(m, filled[k]);
         });
     }
 }

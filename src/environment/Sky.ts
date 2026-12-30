@@ -172,6 +172,7 @@ export class Sky {
         this.clouds = new Clouds(renderer, isTouchDevice());
         this.scene.add(this.clouds.dome);
 
+        this.sky.renderOrder = 0.9; // after all that's solid: only what shows of it is painted
         this.sun.castShadow = true;
         this.shadow.autoUpdate = false; // see follow()
         this.setShadowMapSize(1024);

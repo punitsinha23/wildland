@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { showInstances } from '@/render/Instances';
 import { variant, type ClipName, type ZombieAsset } from '@/gameplay/zombies/ZombieAsset';
 
 /** Parts of the texture less solid than this are holes. */
@@ -100,10 +101,8 @@ export class ZombieRenderer {
 
     /** After all `set` calls of a frame. */
     commit(count: number): void {
-        this.mesh.count = count;
-        this.mesh.instanceMatrix.needsUpdate = true;
-        if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-        this.frames.needsUpdate = true;
+        showInstances(this.mesh, count);
+        if (count) this.frames.needsUpdate = true;
     }
 
     /** The middle of its skull at this moment (or of the cut neck), in the zombie's own space. */

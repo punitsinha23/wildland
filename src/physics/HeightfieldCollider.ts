@@ -30,12 +30,13 @@ export function createHeightfieldBody(physics: PhysicsWorld, heights: Float32Arr
  * `near` must say whether the chunk is drawn at full detail (Vegetation's detailRing).
  * The far LOD hides some things (logs, small rocks) to save triangles; those
  * must not be solid, or the car hits trees that are not on screen.
+ * `from`, `to`: only this stretch of `vegetation` (whole things: multiples of VEG_STRIDE).
  */
 export function addVegetationColliders(physics: PhysicsWorld, body: RAPIER.RigidBody, vegetation: Float32Array, size: number,
-    treeDensity = 1, near = true, logs: Float32Array[][] = []): RAPIER.Collider[] {
+    treeDensity = 1, near = true, logs: Float32Array[][] = [], from = 0, to = vegetation.length): RAPIER.Collider[] {
     const added: RAPIER.Collider[] = [];
     const half = size / 2;
-    for (let i = 0; i < vegetation.length; i += VEG_STRIDE) {
+    for (let i = from; i < Math.min(to, vegetation.length); i += VEG_STRIDE) {
         const cat = vegetation[i];
         // Same filter as Vegetation.rebuild: a tree the density setting hides must not be solid.
         if (cat <= VegCategory.Bare && vegetation[i + 7] > treeDensity) continue;

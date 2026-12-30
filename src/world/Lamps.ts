@@ -179,13 +179,23 @@ export class Lamps {
         this.place(set);
     }
 
+    /** Ground heights under lamps, by spot: the poles about are set again and again as you drive. */
+    private pools = new Map<string, Float32Array>();
+
     /** The lit ground under a lamp: a disc that follows the terrain. */
     private pool(l: Lamp, radius: number, x: number, z: number): THREE.BufferGeometry {
         const g = new THREE.PlaneGeometry(2, 2, 6, 6).rotateX(-Math.PI / 2), p = g.getAttribute('position');
         const out = tag(g, 0, l.phase, 0, true);
+        const key = `${l.bx.toFixed(1)},${l.bz.toFixed(1)}`;
+        let ground = this.pools.get(key);
+        if (!ground) {
+            ground = Float32Array.from({ length: p.count }, (_, i) => this.gen.height(l.bx + p.getX(i) * radius, l.bz + p.getZ(i) * radius));
+            if (this.pools.size > 600) this.pools.clear();
+            this.pools.set(key, ground);
+        }
         for (let i = 0; i < p.count; i++) {
             const wx = l.bx + p.getX(i) * radius, wz = l.bz + p.getZ(i) * radius;
-            p.setXYZ(i, wx - x, this.gen.height(wx, wz) + 0.06, wz - z);
+            p.setXYZ(i, wx - x, ground[i] + 0.06, wz - z);
         }
         return out;
     }

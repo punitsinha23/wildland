@@ -32,13 +32,16 @@ export class TunnelEntrances {
         }).catch((error) => console.warn('Tunnel entrance model could not be loaded:', error));
     }
 
-    /** Scan only nearby world cells, once, as terrain streams in around the player. */
+    /** Scan only nearby world cells, once, as terrain streams in around the player: one a frame (each takes a few ms). */
     update(wx: number, wz: number): void {
         const cx = Math.floor(wx / CELL), cz = Math.floor(wz / CELL);
+        let scanned = false;
         for (let z = cz - 1; z <= cz + 1; z++) {
             for (let x = cx - 1; x <= cx + 1; x++) {
                 const key = `${x},${z}`;
-                if (!this.entries.has(key)) this.entries.set(key, this.scanCell(x, z));
+                if (scanned || this.entries.has(key)) continue;
+                this.entries.set(key, this.scanCell(x, z));
+                scanned = true;
             }
         }
         for (const [key, list] of this.entries) {

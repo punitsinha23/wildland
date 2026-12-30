@@ -86,7 +86,7 @@ export class RivalCars {
     }
 
     burn(car: Vehicle): void {
-        car.root.traverse((o) => { if (o instanceof THREE.Mesh) o.material = wreckMaterial; });
+        car.root.traverse((o) => { if (o instanceof THREE.Mesh && o.name !== 'body-shadow') o.material = wreckMaterial; });
     }
 
     remove(car: Vehicle): void {

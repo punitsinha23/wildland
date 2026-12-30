@@ -67,7 +67,7 @@ export function generatedWheel(radius: number, width: number, rimColor: number):
     const tire = new THREE.Mesh(g.tire, tireMaterial);
     const rim = new THREE.Mesh(g.rim, rimMaterial(rimColor));
     const hub = new THREE.Mesh(g.hub, hubMaterial);
-    for (const mesh of [tire, rim, hub]) { mesh.castShadow = true; mesh.receiveShadow = true; }
+    for (const mesh of [tire, rim, hub]) { mesh.castShadow = mesh !== hub; /* (inside the rim's) */ mesh.receiveShadow = true; }
     wheel.add(tire, rim, hub);
     return wheel;
 }

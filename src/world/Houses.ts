@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { showInstances, warming } from '@/render/Instances';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
@@ -34,6 +35,7 @@ export class Houses {
     private range = 800;
     /** Footprints of the houses near the truck (RENDER space), updated on refresh. */
     readonly obstacles: Obstacle[] = [];
+    private warm = true;
 
     constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, pack: BuildingPack) {
         this.models = pack.models;
@@ -65,6 +67,10 @@ export class Houses {
 
     /** Per frame with the truck's WORLD position (cheap unless it moved REFRESH_STEP m). */
     update(worldX: number, worldZ: number): void {
+        if (this.warm !== warming.on) { // off the loading screen: kinds of house there are none of aren't drawn
+            this.warm = warming.on;
+            for (const list of this.meshes.values()) for (const m of list) showInstances(m, m.count);
+        }
         if (Math.hypot(worldX - this.lastX, worldZ - this.lastZ) < REFRESH_STEP) return;
         this.lastX = worldX;
         this.lastZ = worldZ;
@@ -120,8 +126,7 @@ export class Houses {
             });
         }
         for (const [t, list] of this.meshes) for (const m of list) {
-            m.count = counts.get(t) ?? 0;
-            m.instanceMatrix.needsUpdate = true;
+            showInstances(m, counts.get(t) ?? 0);
         }
     }
 

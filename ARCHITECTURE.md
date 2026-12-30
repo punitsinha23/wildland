@@ -173,6 +173,17 @@ Everything is a deterministic function of `(seed, x, z)`.
 
 ---
 
+### Keeping the frame rate up
+
+Weak laptops are held back by pixels, by draw commands and by work that lands in one frame. The rules that keep those down:
+
+- **Starting level**: `levelForChip` in [Settings.ts](src/config/Settings.ts) picks the preset from the graphics chip's name: built-in graphics Medium, old chips Low, graphics cards and Apple chips High.
+- **Automatic adjusting**: `AutoQuality` (same file, fed by `Game.autoQuality`) lowers quality below about 28 fps and tries more pixels again after a smooth spell.
+- **Medium is lighter**: 80% resolution and no `fineDetail` (cheaper edge smoothing, ground detail only close by). High keeps full detail.
+- **Nothing heavy in one frame**: the terrain workers also build grass, plants and river tiles ([GroundTiles.ts](src/world/GroundTiles.ts)); roadside props, lamps, tunnel entrances and tree colliders are spread over several frames.
+- **Shaders compile behind the loading screen**: use `showInstances` from [Instances.ts](src/render/Instances.ts) for instanced meshes that can be empty. While `warming.on` they stay visible, so their shader is ready before play.
+- **Few draw commands**: props are instanced per model and 128 m block, cables are one mesh, and a car casts one merged shadow (`body-shadow`).
+
 ## 7. Asset pipeline
 
 Raw models (`.glb` / `.zip` in the repo root) are converted **offline** by Node scripts into compact files under `public/models/`:

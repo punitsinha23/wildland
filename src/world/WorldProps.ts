@@ -12,6 +12,7 @@ import { newTerrainSample, type TerrainGenerator } from '@/world/TerrainGenerato
 /** Street lights along the town's avenue, between its power poles (town frame): [u, side], clear of the cross streets, on the shoulder at ±`KERB` m. */
 const STREET_LIGHTS = [[-68, -1], [-44, 1], [-22, -1], [22, 1], [44, -1], [68, 1]] as const, KERB = 11;
 const CELL = 96;
+const BLOCK = 128;
 const LOAD_RADIUS = 520;
 /** Solid shapes per model: a box from the model's own bounds (shrunk a little: mirrors, bumpers), or a thin post. */
 const SOLID: Record<string, { shrink: number } | { post: number }> = {
@@ -63,9 +64,14 @@ export class WorldProps {
     private props = new Map<PropModel, Prop>();
     /** Road props per cell, worked out once. */
     private cells = new Map<string, PropSpot[]>();
+    /** Cells just out of range, to be worked out one a frame before they're needed. */
+    private ahead: [number, number][] = [];
+    /** Ground heights and road crossings found before, by spot. */
+    private heights = new Map<string, number>();
+    private crossings = new Map<string, boolean>();
     private townSpots?: PropSpot[];
-    /** Where the barrier blocks stand: there can be hundreds, so each kind is drawn as instances. */
-    private rows = new Map<PropModel, THREE.Matrix4[]>();
+    /** Where they stand, by model and square of `BLOCK` m: each such lot is one draw call per material, and left out when it's out of view. */
+    private rows = new Map<string, { name: PropModel; at: THREE.Matrix4[] }>();
 
     constructor(scene: THREE.Scene, physics: PhysicsWorld, gen: TerrainGenerator, origin: FloatingOrigin, models: Record<string, Group>) {
         this.physics = physics; this.gen = gen; this.origin = origin;
@@ -77,7 +83,7 @@ export class WorldProps {
     update(renderX: number, renderZ: number): void {
         const wx = this.origin.toWorldX(renderX), wz = this.origin.toWorldZ(renderZ);
         const gx = Math.floor(wx / CELL), gz = Math.floor(wz / CELL);
-        if (gx === this.centreX && gz === this.centreZ) return;
+        if (gx === this.centreX && gz === this.centreZ) { this.prepareAhead(); return; }
         this.centreX = gx; this.centreZ = gz;
         this.group.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); else if (o instanceof THREE.Mesh && o.name === 'world-prop-cable') o.geometry.dispose(); });
         this.group.clear(); this.group.position.set(0, 0, 0); this.polePoints = []; this.lamps = [];
@@ -91,11 +97,12 @@ export class WorldProps {
     }
 
     private addRows(): void {
-        for (const [name, list] of this.rows) for (const part of this.props.get(name)!.parts) {
+        for (const { name, at: list } of this.rows.values()) for (const part of this.props.get(name)!.parts) {
             const mesh = new THREE.InstancedMesh(part.geometry, part.material, list.length);
             list.forEach((m, i) => mesh.setMatrixAt(i, m));
             mesh.name = `world-prop-${name}`;
             mesh.castShadow = mesh.receiveShadow = true;
+            mesh.matrixAutoUpdate = false;
             this.group.add(mesh);
         }
         this.rows.clear();
@@ -118,16 +125,51 @@ export class WorldProps {
         }
     }
 
+    /** The ground's height at a WORLD spot, remembered. */
+    private ground(x: number, z: number): number {
+        const key = `${x.toFixed(2)},${z.toFixed(2)}`;
+        let h = this.heights.get(key);
+        if (h === undefined) {
+            if (this.heights.size > 8000) this.heights.clear();
+            this.heights.set(key, h = this.gen.height(x, z));
+        }
+        return h;
+    }
+
+    private spotsIn(cx: number, cz: number): PropSpot[] {
+        const key = `${cx},${cz}`;
+        let spots = this.cells.get(key);
+        if (!spots) this.cells.set(key, spots = roadPropsInCell(this.gen, cx, cz));
+        return spots;
+    }
+
+    private prepareAhead(): void {
+        for (let i = 0; i < 8 && this.ahead.length; i++) {
+            const [cx, cz] = this.ahead.pop()!;
+            if (this.cells.has(`${cx},${cz}`)) continue;
+            for (const p of this.spotsIn(cx, cz)) this.stand(p.model, p.x, p.z, p.heading);
+            return;
+        }
+    }
+
+    /** The ground at both ends of a prop (the same twice for poles: they stand upright). */
+    private stand(name: PropModel, wx: number, wz: number, heading: number): { reach: number; front: number; back: number } {
+        const prop = this.props.get(name), reach = name === 'electric_pole' || !prop ? 0 : prop.size.z / 2, ex = Math.sin(heading) * reach, ez = Math.cos(heading) * reach;
+        return { reach, front: this.ground(wx + ex, wz + ez), back: this.ground(wx - ex, wz - ez) };
+    }
+
     /** Everything on and along the roads within range. */
     private addRoadProps(wx: number, wz: number): void {
         const size = RoadPropsConfig.cellSize, R = LOAD_RADIUS;
         if (this.cells.size > MAX_CELLS) this.cells.clear();
         for (let cx = Math.floor((wx - R) / size); cx <= Math.floor((wx + R) / size); cx++) for (let cz = Math.floor((wz - R) / size); cz <= Math.floor((wz + R) / size); cz++) {
             if (Math.hypot((cx + 0.5) * size - wx, (cz + 0.5) * size - wz) > R) continue;
-            const key = `${cx},${cz}`;
-            let spots = this.cells.get(key);
-            if (!spots) this.cells.set(key, spots = roadPropsInCell(this.gen, cx, cz));
-            for (const p of spots) this.addSpot(p);
+            for (const p of this.spotsIn(cx, cz)) this.addSpot(p);
+        }
+        this.ahead = [];
+        const F = R + CELL * 1.5;
+        for (let cx = Math.floor((wx - F) / size); cx <= Math.floor((wx + F) / size); cx++) for (let cz = Math.floor((wz - F) / size); cz <= Math.floor((wz + F) / size); cz++) {
+            if (!this.cells.has(`${cx},${cz}`) && Math.hypot((cx + 0.5) * size - wx, (cz + 0.5) * size - wz) < F) this.ahead.push([cx, cz]);
         }
         for (const p of this.townSpots ??= townProps(this.gen)) if (Math.hypot(p.x - wx, p.z - wz) < R) this.addSpot(p);
     }
@@ -145,21 +187,13 @@ export class WorldProps {
     private addModel(name: PropModel, wx: number, wz: number, heading: number): boolean {
         const prop = this.props.get(name); if (!prop) return false;
         // Lie along the slope: level with the ground at both ends. Poles stand upright.
-        const reach = name === 'electric_pole' ? 0 : prop.size.z / 2, ex = Math.sin(heading) * reach, ez = Math.cos(heading) * reach;
-        const front = this.gen.height(wx + ex, wz + ez), back = this.gen.height(wx - ex, wz - ez);
+        const { reach, front, back } = this.stand(name, wx, wz, heading);
         const pos = new THREE.Vector3(this.origin.toRenderX(wx), (front + back) / 2, this.origin.toRenderZ(wz));
         const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(reach ? -Math.atan2(front - back, reach * 2) : 0, heading, 0, 'YXZ'));
-        if (name === 'concrete_roadblock' || name === 'roadblock') {
-            const list = this.rows.get(name) ?? [];
-            this.rows.set(name, list);
-            list.push(new THREE.Matrix4().makeRotationFromQuaternion(turn).setPosition(pos));
-        } else for (const part of prop.parts) {
-            const mesh = new THREE.Mesh(part.geometry, part.material);
-            mesh.name = `world-prop-${name}`;
-            mesh.position.copy(pos); mesh.quaternion.copy(turn);
-            mesh.castShadow = mesh.receiveShadow = true;
-            this.group.add(mesh);
-        }
+        const key = `${name}|${Math.floor(wx / BLOCK)}|${Math.floor(wz / BLOCK)}`;
+        let lot = this.rows.get(key);
+        if (!lot) this.rows.set(key, lot = { name, at: [] });
+        lot.at.push(new THREE.Matrix4().makeRotationFromQuaternion(turn).setPosition(pos));
         this.addSolid(name, pos, heading, turn, prop.size);
         return true;
     }
@@ -183,11 +217,11 @@ export class WorldProps {
     }
 
     private addPoleAt(wx: number, wz: number, yaw: number, row: string): void {
-        if (this.addModel('electric_pole', wx, wz, yaw)) this.polePoints.push({ top: new THREE.Vector3(this.origin.toRenderX(wx), this.gen.height(wx, wz) + 7.4, this.origin.toRenderZ(wz)), wx, wz, row });
+        if (this.addModel('electric_pole', wx, wz, yaw)) this.polePoints.push({ top: new THREE.Vector3(this.origin.toRenderX(wx), this.ground(wx, wz) + 7.4, this.origin.toRenderZ(wz)), wx, wz, row });
     }
 
     private addLamp(wx: number, wz: number, dx: number, dz: number): void {
-        if (this.props.has('electric_pole')) this.lamps.push(poleLamp(wx, this.gen.height(wx, wz), wz, dx, dz));
+        if (this.props.has('electric_pole')) this.lamps.push(poleLamp(wx, this.ground(wx, wz), wz, dx, dz));
     }
 
     /** A fence panel along `heading`, unless any of it would stand on a road, street or trail. */
@@ -206,7 +240,7 @@ export class WorldProps {
         for (const [u, side] of STREET_LIGHTS) {
             const p = at(u, side * KERB);
             if (Math.hypot(p.x - wx, p.z - wz) > LOAD_RADIUS) continue;
-            const pos = new THREE.Vector3(this.origin.toRenderX(p.x), this.gen.height(p.x, p.z), this.origin.toRenderZ(p.z));
+            const pos = new THREE.Vector3(this.origin.toRenderX(p.x), this.ground(p.x, p.z), this.origin.toRenderZ(p.z));
             this.lamps.push(streetLamp(p.x, pos.y, p.z, -side * t.az, side * t.ax));
             this.addSolid('electric_pole', pos, t.yaw, new THREE.Quaternion(), new THREE.Vector3(0.2, 6.5, 0.2));
         }
@@ -222,7 +256,7 @@ export class WorldProps {
     private addCables(): void {
         // Sagging dark wires run along the roadside, pole to pole on the same side: never
         // across a road (the town's two rows stay apart; roadside poles skip any span over a road).
-        const radius = 0.035;
+        const radius = 0.035, cables: THREE.BufferGeometry[] = [];
         for (let i = 0; i < this.polePoints.length; i++) {
             const p = this.polePoints[i];
             let nearest = -1, best = 82;
@@ -236,20 +270,27 @@ export class WorldProps {
             const a = p.top, b = this.polePoints[nearest].top;
             const mid = a.clone().add(b).multiplyScalar(0.5); mid.y -= Math.min(2.8, best * 0.04);
             const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
-            const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, radius, 4, false), this.cableMaterial);
-            mesh.name = 'world-prop-cable'; this.group.add(mesh);
+            cables.push(new THREE.TubeGeometry(curve, 8, radius, 4, false));
         }
+        if (!cables.length) return;
+        const mesh = new THREE.Mesh(mergeGeometries(cables), this.cableMaterial);
+        mesh.name = 'world-prop-cable'; this.group.add(mesh);
     }
 
     /** Does the straight span between two WORLD points pass over a road or trail? */
     private crossesRoad(ax: number, az: number, bx: number, bz: number): boolean {
+        const key = `${ax.toFixed(1)},${az.toFixed(1)},${bx.toFixed(1)},${bz.toFixed(1)}`, known = this.crossings.get(key);
+        if (known !== undefined) return known;
+        if (this.crossings.size > 3000) this.crossings.clear();
         const s = this.crossSample;
-        for (let k = 1; k < 8; k++) {
+        let over = false;
+        for (let k = 1; k < 8 && !over; k++) {
             const f = k / 8;
             this.gen.sample(ax + (bx - ax) * f, az + (bz - az) * f, s);
-            if (s.road > 0.3 || s.trail > 0.5) return true;
+            over = s.road > 0.3 || s.trail > 0.5;
         }
-        return false;
+        this.crossings.set(key, over);
+        return over;
     }
 }
 

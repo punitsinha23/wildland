@@ -226,6 +226,11 @@ export class Vehicle {
      * keeping its exact placement.
      */
     private useModel(model: THREE.Group): void {
+        this.fitWheels(model);
+        oneShadow(model);
+    }
+
+    private fitWheels(model: THREE.Group): void {
         this.root.add(model);
         this.root.updateMatrixWorld(true);
 
@@ -345,4 +350,36 @@ export class Vehicle {
 function namedBy(o: THREE.Object3D, pattern: RegExp): boolean {
     for (let p: THREE.Object3D | null = o; p; p = p.parent) if (pattern.test(p.name)) return true;
     return false;
+}
+
+/** Shadow shapes by the model's first mesh (copies of a model share its geometry). */
+const shadowShapes = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+/** Casts a shadow, paints nothing. */
+const shadowOnly = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+
+/** A car's body is up to twenty meshes, each drawn again for both sun shadows: cast them all as one shape. */
+function oneShadow(model: THREE.Group): void {
+    model.updateWorldMatrix(true, true);
+    const parts: THREE.Mesh[] = [], toModel = model.matrixWorld.clone().invert();
+    model.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.castShadow && !(o as THREE.SkinnedMesh).isSkinnedMesh) parts.push(m); });
+    if (parts.length < 2) return;
+    let shape = shadowShapes.get(parts[0].geometry);
+    if (!shape) {
+        const pos: number[] = [], v = new THREE.Vector3(), m = new THREE.Matrix4();
+        for (const p of parts) {
+            const at = p.geometry.getAttribute('position'), index = p.geometry.index;
+            m.multiplyMatrices(toModel, p.matrixWorld);
+            for (let i = 0, n = index ? index.count : at.count; i < n; i++) {
+                v.fromBufferAttribute(at, index ? index.getX(i) : i).applyMatrix4(m);
+                pos.push(v.x, v.y, v.z);
+            }
+        }
+        shape = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        shadowShapes.set(parts[0].geometry, shape);
+    }
+    for (const p of parts) p.castShadow = false;
+    const shadow = new THREE.Mesh(shape, shadowOnly);
+    shadow.name = 'body-shadow';
+    shadow.castShadow = true;
+    model.add(shadow);
 }

@@ -19,32 +19,59 @@ const LOAD_RANGE = 220;
  * so walkers never dodge a tree that isn't there, and never walk through one that is.
  *
  * One grid cell per 10 m; `near()` only touches the cells around a zombie, so a horde of
- * 60 costs a few dozen array lookups per frame, and the placement is only rebuilt when the
- * truck has moved 20 m.
+ * 60 costs a few dozen array lookups per frame. The trees come from the chunks the terrain workers
+ * have built; only chunks that come into range are added.
  */
 export class TreeField {
     private cells = new Map<number, Obstacle[]>();
+    /** The trunks of each chunk in range (null: not known yet), by "cx,cz". */
+    private chunks = new Map<string, { cx: number; cz: number; trunks: Obstacle[] | null }>();
+    private missing = 0;
+    private density = 1;
     private centerX = NaN;
     private centerZ = NaN;
     private gen: TerrainGenerator;
     private chunkSize: number;
+    private source?: (cx: number, cz: number) => Float32Array | undefined;
 
-    constructor(gen: TerrainGenerator, chunkSize: number) {
+    /** `source`: what the terrain workers already found out about a chunk (undefined: not yet). Without it, it's all worked out here. */
+    constructor(gen: TerrainGenerator, chunkSize: number, source?: (cx: number, cz: number) => Float32Array | undefined) {
+        this.source = source;
         this.gen = gen;
         this.chunkSize = chunkSize;
     }
 
     /** Keep the field roughly centred on the truck. `treeDensity` matches the graphics setting. */
     update(worldX: number, worldZ: number, treeDensity: number): void {
-        if (Math.abs(worldX - this.centerX) < REFRESH_STEP && Math.abs(worldZ - this.centerZ) < REFRESH_STEP) return;
-        this.centerX = worldX;
-        this.centerZ = worldZ;
+        if (treeDensity !== this.density) { this.density = treeDensity; this.chunks.clear(); this.centerX = NaN; }
+        let changed = false;
+        if (!(Math.abs(worldX - this.centerX) < REFRESH_STEP && Math.abs(worldZ - this.centerZ) < REFRESH_STEP)) {
+            this.centerX = worldX;
+            this.centerZ = worldZ;
+            const s = this.chunkSize, wanted = new Set<string>();
+            const c0x = Math.floor((worldX - LOAD_RANGE) / s), c1x = Math.floor((worldX + LOAD_RANGE) / s);
+            const c0z = Math.floor((worldZ - LOAD_RANGE) / s), c1z = Math.floor((worldZ + LOAD_RANGE) / s);
+            for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) {
+                const k = `${cx},${cz}`;
+                wanted.add(k);
+                if (!this.chunks.has(k)) this.chunks.set(k, { cx, cz, trunks: null });
+            }
+            for (const [k, c] of this.chunks) if (!wanted.has(k)) { this.chunks.delete(k); changed ||= !!c.trunks; }
+            this.missing = 1;
+        }
+        if (this.missing) {
+            this.missing = 0;
+            for (const c of this.chunks.values()) {
+                if (c.trunks) continue;
+                const data = this.source ? this.source(c.cx, c.cz) : placeVegetation(this.gen, c.cx, c.cz, this.chunkSize);
+                if (data) { c.trunks = this.trunks(c.cx, c.cz, data); changed = true; } else this.missing++;
+            }
+        }
+        if (!changed) return;
         this.cells.clear();
-        const s = this.chunkSize;
-        const c0x = Math.floor((worldX - LOAD_RANGE) / s), c1x = Math.floor((worldX + LOAD_RANGE) / s);
-        const c0z = Math.floor((worldZ - LOAD_RANGE) / s), c1z = Math.floor((worldZ + LOAD_RANGE) / s);
-        for (let cz = c0z; cz <= c1z; cz++) {
-            for (let cx = c0x; cx <= c1x; cx++) this.addChunk(cx, cz, treeDensity);
+        for (const c of this.chunks.values()) for (const o of c.trunks ?? []) {
+            const key = this.key(Math.floor(o.x / CELL), Math.floor(o.z / CELL)), cell = this.cells.get(key);
+            if (cell) cell.push(o); else this.cells.set(key, [o]);
         }
     }
 
@@ -68,21 +95,16 @@ export class TreeField {
         }
     }
 
-    private addChunk(cx: number, cz: number, treeDensity: number): void {
-        const data = placeVegetation(this.gen, cx, cz, this.chunkSize);
-        const baseX = cx * this.chunkSize, baseZ = cz * this.chunkSize;
+    private trunks(cx: number, cz: number, data: Float32Array): Obstacle[] {
+        const baseX = cx * this.chunkSize, baseZ = cz * this.chunkSize, out: Obstacle[] = [];
         for (let i = 0; i < data.length; i += VEG_STRIDE) {
-            const cat = data[i];
-            if (cat > VegCategory.Bare) continue; // trees only, not rocks or logs
-            if (data[i + 7] > treeDensity) continue; // hidden by the density setting
-            const x = baseX + data[i + 2], z = baseZ + data[i + 4];
+            if (data[i] > VegCategory.Bare) continue; // trees only, not rocks or logs
+            if (data[i + 7] > this.density) continue; // hidden by the density setting
             // Matches the collider radius in addVegetationColliders (sz = tree height).
             const r = trunkRadius(data[i + 6]);
-            const key = this.key(Math.floor(x / CELL), Math.floor(z / CELL));
-            let cell = this.cells.get(key);
-            if (!cell) this.cells.set(key, cell = []);
-            cell.push({ x, z, cos: 1, sin: 0, hx: r, hz: r });
+            out.push({ x: baseX + data[i + 2], z: baseZ + data[i + 4], cos: 1, sin: 0, hx: r, hz: r });
         }
+        return out;
     }
 
     private key(cx: number, cz: number): number {

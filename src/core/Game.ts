@@ -82,6 +82,7 @@ import { clearSpots, townTowerSpots, Watchtowers } from '@/world/Watchtowers';
 import { TreeField } from '@/world/TreeField';
 import { BloodFX } from '@/gameplay/zombies/BloodFX';
 import { Baits, boneGeometry, boneMaterial } from '@/gameplay/zombies/Baits';
+import { warming } from '@/render/Instances';
 import { SeveredParts, type LoosePart } from '@/gameplay/zombies/SeveredParts';
 import { applyHordeForces, type HordeContact } from '@/gameplay/zombies/HordePhysics';
 import { NetPlay } from '@/net/NetPlay';
@@ -216,7 +217,7 @@ export class Game {
     private splashTimer = 0;
     /** Frame-rate sampling for auto graphics (autoQuality). */
     private tuner = new AutoQuality();
-    private perf = { last: performance.now(), frames: 0, time: 0, grace: 5 };
+    private perf = { last: performance.now(), frames: 0, time: 0, grace: 3 };
     /** On-screen buttons, on phones and tablets only. */
     private touch: TouchControls | null = null;
     /** Looking through the 2× scope (on foot), and how far it's up to the eye, 0 … 1. */
@@ -433,6 +434,7 @@ export class Game {
     /** On foot: shots and throws so far, for friends' screens; and the gun held up to aim. */
     /** Seconds until the melee swing under way lands (0: none). */
     private swingLands = 0;
+    private poleLamps: WorldProps['lamps'] | null = null;
     /** Bones thrown for the dogs. */
     private baits: Baits;
     /** Our shots, numbered, and how many zombies the last few killed (several with one: a double or triple kill). */
@@ -511,10 +513,10 @@ export class Game {
             this.world.chunks.logShapes = this.vegetation.logShapes();
             this.world.chunks.onVegetation = (cx, cz, data) => this.vegetation!.setChunk(cx, cz, data);
         }
-        this.treeField = new TreeField(this.world.generator, WorldConfig.chunkSize);
-        this.grass = new Grass(this.scene, this.world.generator, this.world.origin, this.settings.grassRadius);
-        this.plants = new GroundPlants(this.scene, this.world.generator, this.world.origin, this.settings.grassRadius);
-        this.water = new Water(this.scene, this.world.generator, this.world.origin,
+        this.treeField = new TreeField(this.world.generator, WorldConfig.chunkSize, this.vegetation ? (cx, cz) => this.world.chunks.vegetationAt(cx, cz) : undefined);
+        this.grass = new Grass(this.scene, this.world.chunks, this.world.origin, this.settings.grassRadius);
+        this.plants = new GroundPlants(this.scene, this.world.chunks, this.world.origin, this.settings.grassRadius);
+        this.water = new Water(this.scene, this.world.generator, this.world.chunks, this.world.origin,
             this.settings.viewRadius * WorldConfig.chunkSize, this.physics);
         this.dust = new Dust(this.scene);
         this.birds = new Birds(this.scene, (x, z) => this.world.heightAt(x, z));
@@ -983,7 +985,7 @@ export class Game {
         this.hud.setVisible(playing || s === 'paused' || s === 'wrecked' || s === 'spectating' || s === 'gameOver');
         this.hud.setSpectating(s === 'spectating' ? this.watchingLabel() : null);
         this.touch?.setVisible(playing);
-        if (playing) this.perf.grace = 5; // let the world settle before judging the frame rate
+        if (playing) this.perf.grace = 3; // let the world settle before judging the frame rate
         // Hidden behind a loading screen, terrain can take big bites per frame; behind the menu
         // the world is visible, so medium bites keep the showcase camera smooth.
         this.world.chunks.loadBudgetMs = s === 'loading' ? 40 : s === 'menu' ? 6 : null;
@@ -1002,7 +1004,7 @@ export class Game {
     /** Loading progress (0..1) of the terrain around the car; `done` when it's all built. */
     loadProgress(): { progress: number; done: boolean } {
         const cs = this.world.chunks.stats;
-        const busy = cs.queued + cs.inFlight + cs.ready;
+        const busy = cs.queued + cs.inFlight + cs.ready + cs.tiles;
         return { progress: cs.chunks ? cs.meshes / cs.chunks : 0, done: busy === 0 && cs.meshes >= cs.chunks };
     }
 
@@ -1032,13 +1034,13 @@ export class Game {
         if (this.zombies) this.zombies.gore = s.gore !== 'low';
         if (s.gore === 'low') { this.severed.clear(); this.hands.clean(); }
         const key = JSON.stringify([s.resolutionScale, s.viewRadius, s.shadowMapSize, s.grassRadius, s.treeDensity,
-            s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare, s.ambientOcclusion, s.antialiasing, s.groundDetail, s.lightEffects]);
+            s.vegetationShadows, s.treeRadius, s.dust, s.postEffects, s.glare, s.ambientOcclusion, s.antialiasing, s.groundDetail, s.lightEffects, s.fineDetail]);
         if (key === this.graphicsKey) return;
         this.graphicsKey = key;
         this.renderer.setPixelRatio(this.pixelRatio());
         this.renderer.setSize(innerWidth, innerHeight);
-        this.post.setEnabled(s.postEffects, s.ambientOcclusion, s.antialiasing, s.lightEffects);
-        this.world.chunks.terrainMaterial.setDetail(s.groundDetail, isTouchDevice() ? 512 : 1024);
+        this.post.setEnabled(s.postEffects, s.ambientOcclusion, s.antialiasing, s.lightEffects, s.fineDetail);
+        this.world.chunks.terrainMaterial.setDetail(s.groundDetail, isTouchDevice() ? 512 : 1024, s.fineDetail ? Infinity : 70);
         this.post.glare = s.glare;
         this.post.setSize(innerWidth, innerHeight, this.pixelRatio());
         this.world.chunks.setViewRadius(s.viewRadius);
@@ -2763,7 +2765,7 @@ export class Game {
 
     /**
      * Auto graphics: if the game keeps running below ~45 FPS while playing, step quality down
-     * (see AutoQuality) so it stays smooth on this device. Only measured while playing, and not
+     * (see AutoQuality) so it stays smooth on this device; with speed to spare, a little up again. Only measured while playing, and not
      * for a few seconds after starting or after a change, while the terrain is still building.
      */
     private autoQuality(): void {
@@ -2776,14 +2778,14 @@ export class Game {
         if (p.grace > 0) { p.grace -= dt; return; }
         p.frames++;
         p.time += dt;
-        if (p.time < 4) return;
+        if (p.time < 2.5) return;
         const fps = p.frames / p.time;
         p.frames = 0;
         p.time = 0;
         const change = this.tuner.judge(fps, s);
         if (!change) return;
         s.qualityAutoTuned = true;
-        p.grace = 6;
+        p.grace = change === 'pixels' ? 1 : 5; // (another level builds the land again)
         this.applySettings();
         saveSettings(s);
         if (change === 'lowered') this.hud.toast('Graphics lowered to keep the game smooth', 2.4);
@@ -3209,7 +3211,8 @@ export class Game {
         // Draw the blast and the blood once before they're needed (unseen: behind the menu, or else in
         // the first frame), so their shaders are ready.
         const hidden = this._state === 'loading' || this.worldCovered();
-        if (hidden || !this.warmedUp) { this.explosions.warmUp(); this.blood.warmUp(); this.severed.warmUp(); }
+        warming.on = hidden || !this.warmedUp;
+        if (warming.on) { this.explosions.warmUp(); this.blood.warmUp(); this.severed.warmUp(); }
         // There is always exactly one spotlight, by day just a dark one: the car's, or on foot the torch.
         // A different number of lights rebuilds every shader, which froze the game at dusk and in tunnels.
         const onFoot = this.walker !== null && !ride; // (a passenger's headlight is on the car they're in)
@@ -3231,7 +3234,11 @@ export class Game {
         this.sky.follow(this.me, this.fastAbout(ride));
         this.sky.centerOn(this.camera.position);
         this.sky.drawClouds(this.dayNight, this.time.realDt, this.world.origin.toWorldX(this.camera.position.x), this.world.origin.toWorldZ(this.camera.position.z), this.wind.steady);
-        if (this.worldProps) this.lamps.set('poles', this.worldProps.lamps);
+        // (A frame after the poles themselves: both at once was a hitch.)
+        if (this.worldProps) {
+            if (this.poleLamps === this.worldProps.lamps) this.lamps.set('poles', this.poleLamps);
+            this.poleLamps = this.worldProps.lamps;
+        }
         this.lamps.update(dt, this.time.elapsedReal, this.me, 1 - THREE.MathUtils.smoothstep(light, 0.3, 0.6), this.scene.fog as THREE.FogExp2);
         this.camera.getWorldDirection(this.bearingDir);
         const c = this.camera.position, f = this.bearingDir;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { showInstances } from '@/render/Instances';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
@@ -293,8 +294,7 @@ export class PickupField {
             _mat.compose(_pos, _quat, ONE);
             this.coins.setMatrixAt(coins++, _mat);
         }
-        this.coins.count = coins;
-        this.coins.instanceMatrix.needsUpdate = true;
+        showInstances(this.coins, coins);
 
         for (const type of TYPES) {
             const k = this.kinds[type];
@@ -311,10 +311,9 @@ export class PickupField {
                 for (const m of k.parts) m.setMatrixAt(i, _mat);
                 for (const m of k.outlines) m.setMatrixAt(i, _mat);
             });
-            for (const m of [...k.parts, ...k.outlines]) {
-                m.count = Math.min(list.length, MAX_PER_KIND);
-                m.instanceMatrix.needsUpdate = true;
-            }
+            const n = Math.min(list.length, MAX_PER_KIND);
+            for (const m of k.parts) showInstances(m, n);
+            for (const m of k.outlines) showInstances(m, n);
         }
     }
 }

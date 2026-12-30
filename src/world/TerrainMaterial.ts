@@ -33,7 +33,8 @@ const WRAP = 4608;
 
 /** GLSL: reading one scanned layer. `gSurface`: the bump to add to the normal (world space) and the roughness. */
 const GROUND_PARS = /* glsl */ `
-    uniform float uGroundOn, uWet;
+    uniform float uGroundOn, uWet, uGroundReach;
+    float gKeep = 1.0;
     float gPuddle = 0.0;
     uniform highp sampler2DArray uGroundColor, uGroundNormal;
     uniform vec3 uGroundMean[${GROUND_LAYERS.length}];
@@ -56,7 +57,7 @@ const GROUND_PARS = /* glsl */ `
             vec3 n = textureGrad(uGroundNormal, vec3(at * k, layer), dx * k, dy * k).rgb;
             bump = mix(bump, vec4(n.xy * 2.0 - 1.0, 0.0, clamp(n.z, 0.45, 1.0)), gNear);
         }
-        return c / uGroundMean[layer];
+        return mix(vec3(1.0), c / uGroundMean[layer], gKeep);
     }`;
 
 /**
@@ -85,6 +86,8 @@ export class TerrainMaterial {
         uMud: { value: new THREE.Color().fromArray(Palette.mud) },
         uGroundOn: { value: 0 },
         uWet: { value: 0 },
+        /** The scanned ground fades out by this far (m): from there on the plain palette, which is its average. */
+        uGroundReach: { value: 1e6 },
         uGroundColor: { value: null as THREE.DataArrayTexture | null },
         uGroundNormal: { value: null as THREE.DataArrayTexture | null },
         uGroundMean: { value: [] as THREE.Vector3[] },
@@ -184,9 +187,10 @@ export class TerrainMaterial {
                         float eye = distance(vTerrainPos, cameraPosition);
                         gFar = smoothstep(14.0, 32.0, eye);
                         gNear = 1.0 - smoothstep(22.0, 45.0, eye);
+                        gKeep = 1.0 - smoothstep(uGroundReach * 0.55, uGroundReach, eye);
                         float road0 = smoothstep(0.08, 0.88, vRoadInfo.y);
                         // Solid road hides the soil, except along its crumbling edge.
-                        if (uGroundOn > 0.5 && (road0 < 0.99 || abs(vRoadInfo.x) > vRoadWidth - 4.0)) {
+                        if (uGroundOn > 0.5 && gKeep > 0.0 && (road0 < 0.99 || abs(vRoadInfo.x) > vRoadWidth - 4.0)) {
                             vec4 lum = vec4(1.0);
                             vec4 bump[4];
                             bump[0] = bump[1] = bump[2] = bump[3] = vec4(0.0, 0.0, 0.0, 0.92);
@@ -235,7 +239,7 @@ export class TerrainMaterial {
                             float far = smoothstep(35.0, 90.0, eye);
                             if (uGroundOn > 0.5) {
                                 // (Its grain is faint: brought out a little.)
-                                asphalt *= max(vec3(0.3), mix(vec3(1.0), ground(4, p.xz, pdx.xz, pdy.xz, tar), 1.6));
+                                if (gKeep > 0.0) asphalt *= max(vec3(0.3), mix(vec3(1.0), ground(4, p.xz, pdx.xz, pdy.xz, tar), 1.6));
                                 tar.xyz = vec3(tar.x, 0.0, -tar.y);
                                 // Two darker bands worn by the wheels in every lane.
                                 float laneOff = abs(abs(roadDist - 4.2 * highway) - 2.1);
@@ -325,8 +329,9 @@ export class TerrainMaterial {
     setWet(wet: number): void { this.uniforms.uWet.value = wet; }
 
     /** Scanned ground textures on or off (a uniform: no shader rebuild). Loaded the first time they're wanted. */
-    setDetail(on: boolean, size = 1024): void {
+    setDetail(on: boolean, size = 1024, reach = Infinity): void {
         this.detail = on;
+        this.uniforms.uGroundReach.value = Math.min(reach, 1e6);
         this.uniforms.uGroundOn.value = on && this.loaded ? 1 : 0;
         if (!on || this.loading) return;
         this.loading = true;

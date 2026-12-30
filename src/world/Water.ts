@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { newTerrainSample, type TerrainGenerator } from '@/world/TerrainGenerator';
+import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
-import { bridgesInTile, RIVER_TILE } from '@/world/RiverPlacement';
+import { RIVER_TILE } from '@/world/RiverPlacement';
+import { WATER_LIFT as LIFT, type TileData, type TileSource } from '@/world/GroundTiles';
 import { RiverBridges } from '@/world/RiverBridges';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
 import type { LakeSpot } from '@/world/LakePlacement';
@@ -9,13 +10,10 @@ import { isTouchDevice } from '@/input/InputManager';
 import { WaterMaterial } from '@/world/WaterMaterial';
 
 const RESCAN = 60;    // metres of driving between rescans of the lake list
-const LIFT = 0.03;    // metres above the water level, against z-fighting with the shore
 const RINGS = 28;     // radial rows of the desktop lake mesh (denser toward the shore)
 const PHONE_RINGS = 16;
-/** A river's water is a grid of cells this big (m), found in blocks of `RIVER_BLOCK`. */
-const RIVER_CELL = 4;
-const RIVER_BLOCK = 16;
-const _s = newTerrainSample();
+/** River squares asked of the workers at once. */
+const AT_ONCE = 3;
 
 /**
  * Draws the lakes as flat, slightly transparent discs: one shared unit circle, one mesh per
@@ -26,7 +24,8 @@ const _s = newTerrainSample();
  * disc shows; where terrain is above it, the terrain hides it. That makes the shoreline the
  * natural intersection of the water plane and the (noisy) lake bed.
  *
- * Rivers are ribbons of the same water, made square by square (at most one a frame), with the
+ * Rivers are ribbons of the same water, worked out square by square by the terrain workers
+ * (GroundTiles) and put in at most one a frame, with the
  * bridges over them; `aFlow` says which way they run.
  */
 export class Water {
@@ -45,8 +44,13 @@ export class Water {
     private tiles = new Map<string, { tx: number; tz: number; mesh: THREE.Mesh | null; bridges: string[] }>();
     private wanted: { tx: number; tz: number; d: number }[] = [];
     readonly bridges: RiverBridges;
+    private source: TileSource;
+    private asked = new Set<string>();
+    /** Worked out, not in the scene yet. */
+    private made: { tx: number; tz: number; data: TileData }[] = [];
 
-    constructor(scene: THREE.Scene, gen: TerrainGenerator, origin: FloatingOrigin, range: number, physics?: PhysicsWorld) {
+    constructor(scene: THREE.Scene, gen: TerrainGenerator, source: TileSource, origin: FloatingOrigin, range: number, physics?: PhysicsWorld) {
+        this.source = source;
         this.scene = scene;
         this.gen = gen;
         this.origin = origin;
@@ -98,79 +102,50 @@ export class Water {
         }
         this.wanted = [];
         for (let tz = cz - r; tz <= cz + r; tz++) for (let tx = cx - r; tx <= cx + r; tx++) {
-            if (!this.tiles.has(`${tx},${tz}`)) this.wanted.push({ tx, tz, d: Math.hypot(tx - cx, tz - cz) });
+            if (!this.tiles.has(`${tx},${tz}`) && !this.asked.has(`${tx},${tz}`)) this.wanted.push({ tx, tz, d: Math.hypot(tx - cx, tz - cz) });
         }
         this.wanted.sort((a, b) => b.d - a.d);
     }
 
-    /** Make the next river square; the many without a river in them cost next to nothing. */
+    /** Have the next river squares worked out (the many without a river cost next to nothing), and put in one that's done. */
     private nextTile(): void {
-        for (let i = 0; i < 24 && this.wanted.length; i++) {
-            const { tx, tz } = this.wanted.pop()!;
-            const half = RIVER_TILE / 2, none = this.gen.riverFurther(tx * RIVER_TILE + half, tz * RIVER_TILE + half, half * 1.42 + 24);
-            const geo = none ? null : this.riverGeometry(tx, tz);
-            const tile = { tx, tz, mesh: null as THREE.Mesh | null, bridges: [] as string[] };
-            this.tiles.set(`${tx},${tz}`, tile);
-            if (geo) {
-                const mesh = tile.mesh = new THREE.Mesh(geo, this.material.material);
-                mesh.position.set(this.origin.toRenderX(tx * RIVER_TILE), 0, this.origin.toRenderZ(tz * RIVER_TILE));
-                mesh.renderOrder = 2;
-                mesh.receiveShadow = !this.lowPower;
-                this.group.add(mesh);
-                for (const b of bridgesInTile(this.gen, tx, tz, _s)) { this.bridges.add(b); tile.bridges.push(b.id); }
+        const done = this.made.shift();
+        if (done) this.putTile(done.tx, done.tz, done.data);
+        for (let i = 0; i < 24 && this.wanted.length && this.asked.size < AT_ONCE; i++) {
+            const { tx, tz } = this.wanted.pop()!, key = `${tx},${tz}`, half = RIVER_TILE / 2;
+            if (this.gen.riverFurther(tx * RIVER_TILE + half, tz * RIVER_TILE + half, half * 1.42 + 24)) {
+                this.tiles.set(key, { tx, tz, mesh: null, bridges: [] });
+                continue;
             }
-            if (!none) return;
+            this.asked.add(key);
+            this.source.requestTile('river', tx, tz, (data) => this.made.push({ tx, tz, data }));
         }
+    }
+
+    private putTile(tx: number, tz: number, { arrays, bridges }: TileData): void {
+        const key = `${tx},${tz}`, tile = { tx, tz, mesh: null as THREE.Mesh | null, bridges: [] as string[] };
+        this.asked.delete(key);
+        this.tiles.set(key, tile); // (out of range by now: the next scan drops it)
+        if (!arrays.length) return;
+        const [pos, depth, flow, index] = arrays, normals = new Float32Array(pos.length), geo = new THREE.BufferGeometry();
+        for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+        geo.setAttribute('aDepth', new THREE.BufferAttribute(depth, 1));
+        geo.setAttribute('aFlow', new THREE.BufferAttribute(flow, 2));
+        geo.setIndex(new THREE.BufferAttribute(index, 1));
+        geo.computeBoundingSphere();
+        const mesh = tile.mesh = new THREE.Mesh(geo, this.material.material);
+        mesh.position.set(this.origin.toRenderX(tx * RIVER_TILE), 0, this.origin.toRenderZ(tz * RIVER_TILE));
+        mesh.renderOrder = 2;
+        mesh.receiveShadow = !this.lowPower;
+        this.group.add(mesh);
+        for (const b of bridges ?? []) { this.bridges.add(b); tile.bridges.push(b.id); }
     }
 
     private dropTile(t: { mesh: THREE.Mesh | null; bridges: string[] }): void {
         if (t.mesh) { this.group.remove(t.mesh); t.mesh.geometry.dispose(); }
         for (const id of t.bridges) this.bridges.remove(id);
-    }
-
-    /** The river's water in one square (local metres from its corner), a little wider than the river so the banks hide its edge; null if there's none. */
-    private riverGeometry(tx: number, tz: number): THREE.BufferGeometry | null {
-        const gen = this.gen, x0 = tx * RIVER_TILE, z0 = tz * RIVER_TILE, blocks = RIVER_TILE / RIVER_BLOCK, per = RIVER_BLOCK / RIVER_CELL;
-        const pos: number[] = [], depth: number[] = [], flow: number[] = [], index: number[] = [], at = new Map<number, number>();
-        const near = new Uint8Array((blocks + 1) ** 2);
-        for (let j = 0; j <= blocks; j++) for (let i = 0; i <= blocks; i++) {
-            const s = gen.baseSample(x0 + i * RIVER_BLOCK, z0 + j * RIVER_BLOCK, _s);
-            near[j * (blocks + 1) + i] = s.riverHalf > 0 && s.river < s.riverHalf + 20 ? 1 : 0;
-        }
-        const wide = new Map<number, number>(); // how far each point is outside the river
-        const vertex = (gx: number, gz: number): number => {
-            const key = gz * 1000 + gx, known = at.get(key);
-            if (known !== undefined) return known;
-            const x = x0 + gx * RIVER_CELL, z = z0 + gz * RIVER_CELL, s = gen.baseSample(x, z, _s);
-            const v = pos.length / 3, out = s.riverHalf > 0 ? s.river - s.riverHalf : Infinity;
-            const inLake = gen.lakesNear(x, z).some((l) => Math.hypot(x - l.x, z - l.z) < l.radius - 1);
-            const y = gen.waterSurface(x, z, s), f = out < 8 ? gen.riverFlow(x, z) : { x: 0, z: 0 };
-            wide.set(v, inLake ? Infinity : out);
-            pos.push(gx * RIVER_CELL, y + LIFT, gz * RIVER_CELL);
-            depth.push(y - gen.height(x, z));
-            flow.push(f.x, f.z);
-            at.set(key, v);
-            return v;
-        };
-        for (let j = 0; j < blocks; j++) for (let i = 0; i < blocks; i++) {
-            const n = j * (blocks + 1) + i;
-            if (!near[n] && !near[n + 1] && !near[n + blocks + 1] && !near[n + blocks + 2]) continue;
-            for (let k = 0; k < per * per; k++) {
-                const gx = i * per + (k % per), gz = j * per + Math.floor(k / per);
-                const a = vertex(gx, gz), b = vertex(gx, gz + 1), c = vertex(gx + 1, gz), d = vertex(gx + 1, gz + 1);
-                if (Math.min(wide.get(a)!, wide.get(b)!, wide.get(c)!, wide.get(d)!) < 2) index.push(a, b, c, c, b, d);
-            }
-        }
-        if (!index.length) return null;
-        const geo = new THREE.BufferGeometry(), normals = new Float32Array(pos.length);
-        for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-        geo.setAttribute('aDepth', new THREE.Float32BufferAttribute(depth, 1));
-        geo.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 2));
-        geo.setIndex(index);
-        geo.computeBoundingSphere();
-        return geo;
     }
 
     /**

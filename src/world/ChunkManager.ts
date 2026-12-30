@@ -4,13 +4,17 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '@/physics/PhysicsWorld';
 import type { TerrainGenerator } from '@/world/TerrainGenerator';
 import type { FloatingOrigin } from '@/core/FloatingOrigin';
-import type { ChunkRequest } from '@/world/TerrainWorker';
+import type { ChunkRequest, TileRequest } from '@/world/TerrainWorker';
+import { buildTile, type TileData, type TileKind, type TileSource } from '@/world/GroundTiles';
 import { WorldConfig } from '@/config/WorldConfig';
+import { VEG_STRIDE } from '@/world/VegetationPlacement';
 import { buildChunk, buildChunkIndex, type ChunkData } from '@/world/ChunkBuilder';
 import { createHeightfieldBody, addVegetationColliders } from '@/physics/HeightfieldCollider';
 import { TerrainMaterial } from '@/world/TerrainMaterial';
 
 type Config = typeof WorldConfig;
+/** Trees and rocks made solid per frame. */
+const PLANT_STEP = 60;
 
 interface Chunk {
     cx: number;
@@ -27,6 +31,8 @@ interface Chunk {
     vegColliders?: RAPIER.Collider[];
     /** Whether the current vegetation colliders were built for the near (full-detail) LOD. */
     vegNear?: boolean;
+    /** How far into `vegetation` its colliders have got (it takes a few frames). */
+    planted?: number;
 }
 
 interface Job { cx: number; cz: number; segments: number; priority: number }
@@ -42,10 +48,13 @@ interface Job { cx: number; cz: number; segments: number; priority: number }
  *
  * Without Web Workers (e.g. in tests under Node) chunks are built synchronously.
  */
-export class ChunkManager {
+export class ChunkManager implements TileSource {
     private chunks = new Map<string, Chunk>();
     private queue: Job[] = [];
     private ready: ChunkData[] = [];
+    /** Grass, plants and water waiting for a worker, and those a worker has (by request id). */
+    private tileQueue: { kind: TileKind; tx: number; tz: number; done: (tile: TileData) => void }[] = [];
+    private tilesOut = new Map<number, (tile: TileData) => void>();
     private workers: Worker[] = [];
     private idle: Worker[] = [];
     private nextId = 1;
@@ -92,8 +101,11 @@ export class ChunkManager {
             const count = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
             for (let i = 0; i < count; i++) {
                 const w = new Worker(new URL('./TerrainWorker.ts', import.meta.url), { type: 'module' });
-                w.onmessage = (e: MessageEvent<{ id: number; data: ChunkData }>) => {
-                    this.ready.push(e.data.data);
+                w.onmessage = (e: MessageEvent<{ id: number; data?: ChunkData; tile?: TileData }>) => {
+                    const { id, data, tile } = e.data, done = this.tilesOut.get(id);
+                    this.tilesOut.delete(id);
+                    if (data) this.ready.push(data);
+                    else if (tile) done?.(tile);
                     this.idle.push(w);
                     this.pump(); // keep workers busy instead of waiting for the next frame
                 };
@@ -140,6 +152,16 @@ export class ChunkManager {
         this.buildColliders(this.sync ? Infinity : this.config.collidersPerFrame);
     }
 
+    /** Work out a square of grass, plants or water in a worker; `done` gets it later (at once without workers). */
+    requestTile(kind: TileKind, tx: number, tz: number, done: (tile: TileData) => void): void {
+        if (this.sync) { done(buildTile(this.generator, kind, tx, tz)); return; }
+        this.tileQueue.push({ kind, tx, tz, done });
+        this.pump();
+    }
+
+    /** The trees, rocks and logs of a chunk, if it's known yet (the same as placeVegetation would say). */
+    vegetationAt(cx: number, cz: number): Float32Array | undefined { return this.chunks.get(key(cx, cz))?.vegetation; }
+
     /** Floating-origin shift: move every chunk mesh and collider back by (dx, dz). */
     shift(dx: number, dz: number): void {
         this.terrainMaterial.setOriginOffset(this.origin.offsetX, this.origin.offsetZ);
@@ -168,7 +190,7 @@ export class ChunkManager {
             if (c.mesh) { meshes++; triangles += c.shown * c.shown * 2; }
             if (c.body) colliders++;
         }
-        return { chunks: this.chunks.size, meshes, colliders, triangles, queued: this.queue.length, inFlight: this.workers.length - this.idle.length, ready: this.ready.length };
+        return { chunks: this.chunks.size, meshes, colliders, triangles, queued: this.queue.length, inFlight: this.workers.length - this.idle.length, ready: this.ready.length, tiles: this.tileQueue.length };
     }
 
     /** Whether the chunk under a WORLD position has a collider yet. */
@@ -217,6 +239,7 @@ export class ChunkManager {
                 if (c.body) { this.physics.world.removeRigidBody(c.body); c.body = undefined; }
                 c.vegColliders = undefined;
                 c.vegNear = undefined;
+                c.planted = 0;
                 c.heights = undefined;
             }
         }
@@ -227,7 +250,8 @@ export class ChunkManager {
         for (const c of this.chunks.values()) {
             if (!this.onVegetation || !c.body || !c.vegetation || c.vegNear === undefined) continue;
             const near = c.ring <= detail;
-            if (c.vegNear === near) continue;
+            // (Further off than colliders go: nobody gets there before it's near again, so leave it.)
+            if (c.vegNear === near || c.ring > this.config.colliderRing) continue;
             for (const col of c.vegColliders ?? []) this.physics.world.removeCollider(col, false);
             c.vegColliders = addVegetationColliders(this.physics, c.body, c.vegetation, this.config.chunkSize, this.treeDensity, near, this.logShapes);
             c.vegNear = near;
@@ -245,6 +269,12 @@ export class ChunkManager {
 
     /** Hand queued jobs to idle workers (or build them right away without workers). */
     private pump(): void {
+        // Grass and water come before far-off land, but after the ground we stand on.
+        while (this.tileQueue.length && this.idle.length && !(this.queue[0]?.priority <= 4)) {
+            const { kind, tx, tz, done } = this.tileQueue.shift()!, id = this.nextId++;
+            this.tilesOut.set(id, done);
+            this.idle.pop()!.postMessage({ id, seed: this.config.seed, tile: kind, tx, tz } satisfies TileRequest);
+        }
         while (this.queue.length && (this.sync || this.idle.length)) {
             const job = this.queue.shift()!;
             const c = this.chunks.get(key(job.cx, job.cz));
@@ -297,6 +327,7 @@ export class ChunkManager {
         } else {
             c.mesh = new THREE.Mesh(geometry, this.material);
             c.mesh.receiveShadow = true;
+            c.mesh.renderOrder = 0.5; // after everything standing on it: what's hidden behind that isn't painted
             c.mesh.matrixAutoUpdate = false;
             c.mesh.position.set(this.origin.toRenderX(d.cx * s), 0, this.origin.toRenderZ(d.cz * s));
             c.mesh.updateMatrix();
@@ -310,9 +341,15 @@ export class ChunkManager {
         const ring = this.config.colliderRing;
         const s = this.config.chunkSize;
         const todo = [...this.chunks.values()]
-            .filter((c) => c.ring <= ring && !c.body)
+            .filter((c) => c.ring <= ring && (!c.body || this.bare(c)))
             .sort((a, b) => a.ring - b.ring);
         for (const c of todo) {
+            if (c.body) { // its trees and rocks, a frame after its ground: both at once was a hitch
+                if (budget <= 0) break;
+                this.plant(c, c.ring === 0 || budget === Infinity ? Infinity : PLANT_STEP);
+                budget--;
+                continue;
+            }
             if (!c.heights) {
                 // The car's own chunk must never be without ground: build it right now.
                 if (c.ring !== 0) continue;
@@ -322,16 +359,25 @@ export class ChunkManager {
             if (budget <= 0 && c.ring !== 0) break;
             c.body = createHeightfieldBody(this.physics, c.heights, this.colliderSegments, s,
                 this.origin.toRenderX((c.cx + 0.5) * s), this.origin.toRenderZ((c.cz + 0.5) * s));
-            // Match Vegetation's detail ring: the far LOD hides bare trees, logs and small
-            // rocks, so those chunks must not leave invisible colliders behind. Never make a
-            // tree solid if the renderer isn't attached (e.g. the model pack failed to load).
-            if (c.vegetation && this.onVegetation) {
-                const near = c.ring <= this.config.vegetationDetailRing;
-                c.vegColliders = addVegetationColliders(this.physics, c.body, c.vegetation, s, this.treeDensity, near, this.logShapes);
-                c.vegNear = near;
-            }
+            if (c.ring === 0 || budget === Infinity) this.plant(c); // right here: solid at once
             budget--;
         }
+    }
+
+    /** Has ground to drive on, but its trees and rocks aren't solid yet. */
+    private bare(c: Chunk): boolean { return !!c.body && c.vegNear === undefined && !!c.vegetation && !!this.onVegetation; }
+
+    /**
+     * Make a chunk's trees and rocks solid. Matches Vegetation's detail ring: the far LOD hides bare trees, logs and
+     * small rocks, so those chunks must not leave invisible colliders behind. Never makes a tree solid if the
+     * renderer isn't attached (e.g. the model pack failed to load).
+     */
+    private plant(c: Chunk, most = Infinity): void {
+        if (!this.bare(c)) return;
+        const near = c.ring <= this.config.vegetationDetailRing, from = c.planted ?? 0, to = Math.min(c.vegetation!.length, from + most * VEG_STRIDE);
+        c.vegColliders = [...(c.vegColliders ?? []), ...addVegetationColliders(this.physics, c.body!, c.vegetation!, this.config.chunkSize, this.treeDensity, near, this.logShapes, from, to)];
+        c.planted = to;
+        if (to >= c.vegetation!.length) c.vegNear = near;
     }
 
     /**
@@ -345,6 +391,7 @@ export class ChunkManager {
             if (c.body) { this.physics.world.removeRigidBody(c.body); c.body = undefined; }
             c.vegColliders = undefined;
             c.vegNear = undefined;
+            c.planted = 0;
         }
         this.buildColliders(Infinity);
     }
@@ -357,6 +404,7 @@ export class ChunkManager {
         if (c.body) this.physics.world.removeRigidBody(c.body);
         c.vegColliders = undefined;
         c.vegNear = undefined;
+        c.planted = 0;
         if (c.vegetation) this.onVegetation?.(c.cx, c.cz, null);
         this.chunks.delete(key(c.cx, c.cz));
     }
